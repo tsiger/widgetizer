@@ -277,7 +277,7 @@ The editor preview opens in a dedicated Electron `BrowserWindow` (`createPreview
 - Repeated preview opens **reuse the same preview window** if it already exists; if minimized it is restored, then shown and focused.
 - A new preview window is offset from the editor so it doesn't sit exactly on top when the editor isn't maximized.
 - The incoming `previewPath` arrives over IPC and is **untrusted**: it is validated by `isSafePreviewPath` (`electron/previewPath.js`) before being turned into a renderer URL. It accepts exactly the standalone preview route shapes (`app/src/previewRoutes.jsx`): a page, a numbered copy, and a collection item, each with or without a language. Unsafe paths are ignored. See that module for the rationale.
-- The preview renderer's `will-prevent-unload` is overridden so a stuck `beforeunload` handler can't block closing.
+- The preview renderer's `will-prevent-unload` is overridden so a stuck `beforeunload` handler can't block closing. The preview window holds no edits, so it never asks before closing.
 - In web builds, the editor uses a named browser tab for the same reuse behavior.
 
 ## New Windows and Outside Links
@@ -295,9 +295,9 @@ Inside a content window, `will-navigate` and `will-redirect` apply the same rule
 Runtime resilience is split between a React boundary in the renderer and native handlers in the main process.
 
 - **React ErrorBoundary** (`packages/editor-ui/src/components/ui/ErrorBoundary.jsx`) — wraps the app in `app/src/App.jsx`. Catches render errors and shows a recovery screen with Home and Reload buttons. Shows a stack trace in dev mode.
-- **Unresponsive window** (`main.js` `mainWindow.on("unresponsive")`) — dialog offers "Wait" or "Reload" when the renderer hangs.
+- **Unresponsive window** (`main.js` `mainWindow.on("unresponsive")`) — dialog offers "Wait" or "Reload" when the renderer hangs. It first checks that the page still runs code (`executeJavaScript`, 1 second): Electron also reports the window unresponsive about 5 seconds after a close the page kept open to ask about unsaved edits, and "Reload" there would throw the edits away.
 - **Renderer crash** (`render-process-gone`) — shows the error page with a Retry button.
-- **Blocked window close** (`will-prevent-unload`) — forces close when a `beforeunload` handler tries to block it. Electron never shows a leave-page prompt of its own, and this handler cannot tell a hung page from the navigation guards' legitimate "unsaved changes" objection, so on desktop the window closes without asking and unsaved edits are discarded (the in-app guards only cover navigation *inside* the app). Whether desktop should warn on close is an open product question.
+- **Closing with unsaved edits** (`will-prevent-unload`, `electron/closeGuard.js`) — Electron shows no leave-page prompt of its own; it reports the navigation guards' `beforeunload` objection as `will-prevent-unload`. When that objection comes during a close (the window's `close` event came first) or a quit, the main window stays open and the main process sends `close-requested`. The page (`app/src/components/layout/DesktopCloseGuard.jsx`, through the `electronCloseGuard` preload bridge) replies `close-request-asking`, shows the in-app `ConfirmProvider` dialog and answers with `close-request-answer`. "Discard changes" closes the window or resumes the quit; "Keep editing" keeps the window and cancels the quit. If the page doesn't say it is asking within 3 seconds (frozen, or a screen without the listener), the window closes anyway. An objection outside a close (a reload) is let through, as before. The server process is stopped on `will-quit`, not `before-quit`, so a quit cancelled this way leaves the app working. Only the main window's page can answer.
 - **Uncaught exceptions** (`process.on("uncaughtException")`) — logs the error and shows a dialog, but skips the dialog during app quit to prevent blocking shutdown.
 
 ## Auto-Update (renderer side)
