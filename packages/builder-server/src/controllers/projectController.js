@@ -17,6 +17,7 @@ import { ZIP_MIME_TYPES } from "../utils/mimeTypes.js";
 import { hasAvailableUpdate } from "../utils/updateStatus.js";
 import * as projectRepo from "../db/repositories/projectRepository.js";
 import { resolveSiteString } from "@widgetizer/core";
+import { forgetProjectRenderCaches } from "@widgetizer/render-engine";
 import { loadSiteStrings, readerFor } from "../services/siteStringsService.js";
 import { requestLanguage } from "../utils/contentLanguage.js";
 import * as mediaRepo from "../db/repositories/mediaRepository.js";
@@ -771,6 +772,10 @@ export async function updateProject(req, res) {
 
       let folderLeftBehind = null;
       if (folderRename) {
+        // The old folder may be given to another project, and this one may have
+        // rendered from the new one before (renamed away and back).
+        forgetProjectRenderCaches(oldDir);
+        forgetProjectRenderCaches(newDir);
         // Windows can still hold handles from the copy for a moment.
         await new Promise((resolve) => setTimeout(resolve, 100));
         try {
