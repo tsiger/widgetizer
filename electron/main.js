@@ -10,6 +10,7 @@ import { createServerRpc } from "./serverRpc.js";
 import { createEnableGate, isTrustedSender } from "./assistantPrompt.js";
 import { promptHtml, actionFromUrl, serverCallFor } from "./assistantPromptWindow.js";
 import { windowOpenTarget } from "./windowOpenPolicy.js";
+import { claudeDesktopInstalled, createExtensionGate, relayDirFor } from "./assistantExtension.js";
 
 // Constants
 const DEFAULT_PORT = "3001";
@@ -210,6 +211,10 @@ function startServer() {
     UNPACKED_ROOT: unpackedRoot,
     WIDGETIZER_EDITOR_SECRET: EDITOR_SECRET,
   };
+  // The bundled relay, runtime and Claude extension, for the Connect screen.
+  const relayDir = relayDirFor({ isDev, resourcesPath });
+  if (relayDir) env.WIDGETIZER_RELAY_DIR = relayDir;
+  else delete env.WIDGETIZER_RELAY_DIR;
 
   // Set up the readiness deferred BEFORE forking so a fast server can't race us.
   serverReadyDeferred = createDeferred();
@@ -613,12 +618,107 @@ async function askToEnableAssistant() {
   return response === 1 && !isQuitting && Boolean(mainWindow) && !mainWindow.isDestroyed();
 }
 
+function isEditorSender(event) {
+  let rendererOrigin;
+  try {
+    // Before the server reports its port there is no editor origin to match.
+    rendererOrigin = new URL(getRendererBaseUrl()).origin;
+  } catch {
+    return false;
+  }
+  return isTrustedSender(event, {
+    webContents: mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null,
+    rendererOrigin,
+  });
+}
+
+// Development uses what `npm run relay:build` leaves in build/, as the dev server does.
+function extensionFile() {
+  const dir = relayDirFor({ isDev: getIsDev(), resourcesPath });
+  const file = dir ? path.join(dir, "widgetizer.mcpb") : getIsDev() ? path.join(appRoot, "build", "mcpb", "widgetizer.mcpb") : null;
+  return file && fs.existsSync(file) ? file : null;
+}
+
+// electron:dev runs against an outside dev server with no RPC channel; access is the
+// browser version's there, so the dev build doesn't check it.
+const extensionAccessOn = async () => {
+  if (!serverRpc) return getIsDev();
+  return (await serverRpc.call("assistantAccess")).enabled === true;
+};
+// One gate each, so a failed Connect doesn't make Show File wait out its pause.
+const guardOpenExtension = createExtensionGate({ isTrusted: isEditorSender, isEnabled: extensionAccessOn });
+const guardShowExtension = createExtensionGate({ isTrusted: isEditorSender, isEnabled: extensionAccessOn });
+
+// Opening the extension hands it to Claude Desktop's own install screen, where the
+// user reviews and installs it. shell.openPath answers with an error text when no
+// app takes the file.
+async function openAssistantExtension() {
+  const file = extensionFile();
+  if (!file) return { result: "missing" };
+  const error = await shell.openPath(file);
+  if (error) {
+    log(`Opening the Claude extension failed: ${error}`);
+    return { result: "failed" };
+  }
+  return { result: "opened" };
+}
+
+// The OS draws this under the pointer while the extension file is dragged out of the
+// window. startDrag must run while the drag is starting, so it is fetched ahead.
+let extensionDragIcon = null;
+let extensionDragIconLoading = null;
+const usable = (icon) => (icon && !icon.isEmpty() ? icon : null);
+function prepareExtensionDragIcon() {
+  const file = extensionFile();
+  if (!file || extensionDragIcon || extensionDragIconLoading) return;
+  // An unregistered type can come back as an empty image rather than an error,
+  // and startDrag refuses an empty icon, so fall back to the app's own icon.
+  extensionDragIconLoading = (async () => {
+    for (const source of [file, process.execPath]) {
+      try {
+        const icon = usable(await app.getFileIcon(source, { size: "normal" }));
+        if (icon) return icon;
+      } catch {
+        // Try the next source.
+      }
+    }
+    return null;
+  })()
+    .then((icon) => {
+      extensionDragIcon = icon;
+      if (!icon) log("No drag icon for the Claude extension; dragging it is unavailable.");
+    })
+    .finally(() => {
+      extensionDragIconLoading = null;
+    });
+}
+
+// Dragging the file into Claude's Settings → Extensions installs it. This is the
+// Windows route: Claude's Windows app doesn't claim .mcpb files, so opening one
+// only shows Windows' "Select an app" box. startDrag must run while the drag is
+// starting, so there's no time for an access check; it only ever drags our own file,
+// and the pause keeps page code from turning every editor drag into this one.
+const EXTENSION_DRAG_PAUSE_MS = 1000;
+let lastExtensionDrag = 0;
+function dragAssistantExtension(event) {
+  if (!isEditorSender(event)) return;
+  const file = extensionFile();
+  if (!file || !extensionDragIcon) return;
+  const now = Date.now();
+  if (now - lastExtensionDrag < EXTENSION_DRAG_PAUSE_MS) return;
+  lastExtensionDrag = now;
+  event.sender.startDrag({ file, icon: extensionDragIcon });
+}
+
+function showAssistantExtension() {
+  const file = extensionFile();
+  if (!file) return { result: "missing" };
+  shell.showItemInFolder(file);
+  return { result: "shown" };
+}
+
 const requestAssistantEnable = createEnableGate({
-  isTrusted: (event) =>
-    isTrustedSender(event, {
-      webContents: mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null,
-      rendererOrigin: new URL(getRendererBaseUrl()).origin,
-    }),
+  isTrusted: isEditorSender,
   getAccess: () => (serverRpc ? serverRpc.call("assistantAccess") : Promise.reject(new Error("No server"))),
   enable: () => (serverRpc ? serverRpc.call("enableAssistant") : Promise.reject(new Error("No server"))),
   ask: askToEnableAssistant,
@@ -952,6 +1052,7 @@ function openContentWindow(url) {
 }
 
 function setupIpcHandlers() {
+  prepareExtensionDragIcon();
   ipcMain.on("open-external", (_event, url) => {
     if (typeof url === "string" && /^https?:\/\//.test(url)) {
       shell.openExternal(url);
@@ -959,6 +1060,14 @@ function setupIpcHandlers() {
   });
 
   ipcMain.handle("assistant:request-enable", (event) => requestAssistantEnable(event));
+  ipcMain.handle("assistant:open-extension", (event) => guardOpenExtension(event, openAssistantExtension));
+  ipcMain.handle("assistant:show-extension", (event) => guardShowExtension(event, showAssistantExtension));
+  ipcMain.handle("assistant:claude-installed", (event) => {
+    if (!isEditorSender(event)) return null;
+    prepareExtensionDragIcon();
+    return claudeDesktopInstalled();
+  });
+  ipcMain.on("assistant:drag-extension", (event) => dragAssistantExtension(event));
 
   ipcMain.on("open-preview-window", (_event, previewPath) => {
     openPreviewWindow(previewPath).catch((err) => {

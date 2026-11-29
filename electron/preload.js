@@ -24,4 +24,10 @@ contextBridge.exposeInMainWorld("electronUpdater", {
 
 contextBridge.exposeInMainWorld("electronAssistant", {
   requestEnable: () => ipcRenderer.invoke("assistant:request-enable"),
+  openExtension: () => ipcRenderer.invoke("assistant:open-extension"),
+  showExtension: () => ipcRenderer.invoke("assistant:show-extension"),
+  claudeInstalled: () => ipcRenderer.invoke("assistant:claude-installed"),
+  startExtensionDrag: () => ipcRenderer.send("assistant:drag-extension"),
+  // Windows' Claude app doesn't open .mcpb files, so the screen leads with dragging there.
+  platform: process.platform,
 });

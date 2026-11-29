@@ -4,7 +4,8 @@ import { createAccessController } from "./access.js";
 import { createSessionStore } from "./sessions.js";
 import { builtinTools } from "./tools/index.js";
 import { PLATFORM_INSTRUCTIONS } from "./instructions.js";
-import { BRIDGE_PROTOCOL, ERROR_CODES, selectBridgeVersion } from "./protocol.js";
+import { BRIDGE_PROTOCOL, ERROR_CODES, RELAY_VERSION, isOlderVersion, selectBridgeVersion } from "./protocol.js";
+import { connectionDetails } from "./connect.js";
 import { validateArguments } from "./validate.js";
 import { asToolError, toolError } from "./errors.js";
 import { createToolContext } from "./tools/context.js";
@@ -12,10 +13,11 @@ import { createEditorEvents } from "./jobs/events.js";
 import { createJobManager } from "./jobs/manager.js";
 import { createAdmission } from "./jobs/admission.js";
 
-export { BRIDGE_PROTOCOL, BRIDGE_BASE, EDITOR_CREDENTIAL_HEADER } from "./protocol.js";
+export { BRIDGE_PROTOCOL, BRIDGE_BASE, EDITOR_CREDENTIAL_HEADER, RELAY_VERSION } from "./protocol.js";
 export { secretsMatch } from "./access.js";
 
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const REFUSAL_SHOWN_MS = 10 * 60 * 1000;
 
 function fail(res, status, code, message) {
   return res.status(status).json({ error: { code, message } });
@@ -131,6 +133,8 @@ function describeTool({ name, title, description, inputSchema, outputSchema, ann
  *   editorProtected?: boolean,
  *   now?: () => number,
  *   heartbeatSeconds?: number,
+ *   connect?: { launch?: { command: string, args: string[] } | null, extensionPath?: string | null, dataRoot?: string | null,
+ *     customDataRoot?: boolean },
  *   jobs?: {
  *     store: object,
  *     snapshots: object,
@@ -152,8 +156,13 @@ export function setupAssistantServer({
   editorProtected = false,
   now,
   heartbeatSeconds,
+  connect = {},
   jobs: jobDeps = null,
 }) {
+  const clock = now ?? (() => Date.now());
+  // The last relay turned away for being too old or too new. It never gets a session,
+  // so without this the Connect screen couldn't tell the user to update it.
+  let refusal = null;
   const instanceId = crypto.randomUUID();
   let jobs = null;
   const sessions = createSessionStore({ now, heartbeatSeconds, onEnd: (id) => jobs?.sessionEnded(id) });
@@ -164,6 +173,7 @@ export function setupAssistantServer({
     onRevoke: (reason) => {
       if (reason === "disabled") jobs?.accessTurnedOff();
       sessions.clear();
+      refusal = null;
     },
   });
   const events = createEditorEvents({
@@ -201,6 +211,15 @@ export function setupAssistantServer({
     const bridgeVersion = range ? selectBridgeVersion(range, BRIDGE_PROTOCOL) : null;
     if (!bridgeVersion) {
       const relayTooOld = range && range.max < BRIDGE_PROTOCOL.min;
+      // A malformed handshake isn't a version mismatch; recording it would blame the wrong side.
+      if (range && range.min <= range.max) {
+        refusal = {
+          update: relayTooOld ? "connection" : "app",
+          relay: { version: String(relay?.version ?? "").slice(0, 50) },
+          client: client ? clientInfo(client) : null,
+          at: clock(),
+        };
+      }
       return fail(
         res,
         409,
@@ -215,6 +234,7 @@ export function setupAssistantServer({
       relay: { version: String(relay?.version ?? "").slice(0, 50) },
       bridgeVersion,
     });
+    refusal = null;
     res.json({
       sessionId: session.id,
       sessionToken: session.token,
@@ -317,7 +337,35 @@ export function setupAssistantServer({
 
   const controlRouter = express.Router();
   controlRouter.get("/status", (_req, res) => {
-    res.json({ ...access.status(), editorProtected, sessions: access.isEnabled() ? sessions.list() : [] });
+    const live = access.isEnabled() ? sessions.list() : [];
+    const recentRefusal =
+      access.isEnabled() && refusal && clock() - refusal.at < REFUSAL_SHOWN_MS
+        ? { update: refusal.update, relay: refusal.relay, client: refusal.client }
+        : null;
+    res.json({
+      ...access.status(),
+      editorProtected,
+      relayVersion: RELAY_VERSION,
+      sessions: live.map((session) => ({ ...session, outdated: isOlderVersion(session.relay.version, RELAY_VERSION) })),
+      refusal: recentRefusal,
+    });
+  });
+  // How to connect each kind of assistant. Holds paths, never the token.
+  controlRouter.get("/connect", (_req, res) => {
+    res.json({
+      details: connectionDetails(connect.launch ?? null),
+      dataRoot: connect.dataRoot ?? null,
+      extension: connect.extensionPath
+        ? { version: RELAY_VERSION, download: "/api/assistant/extension", needsDataRoot: connect.customDataRoot === true }
+        : null,
+    });
+  });
+  // The Claude Desktop extension, for browsers; the desktop app opens it directly.
+  controlRouter.get("/extension", (_req, res) => {
+    if (!connect.extensionPath) return res.status(404).json({ error: "Not available." });
+    res.download(connect.extensionPath, "widgetizer.mcpb", (error) => {
+      if (error && !res.headersSent) res.status(404).json({ error: "Not available." });
+    });
   });
   controlRouter.get("/events", (req, res) => events.connect(req, res));
   controlRouter.post("/editor/ready", express.json({ limit: "16kb" }), (req, res) => events.ready(req, res));

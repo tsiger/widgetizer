@@ -24,6 +24,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeF
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { checkRelay } from "./check-relay.mjs";
+import { RELAY_VERSION } from "../packages/assistant/src/protocol.js";
 
 const NODE_VERSION = "24.21.0";
 const MCPB_CLI = "@anthropic-ai/mcpb@2.1.2";
@@ -142,7 +143,8 @@ async function buildMcpb() {
   mkdirSync(join(mcpbStage, "server"), { recursive: true });
 
   const manifest = JSON.parse(readFileSync(join(root, "packages/mcp/mcpb/manifest.json"), "utf8"));
-  manifest.version = JSON.parse(readFileSync(join(root, "packages/mcp/package.json"), "utf8")).version;
+  // The version the relay reports when it connects, so the app can tell an old extension apart.
+  manifest.version = RELAY_VERSION;
   writeFileSync(join(mcpbStage, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 
   await bundle(join(mcpbStage, "server", "widgetizer-mcp.mjs"));

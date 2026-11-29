@@ -4,6 +4,7 @@ import { apiFetchJson } from "@widgetizer/editor-ui/lib/apiFetch";
 import { saveAppSettings } from "@widgetizer/editor-ui/queries/appSettingsManager";
 import Button from "@widgetizer/editor-ui/components/ui/Button.jsx";
 import useToastStore from "@widgetizer/editor-ui/stores/toastStore";
+import AssistantConnect, { connectedSummary } from "./AssistantConnect.jsx";
 
 const POLL_MS = 5000;
 
@@ -11,11 +12,7 @@ function describe(status, t) {
   if (!status.enabled) return t("appSettings.assistant.status.off");
   if (status.error) return t("appSettings.assistant.status.error", { error: status.error });
   if (!status.ready) return t("appSettings.assistant.status.starting");
-  if (status.sessions.length > 0) {
-    const names = [...new Set(status.sessions.map((session) => session.client.name))].join(", ");
-    return t("appSettings.assistant.status.connected", { names });
-  }
-  return t("appSettings.assistant.status.ready");
+  return connectedSummary(status.sessions, t) ?? t("appSettings.assistant.status.ready");
 }
 
 /**
@@ -95,6 +92,7 @@ export default function AssistantAccess() {
           {t("appSettings.assistant.status.browserOnly")}
         </div>
       )}
+      {status.enabled && status.ready && <AssistantConnect status={status} />}
     </div>
   );
 }

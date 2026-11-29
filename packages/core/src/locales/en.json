@@ -1134,7 +1134,55 @@
         "ready": "Ready. No assistant connected yet.",
         "connected": "Connected: {{names}}",
         "error": "Assistant access couldn't start: {{error}}",
-        "browserOnly": "In the web version, other programs on this computer can act as the editor. Turn this on only on a computer you trust."
+        "browserOnly": "In the web version, other programs on this computer can act as the editor. Turn this on only on a computer you trust.",
+        "connectedUnnamed": "Connected: an assistant"
+      },
+      "connect": {
+        "copy": "Copy",
+        "copied": "Copied",
+        "copyFailed": "Couldn't copy. Select the text and copy it yourself.",
+        "unavailable": "Connecting other assistants isn't available in this version of Widgetizer.",
+        "refusedOld": "An assistant tried to connect with an older Widgetizer connection. Update the connection below, then restart the assistant.",
+        "refusedNew": "An assistant tried to connect with a newer connection than this Widgetizer understands. Please update Widgetizer.",
+        "outdated": "A connected assistant uses an older Widgetizer connection. Update it below to get version {{version}}, then restart the assistant.",
+        "claude": {
+          "title": "Claude Desktop",
+          "description": "Adds Widgetizer to the Claude desktop app. Claude shows its own install screen: review it and click Install.",
+          "connect": "Connect Claude",
+          "update": "Update Connection",
+          "download": "Download Claude Extension",
+          "updateDownload": "Download Updated Extension",
+          "unavailable": "The Claude extension isn't included in this version of Widgetizer.",
+          "opened": "Finish in Claude: review the install screen and click Install. Then start a new chat.",
+          "failed": "Claude Desktop didn't open the extension. Install it by dragging instead:",
+          "manual": "Then open Claude's Settings → Extensions and drag the downloaded widgetizer.mcpb file into that window, or use Advanced settings → Install Extension… and choose the file.",
+          "showFile": "Show File",
+          "notInstalled": "Claude Desktop doesn't seem to be installed on this computer.",
+          "getClaude": "Get Claude Desktop",
+          "showFailed": "Widgetizer couldn't show the extension file.",
+          "dataRoot": "This Widgetizer keeps its data outside the usual folder. After installing, open the extension's settings in Claude (Settings → Extensions → Widgetizer) and set Data Folder to:",
+          "descriptionDrag": "Adds Widgetizer to the Claude desktop app in three steps.",
+          "stepOpen": "Open Claude and go to Settings → Extensions.",
+          "stepDrag": "Drag the file below into that window.",
+          "stepDragUpdate": "Drag the file below into that window. It replaces the older Widgetizer extension.",
+          "stepInstall": "Click Install, then start a new chat.",
+          "dragHint": "Drag this into Claude"
+        },
+        "codex": {
+          "title": "Codex",
+          "description": "In the ChatGPT desktop app, open Codex settings → MCP servers → Add server, choose STDIO, and enter these values. Leave everything else empty.",
+          "command": "Command",
+          "args": "Arguments (one per line)",
+          "cli": "Using the Codex command line instead? Run this once:",
+          "cliLabel": "Terminal command",
+          "cliLabelPowerShell": "PowerShell command"
+        },
+        "other": {
+          "title": "Other assistants",
+          "description": "Any assistant that supports local (STDIO) MCP servers can connect. Add a server with these details, using the format your assistant asks for.",
+          "json": "Connection details",
+          "dataRoot": "Widgetizer data folder"
+        }
       }
     },
     "developer": {

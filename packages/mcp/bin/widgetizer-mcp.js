@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 // stdout carries MCP messages only; anything for humans goes to stderr.
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { RELAY_VERSION } from "@widgetizer/assistant/protocol";
 import { createRelay, resolveDataRoot } from "../src/index.js";
-
-const RELAY_VERSION = "0.1.0";
 
 const { server, bridge } = await createRelay({ dataRoot: resolveDataRoot(), version: RELAY_VERSION });
 

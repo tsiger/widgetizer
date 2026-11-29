@@ -159,6 +159,16 @@ Output goes to `dist-electron/`.
    - Windows: `.exe`, `.exe.blockmap`, `latest.yml`
 7. The `latest-mac.yml` and `latest.yml` files are critical — electron-updater reads them to detect new versions. The `.blockmap` files enable delta updates.
 
+### AI assistant relay (part of every Mac/Windows release)
+
+The installer builds run `scripts/build-relay.mjs` first, so the relay (`resources/relay/widgetizer-mcp.mjs`), its Node runtime (`node` / `node.exe`) and the Claude extension (`widgetizer.mcpb`) are inside the app before it is signed.
+
+1. If the relay changed, bump `RELAY_VERSION` in `packages/assistant/src/protocol.js` **and** `version` in `packages/mcp/package.json` (a test keeps them equal). The Connect screen offers "Update Connection" to anyone whose extension reports an older version.
+2. If the bridge protocol changed incompatibly, move `BRIDGE_PROTOCOL` in the same file; a relay outside the range is refused with a message naming which side to update.
+3. After the build, verify what shipped: `npx -y @anthropic-ai/mcpb@2.1.2 info build/mcpb/widgetizer.mcpb` shows the new version; on Mac `codesign --verify --deep --strict --verbose=2 dist-electron/mac*/Widgetizer.app` passes (covers `Contents/Resources/relay/node`); on Windows `Get-AuthenticodeSignature dist-electron\win-unpacked\resources\relay\node.exe` is Valid.
+4. The `.mcpb` itself is not publisher-signed yet (Claude shows an unverified-publisher note on install). Once a signing certificate is chosen: `mcpb sign <file> --cert … --key …`, then `mcpb verify <file>`, before the app is signed.
+5. Test the installed builds on macOS arm64, macOS x64 and Windows x64: Connect Claude, the Codex values, a real edit, and updating Widgetizer while an assistant is connected (the relay must reconnect on its own after the restart and never replay an interrupted change).
+
 ### Auto-Updates
 
 - electron-updater checks GitHub releases 5 seconds after app start

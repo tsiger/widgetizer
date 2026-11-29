@@ -1,6 +1,9 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { startBridge, json, createAccessSource, createSite } from "./helpers.js";
-import { BRIDGE_BASE, BRIDGE_PROTOCOL, ERROR_CODES } from "../protocol.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { BRIDGE_BASE, BRIDGE_PROTOCOL, ERROR_CODES, RELAY_VERSION } from "../protocol.js";
 
 let bridge;
 afterEach(async () => {
@@ -134,6 +137,85 @@ describe("assistant bridge", () => {
     const { data } = await json(`${bridge.url}/api/assistant/status`);
     expect(data).toMatchObject({ enabled: true, ready: true, error: null });
     expect(data.sessions.map((session) => session.client.name)).toEqual(["Test"]);
+  });
+
+  it("marks a connected relay older than the one this app ships", async () => {
+    bridge = await startBridge();
+    await openSession(bridge, { relay: { version: "0.0.1" } });
+    const { data } = await json(`${bridge.url}/api/assistant/status`);
+    expect(data.relayVersion).toBe(RELAY_VERSION);
+    expect(data.sessions.map((session) => session.outdated)).toEqual([true]);
+  });
+
+  it("remembers a relay it turned away, until a session connects after it", async () => {
+    let now = 1_000_000;
+    bridge = await startBridge({ assistant: { now: () => now } });
+    await openSession(bridge, { bridge: { min: 0, max: 0 }, relay: { version: "0.0.1" } });
+    let { data } = await json(`${bridge.url}/api/assistant/status`);
+    expect(data.refusal).toEqual({ update: "connection", relay: { version: "0.0.1" }, client: { name: "Test", version: "1" } });
+
+    now += 1000;
+    await openSession();
+    ({ data } = await json(`${bridge.url}/api/assistant/status`));
+    expect(data.refusal).toBeNull();
+  });
+
+  it("stays clear after the updated session ends, and after access is turned off", async () => {
+    bridge = await startBridge();
+    await openSession(bridge, { bridge: { min: 0, max: 0 } });
+    const { data: session } = await openSession();
+    await json(`${bridge.url}${BRIDGE_BASE}/session`, { method: "DELETE", headers: sessionHeaders(session) });
+    expect((await json(`${bridge.url}/api/assistant/status`)).data.refusal).toBeNull();
+
+    await openSession(bridge, { bridge: { min: 0, max: 0 } });
+    bridge.access.set(false);
+    await bridge.assistant.settled();
+    bridge.access.set(true);
+    await bridge.assistant.settled();
+    expect((await json(`${bridge.url}/api/assistant/status`)).data.refusal).toBeNull();
+  });
+
+  it("doesn't take a malformed handshake for a version mismatch", async () => {
+    bridge = await startBridge();
+    expect((await openSession(bridge, { bridge: { min: 3, max: 1 } })).status).toBe(409);
+    expect((await openSession(bridge, { bridge: null })).status).toBe(409);
+    expect((await json(`${bridge.url}/api/assistant/status`)).data.refusal).toBeNull();
+  });
+
+  it("forgets a refusal after a while", async () => {
+    let now = 1_000_000;
+    bridge = await startBridge({ assistant: { now: () => now } });
+    await openSession(bridge, { bridge: { min: 99, max: 99 } });
+    expect((await json(`${bridge.url}/api/assistant/status`)).data.refusal.update).toBe("app");
+    now += 11 * 60 * 1000;
+    expect((await json(`${bridge.url}/api/assistant/status`)).data.refusal).toBeNull();
+  });
+
+  it("serves connection details without the token", async () => {
+    bridge = await startBridge({
+      assistant: { connect: { launch: { command: "/relay/node", args: ["/relay/widgetizer-mcp.mjs"] }, extensionPath: null, dataRoot: "/data" } },
+    });
+    const { data } = await json(`${bridge.url}/api/assistant/connect`);
+    expect(data.details).toMatchObject({ command: "/relay/node", args: ["/relay/widgetizer-mcp.mjs"] });
+    expect(data.dataRoot).toBe("/data");
+    expect(data.extension).toBeNull();
+    expect(JSON.stringify(data)).not.toContain(bridge.token());
+    expect((await fetch(`${bridge.url}/api/assistant/extension`)).status).toBe(404);
+  });
+
+  it("hands out the Claude extension file", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "wz-mcpb-"));
+    const file = path.join(dir, "widgetizer.mcpb");
+    writeFileSync(file, "zip bytes");
+    bridge = await startBridge({ assistant: { connect: { launch: null, extensionPath: file } } });
+    const { data } = await json(`${bridge.url}/api/assistant/connect`);
+    expect(data.details).toBeNull();
+    expect(data.extension).toEqual({ version: RELAY_VERSION, download: "/api/assistant/extension", needsDataRoot: false });
+    const res = await fetch(`${bridge.url}/api/assistant/extension`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toContain("widgetizer.mcpb");
+    expect(await res.text()).toBe("zip bytes");
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("reports a failed publication instead of claiming to be ready", async () => {

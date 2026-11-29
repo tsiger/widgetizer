@@ -37,6 +37,7 @@ import { createConnectionFile } from "@widgetizer/assistant/local";
 import { createRequestGuard } from "./server/requestGuard.js";
 import { createAssistantOwnerStore } from "./server/assistantOwner.js";
 import { createAssistantSite } from "./server/assistantSite.js";
+import { relayLaunch } from "./server/assistantConnect.js";
 import { migrateAssistantTables } from "./server/assistantDb.js";
 import { createSiteGenerations, holdAssetWrites } from "./server/siteGenerations.js";
 import { acquireOwnerFence } from "./server/ownerFence.js";
@@ -138,6 +139,7 @@ function createAssistant(adapters, { db, generations, ledger, editorSecret }) {
     appInfo: { version: readAppVersion() },
     publisher: createConnectionFile({ dataRoot: DATA_DIR, ownerStore: createAssistantOwnerStore(db) }),
     editorProtected,
+    connect: relayLaunch({ dataRoot: DATA_DIR }),
     jobs: createJobDeps(adapters, { db, generations, ledger, editorSecret }),
   });
 }
