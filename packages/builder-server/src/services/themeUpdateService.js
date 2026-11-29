@@ -22,6 +22,7 @@ import { AREA_TEMPLATES_DIR, areaFromTemplate } from "@widgetizer/core/sharedAre
 import { findThemeSetting } from "@widgetizer/core/themeSettingChanges";
 import { projectLanguages } from "../utils/contentLanguage.js";
 import { loadableCollectionSchemas } from "./collectionService.js";
+import { forgetProjectRenderCaches } from "@widgetizer/render-engine";
 
 /**
  * Updatable paths - these are copied from theme to project during updates.
@@ -396,7 +397,18 @@ async function readUpdatePresetSettings(themeSourceDir, preset) {
  * @returns {Promise<{newVersion: string|null}>} The version from the theme source's theme.json, or null if unreadable
  * @throws {Error} When the update could not be applied; the project is unchanged
  */
-export async function applyThemeUpdateToDir({ themeSourceDir, projectDir, languages = [], preset = null }) {
+export async function applyThemeUpdateToDir(params) {
+  try {
+    return await swapInThemeUpdate(params);
+  } finally {
+    // Whatever the outcome, the theme files may have changed while a render
+    // read them: the swap, a rollback and the recovery of an earlier run all
+    // move them. Rendering must not keep what it parsed in the meantime.
+    forgetProjectRenderCaches(params.projectDir);
+  }
+}
+
+async function swapInThemeUpdate({ themeSourceDir, projectDir, languages = [], preset = null }) {
   const stageDir = path.join(projectDir, STAGE_DIR);
   const backupDir = path.join(projectDir, BACKUP_DIR);
 

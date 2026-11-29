@@ -73,6 +73,9 @@ import coreSiteStringsEn from "@widgetizer/core/widgets/locales/en.json" with { 
 
 // Cache for LiquidJS engines, keyed by project directory path
 const engineCache = new Map();
+// projectDir -> number, bumped by forgetProjectRenderCaches so an icon read
+// that was running then does not cache what it read.
+const iconGenerations = new Map();
 
 // Helper to get or create an engine for a specific project
 function getOrCreateEngine(projectDir, themeSnippetsDir, coreSnippetsDir) {
@@ -91,6 +94,21 @@ function getOrCreateEngine(projectDir, themeSnippetsDir, coreSnippetsDir) {
 
   engineCache.set(cacheKey, engine);
   return engine;
+}
+
+/**
+ * Drop what rendering keeps from a project's theme files: its engine, which in
+ * production holds every snippet it has parsed for as long as the process runs,
+ * and its icons, which a publish never checks for changes. Call after anything
+ * rewrites those files (a theme update), or the old ones keep rendering.
+ * @param {string} projectDir - The same project directory passed in render `deps`
+ */
+export function forgetProjectRenderCaches(projectDir) {
+  engineCache.delete(projectDir);
+  iconGenerations.set(projectDir, (iconGenerations.get(projectDir) || 0) + 1);
+  for (const [projectId, entry] of global.iconsCache || []) {
+    if (entry.projectDir === projectDir) global.iconsCache.delete(projectId);
+  }
 }
 
 // Authoring tools share the runtime dialect, with optional stricter diagnostics.
@@ -963,11 +981,20 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
 
   // Cache for project icons (with mtime tracking)
   if (!global.iconsCache) {
-    global.iconsCache = new Map(); // projectId -> { icons: {}, prefix: '', mtime: number }
+    global.iconsCache = new Map(); // projectId -> { icons: {}, prefix: '', mtime: number, projectDir }
   }
 
   // Check if icons need to be reloaded (new project, or file changed in preview mode)
   let shouldReloadIcons = !global.iconsCache.has(projectId);
+  // Taken before any read: if the project's render caches are dropped while this
+  // render reads icons.json, what it read may be the replaced file, so it is
+  // used for this render only and not cached.
+  const iconsGeneration = iconGenerations.get(deps.projectDir) || 0;
+  let loadedIcons = null;
+  const keepIcons = (entry) => {
+    loadedIcons = { ...entry, projectDir: deps.projectDir };
+    if ((iconGenerations.get(deps.projectDir) || 0) === iconsGeneration) global.iconsCache.set(projectId, loadedIcons);
+  };
 
   // Fixed name; guarded so a symlinked icons.json can't pull JSON in from
   // outside the project. null → the reads below fail and icons stay empty.
@@ -1002,20 +1029,18 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
         const stats = await fs.stat(iconsPath);
         const content = await fs.readFile(iconsPath, "utf8");
         const iconsData = JSON.parse(content);
-        global.iconsCache.set(projectId, { ...iconsData, mtime: stats.mtimeMs });
+        keepIcons({ ...iconsData, mtime: stats.mtimeMs });
       } else {
-        global.iconsCache.set(projectId, { icons: {}, mtime: 0 });
+        keepIcons({ icons: {}, mtime: 0 });
       }
     } catch (err) {
       console.warn(`Failed to load icons for project ${projectId}:`, err);
       // Ensure we have an entry even if failed
-      if (!global.iconsCache.has(projectId)) {
-        global.iconsCache.set(projectId, { icons: {}, mtime: 0 });
-      }
+      if (!global.iconsCache.has(projectId)) keepIcons({ icons: {}, mtime: 0 });
     }
   }
 
-  const projectIcons = global.iconsCache.get(projectId) || { icons: {} };
+  const projectIcons = loadedIcons || global.iconsCache.get(projectId) || { icons: {} };
 
   // Flatten grouped icons into a single icons object for Liquid templates
   // Supports both: { icons: {...} } and { groups: { "Category": {...} } }
