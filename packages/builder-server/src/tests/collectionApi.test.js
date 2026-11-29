@@ -228,6 +228,19 @@ describe("item mutations", () => {
     assert.equal(res._json.slug, "only-copy");
   });
 
+  it("numbers the copies of an item and of its copy, like pages and menus", async () => {
+    await createNews({ settings: { title: "Src" } });
+    const duplicate = (itemSlug) => call(collectionController.duplicateItem, { params: { collectionType: "news", itemSlug } });
+
+    const first = await duplicate("src");
+    assert.equal(first._json.settings.title, "Src (Copy)");
+    const ofCopy = await duplicate(first._json.slug);
+    assert.equal(ofCopy._status, 201, JSON.stringify(ofCopy._json));
+    assert.equal(ofCopy._json.settings.title, "Src (Copy 2)");
+    const again = await duplicate("src");
+    assert.equal(again._json.settings.title, "Src (Copy 3)");
+  });
+
   it("duplicates (201), reorders, deletes (200), then 404s re-delete", async () => {
     await createNews({ settings: { title: "Src" } });
     const dup = await call(collectionController.duplicateItem, {
@@ -383,6 +396,22 @@ describe("items in another language (API)", () => {
       query: { language: "el" },
     });
     assert.equal(read._json.uuid, el._json.uuid);
+  });
+
+  it("numbers a copy against the titles of its own language only", async () => {
+    await createNews({ slug: "story", settings: { title: "Story" } });
+    await createNews({ slug: "story-copy", settings: { title: "Story (Copy)" } });
+    await createNews({ slug: "story", settings: { title: "Story" }, language: "el" });
+
+    const el = await call(collectionController.duplicateItem, {
+      params: { collectionType: "news", itemSlug: "story" },
+      query: { language: "el" },
+    });
+    assert.equal(el._status, 201, JSON.stringify(el._json));
+    assert.equal(el._json.settings.title, "Story (Copy)");
+
+    const en = await call(collectionController.duplicateItem, { params: { collectionType: "news", itemSlug: "story" } });
+    assert.equal(en._json.settings.title, "Story (Copy 2)");
   });
 
   it("refuses a language the project has not enabled", async () => {
