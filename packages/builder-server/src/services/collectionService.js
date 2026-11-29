@@ -29,6 +29,7 @@ import { resolveRichtextMediaInSettings } from "@widgetizer/core/richtextMedia";
 import { resolveRichtextLinksInSettings } from "@widgetizer/core/richtextLinks";
 import { resolveMenuSettings } from "@widgetizer/render-engine";
 import { sanitizeSlug, generateUniqueSlug } from "../utils/slugHelpers.js";
+import { generateCopyName } from "../utils/namingHelpers.js";
 import {
   isReservedItemSlug,
   isReservedSlugPrefix,
@@ -1072,8 +1073,11 @@ export async function duplicateCollectionItem(storage, scope, collectionType, so
 
   const settings = { ...(source.settings || {}) };
   const titleSetting = (schema.settings || []).find((s) => s.usedAsTitle);
-  if (titleSetting && settings[titleSetting.id]) {
-    settings[titleSetting.id] = `${settings[titleSetting.id]} (Copy)`;
+  if (titleSetting && typeof settings[titleSetting.id] === "string" && settings[titleSetting.id]) {
+    // Numbered against this language's titles, as pages and menus are: a copy of a copy is "X (Copy 2)".
+    const loaded = await readCollectionItems(storage, scope, collectionType, lang);
+    const existingTitles = (loaded?.items ?? []).map((existing) => existing.settings?.[titleSetting.id]).filter((title) => typeof title === "string");
+    settings[titleSetting.id] = generateCopyName(settings[titleSetting.id], existingTitles);
   }
 
   // A copy is a new item in its own translation group, not a translation of the source.
