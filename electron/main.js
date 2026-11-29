@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { isSafePreviewPath } from "./previewPath.js";
 import { windowOpenTarget } from "./windowOpenPolicy.js";
 import { viewerOriginsFromEnv } from "./viewerOrigins.js";
+import { createCloseGuard } from "./closeGuard.js";
 
 // Constants
 const DEFAULT_PORT = "3001";
@@ -16,6 +17,22 @@ const DOCS_URL = "https://docs.widgetizer.org";
 // State
 let mainWindow = null;
 let previewWindow = null;
+
+// Asks before the main window closes, or the app quits, with unsaved edits.
+const closeGuard = createCloseGuard({
+  askPage: () => {
+    if (!mainWindow) return;
+    // The dialog is in the window: a minimized or hidden one would leave a quit
+    // that seems to do nothing.
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send("close-requested");
+  },
+  closeWindow: () => mainWindow?.close(),
+  quitApp: () => app.quit(),
+  log: (message) => log(message),
+});
 let serverProcess = null;
 let logFile = null;
 let serverReadyDeferred = null;
@@ -357,8 +374,11 @@ function createWindow() {
 
   applyWindowOpenPolicy(mainWindow);
 
+  mainWindow.on("close", () => closeGuard.onClose());
+
   mainWindow.on("closed", () => {
     log("Main window closed");
+    closeGuard.onClosed();
     mainWindow = null;
   });
 
@@ -411,16 +431,9 @@ function createWindow() {
     }
   });
 
-  // Don't let a stuck beforeunload handler prevent window close. Electron shows no
-  // leave-page prompt of its own, and this can't distinguish a hung page from the
-  // navigation guards' legitimate "unsaved changes" objection — so on desktop the
-  // window closes without asking and unsaved edits are discarded. The in-app
-  // guards only cover navigation inside the app. Whether the desktop app
-  // should warn on close instead is an open product question.
-  mainWindow.webContents.on("will-prevent-unload", (event) => {
-    log("Renderer attempted to prevent unload — allowing close");
-    event.preventDefault();
-  });
+  // The navigation guards object to unloading with unsaved edits. On a close or
+  // quit the page asks in the app's dialog; see closeGuard.js.
+  mainWindow.webContents.on("will-prevent-unload", (event) => closeGuard.onWillPreventUnload(event));
 
   return mainWindow;
 }
@@ -819,6 +832,15 @@ function setupIpcHandlers() {
     }
   });
 
+  // Only the main window's page answers a close request.
+  const fromMainWindow = (event) => mainWindow && event.sender === mainWindow.webContents;
+  ipcMain.on("close-request-asking", (event) => {
+    if (fromMainWindow(event)) closeGuard.onAsking();
+  });
+  ipcMain.on("close-request-answer", (event, discard) => {
+    if (fromMainWindow(event)) closeGuard.onAnswer(discard === true);
+  });
+
   ipcMain.on("open-preview-window", (_event, previewPath) => {
     openPreviewWindow(previewPath).catch((err) => {
       log(`Failed to open preview window: ${err.message}`);
@@ -885,13 +907,18 @@ function setupAutoUpdater() {
 
   autoUpdater.on("error", (err) => {
     log(`Update error: ${err.message}`);
+    // A restart that failed leaves the app open: later closes must ask again.
+    closeGuard.revokeAllowClose();
   });
 
   ipcMain.on("download-update", () => {
     autoUpdater.downloadUpdate();
   });
 
+  // The page has already asked about unsaved edits (UpdateBanner), and the
+  // installer may close the app whatever the page answers now.
   ipcMain.on("install-update", () => {
+    closeGuard.allowClose();
     autoUpdater.quitAndInstall();
   });
 
@@ -959,6 +986,13 @@ app.on("activate", () => {
 
 app.on("before-quit", () => {
   log("App before-quit event");
+  closeGuard.onBeforeQuit();
+});
+
+// Not before-quit: a window with unsaved edits can still cancel the quit then,
+// and the app must keep working when the user keeps editing.
+app.on("will-quit", () => {
+  log("App will-quit event");
   isQuitting = true;
   stopServer();
 });

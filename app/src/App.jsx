@@ -17,6 +17,7 @@ import UpdateBanner from "./components/layout/UpdateBanner";
 import DebugStatePanel from "./components/dev/DebugStatePanel";
 import ToastContainer from "@widgetizer/editor-ui/components/ui/ToastContainer.jsx";
 import { ConfirmProvider } from "@widgetizer/editor-ui/components/ui/ConfirmProvider.jsx";
+import DesktopCloseGuard from "./components/layout/DesktopCloseGuard";
 import ErrorBoundary from "@widgetizer/editor-ui/components/ui/ErrorBoundary.jsx";
 import StaleProjectCurtain, {
   StaleLanguageBanner,
@@ -118,9 +119,10 @@ const router = createBrowserRouter([
 function AppWithToast() {
   return (
     <>
-      <UpdateBanner />
       <ConfirmProvider>
+        <UpdateBanner />
         <RouterProvider router={router} />
+        <DesktopCloseGuard />
       </ConfirmProvider>
       <LanguageInitializer />
       <ToastContainer />
