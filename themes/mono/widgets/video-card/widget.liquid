@@ -1,0 +1,151 @@
+{% enqueue_script src: "video-card.js", defer: true, priority: 35 %}
+
+{%- capture yt_embed_url -%}{% youtube src: widget.settings.youtube_video, output: 'url', autoplay: true %}{%- endcapture -%}
+{%- assign yt_embed_url = yt_embed_url | strip -%}
+{%- capture yt_thumb_url -%}{% youtube src: widget.settings.youtube_video, output: 'thumbnail', quality: 'hqdefault' %}{%- endcapture -%}
+{%- assign yt_thumb_url = yt_thumb_url | strip -%}
+
+{%- assign has_yt = false -%}
+{%- if yt_embed_url != blank and yt_embed_url contains 'http' -%}{%- assign has_yt = true -%}{%- endif -%}
+{%- assign has_mp4 = false -%}
+{%- if widget.settings.video_file != blank -%}{%- assign has_mp4 = true -%}{%- endif -%}
+
+{%- if has_yt or has_mp4 or renderMode == 'preview' -%}
+<section
+  id="{{ widget.id }}"
+  class="widget widget-type-video-card widget-{{ widget.id }}{% if widget.settings.top_spacing != 'auto' %} spacing-top-{{ widget.settings.top_spacing }}{% endif %}{% if widget.settings.bottom_spacing != 'auto' %} spacing-bottom-{{ widget.settings.bottom_spacing }}{% endif %}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="video-card"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      & .mono-video-card {
+        overflow: hidden;
+      }
+
+      & .mono-video-stage {
+        position: relative;
+        aspect-ratio: 16 / 9;
+        background: #0b1120;
+        overflow: hidden;
+
+        & iframe,
+        & video,
+        & img {
+          position: absolute;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          border: 0;
+          object-fit: cover;
+        }
+      }
+
+      & .mono-video-facade {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        padding: 0;
+        background: transparent;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      & .mono-video-play {
+        position: relative;
+        z-index: 2;
+        width: 6.4rem;
+        height: 6.4rem;
+        border-radius: 50%;
+        background: rgba(15, 23, 42, 0.82);
+        color: #ffffff;
+        border: 0.2rem solid rgba(255, 255, 255, 0.85);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: transform var(--transition-speed-fast) var(--transition-ease), background-color var(--transition-speed-fast) var(--transition-ease);
+
+        & .icon {
+          width: 2.8rem;
+          height: 2.8rem;
+        }
+      }
+
+      & .mono-video-facade:hover .mono-video-play {
+        transform: scale(1.08);
+        background: var(--accent);
+        color: var(--accent-text);
+        border-color: var(--accent);
+      }
+
+      & .mono-video-meta {
+        padding: var(--space-md) var(--space-lg);
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+      }
+    }
+  </style>
+
+  <div class="widget-container">
+    <div class="mono-card mono-video-card reveal">
+      <div class="mono-video-stage">
+        {% if has_yt %}
+          <button
+            type="button"
+            class="mono-video-facade"
+            data-yt-embed="{{ yt_embed_url }}"
+            data-yt-title="{{ widget.settings.title | default: 'YouTube video' }}"
+            aria-label="{{ 'site.mono.play_video' | t }}"
+          >
+            {% if widget.settings.poster_image != blank %}
+              {% image src: widget.settings.poster_image, size: 'medium', srcset: true, sizes: '(max-width: 720px) 100vw, 640px' %}
+            {% elsif yt_thumb_url != blank %}
+              <img src="{{ yt_thumb_url }}" alt="{{ widget.settings.title }}" loading="lazy" />
+            {% endif %}
+            <span class="mono-video-play" aria-hidden="true">
+              {% render 'icon', icon: 'player-play' %}
+            </span>
+          </button>
+        {% elsif has_mp4 %}
+          {% assign clip_name = widget.settings.video_file | split: '/' | last %}
+          {% capture poster_url %}{% if widget.settings.poster_image != blank %}{% image src: widget.settings.poster_image, size: 'medium', output: 'path' %}{% endif %}{% endcapture %}
+          <video
+            src="{{ filePath | append: '/' | append: clip_name }}"
+            controls
+            playsinline
+            preload="metadata"
+            {% if poster_url != blank %}poster="{{ poster_url | strip }}"{% endif %}
+          ></video>
+        {% else %}
+          <div style="display:flex;align-items:center;justify-content:center;height:100%;color:#94a3b8;font-size:1.4rem;padding:2rem;text-align:center;">
+            {{ 'site.mono.empty_video' | t }}
+          </div>
+        {% endif %}
+      </div>
+
+      {% if widget.settings.eyebrow != blank or widget.settings.title != blank or widget.settings.description != blank %}
+        <div class="mono-video-meta">
+          {% if widget.settings.eyebrow != blank %}
+            <span class="w-eyebrow t-uppercase" data-setting="eyebrow">{{ widget.settings.eyebrow }}</span>
+          {% endif %}
+          {% if widget.settings.title != blank %}
+            {% if widget.index == 1 %}
+              <h1 class="w-title t-lg" data-setting="title">{{ widget.settings.title }}</h1>
+            {% else %}
+              <h2 class="w-title t-lg" data-setting="title">{{ widget.settings.title }}</h2>
+            {% endif %}
+          {% endif %}
+          {% if widget.settings.description != blank %}
+            <p class="w-meta t-sm" data-setting="description">{{ widget.settings.description }}</p>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{%- endif -%}
