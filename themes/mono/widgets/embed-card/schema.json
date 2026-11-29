@@ -1,0 +1,65 @@
+{
+  "type": "embed-card",
+  "displayName": "tTheme:embed_card.name",
+  "aliases": ["embed", "iframe", "spotify", "calendly", "cal", "map", "html", "widget"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:global.widgets.settings.title.label",
+      "default": ""
+    },
+    {
+      "type": "code",
+      "id": "code",
+      "label": "tTheme:embed_card.settings.code.label",
+      "description": "tTheme:embed_card.settings.code.description",
+      "language": "html",
+      "rows": 8,
+      "default": ""
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "checkbox",
+      "id": "framed",
+      "label": "tTheme:embed_card.settings.framed.label",
+      "default": true
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ]
+}

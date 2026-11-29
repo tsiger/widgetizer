@@ -1,0 +1,116 @@
+{% enqueue_script src: "countdown-card.js", defer: true, priority: 37 %}
+
+{%- assign cta_href = widget.settings.link.href | safe_url -%}
+
+{%- if widget.settings.target_date != blank or widget.settings.title != blank or renderMode == 'preview' -%}
+<section
+  id="{{ widget.id }}"
+  class="widget widget-type-countdown-card widget-{{ widget.id }}{% if widget.settings.top_spacing != 'auto' %} spacing-top-{{ widget.settings.top_spacing }}{% endif %}{% if widget.settings.bottom_spacing != 'auto' %} spacing-bottom-{{ widget.settings.bottom_spacing }}{% endif %}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="countdown-card"
+  data-target-date="{{ widget.settings.target_date }}"
+  data-target-time="{{ widget.settings.target_time | default: '00:00' }}"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      & .mono-countdown-card {
+        padding: calc(2.2rem * var(--spacing-scale));
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: var(--space-md);
+      }
+
+      & .mono-countdown-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: var(--space-xs);
+        width: 100%;
+        max-width: 38rem;
+      }
+
+      & .mono-countdown-cell {
+        padding: var(--space-sm) var(--space-xs);
+        border-radius: var(--radius-md);
+        background: color-mix(in srgb, var(--text-heading) 6%, transparent);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.25rem;
+      }
+
+      & .mono-countdown-num {
+        font-family: var(--typography-heading_font-family, inherit);
+        font-weight: 700;
+        font-size: calc(var(--font-size-2xl) * var(--heading-scale));
+        font-variant-numeric: tabular-nums;
+        line-height: 1.1;
+        color: var(--text-heading);
+      }
+
+      & .mono-countdown-unit {
+        font-size: 1.1rem;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-muted);
+        font-weight: 600;
+      }
+
+      & .mono-countdown-done[hidden] {
+        display: none;
+      }
+    }
+  </style>
+
+  <div class="widget-container">
+    <div class="mono-card mono-countdown-card reveal">
+      {% if widget.settings.eyebrow != blank %}
+        <span class="mono-badge" data-setting="eyebrow">{{ widget.settings.eyebrow }}</span>
+      {% endif %}
+
+      {% if widget.settings.title != blank %}
+        {% if widget.index == 1 %}
+          <h1 class="w-headline t-2xl" data-setting="title">{{ widget.settings.title }}</h1>
+        {% else %}
+          <h2 class="w-headline t-2xl" data-setting="title">{{ widget.settings.title }}</h2>
+        {% endif %}
+      {% endif %}
+
+      <div class="mono-countdown-grid" data-countdown-grid>
+        <div class="mono-countdown-cell">
+          <span class="mono-countdown-num" data-cd-days>00</span>
+          <span class="mono-countdown-unit">{{ 'site.mono.cd_days' | t }}</span>
+        </div>
+        <div class="mono-countdown-cell">
+          <span class="mono-countdown-num" data-cd-hours>00</span>
+          <span class="mono-countdown-unit">{{ 'site.mono.cd_hours' | t }}</span>
+        </div>
+        <div class="mono-countdown-cell">
+          <span class="mono-countdown-num" data-cd-mins>00</span>
+          <span class="mono-countdown-unit">{{ 'site.mono.cd_mins' | t }}</span>
+        </div>
+        <div class="mono-countdown-cell">
+          <span class="mono-countdown-num" data-cd-secs>00</span>
+          <span class="mono-countdown-unit">{{ 'site.mono.cd_secs' | t }}</span>
+        </div>
+      </div>
+
+      <p class="w-title t-lg mono-countdown-done" data-countdown-done data-setting="expired_text" hidden>
+        {{ widget.settings.expired_text }}
+      </p>
+
+      {% if cta_href != blank and widget.settings.link.text != blank %}
+        <a
+          href="{{ cta_href }}"
+          class="widget-button widget-button-primary"
+          {% if widget.settings.link.target == '_blank' %}target="_blank" rel="noopener noreferrer"{% endif %}
+        >
+          <span>{{ widget.settings.link.text }}</span>
+          {% render 'icon', icon: 'arrow-up-right' %}
+        </a>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{%- endif -%}

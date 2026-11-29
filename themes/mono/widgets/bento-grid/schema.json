@@ -1,0 +1,347 @@
+{
+  "type": "bento-grid",
+  "displayName": "tTheme:bento_grid.name",
+  "aliases": ["bento", "tiles", "grid", "cards", "portfolio", "dashboard"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:global.widgets.settings.title.label",
+      "default": ""
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "range",
+      "id": "columns_desktop",
+      "label": "tTheme:bento_grid.settings.columns_desktop.label",
+      "default": 4,
+      "min": 2,
+      "max": 4,
+      "step": 1
+    },
+    {
+      "type": "range",
+      "id": "row_height",
+      "label": "tTheme:bento_grid.settings.row_height.label",
+      "default": 160,
+      "min": 120,
+      "max": 240,
+      "step": 10,
+      "unit": "px"
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "type": "link_tile",
+      "displayName": "tTheme:bento_grid.blocks.link_tile.name",
+      "settings": [
+        {
+          "type": "header",
+          "id": "content_header",
+          "label": "tTheme:global.widgets.settings.content_header.label"
+        },
+        {
+          "type": "icon",
+          "id": "icon",
+          "label": "tTheme:bento_grid.blocks.link_tile.settings.icon.label",
+          "default": "sparkles"
+        },
+        {
+          "type": "text",
+          "id": "heading",
+          "label": "tTheme:global.widgets.settings.heading.label",
+          "default": "Project Title"
+        },
+        {
+          "type": "text",
+          "id": "subtitle",
+          "label": "tTheme:bento_grid.blocks.link_tile.settings.subtitle.label",
+          "default": "Short description"
+        },
+        {
+          "type": "text",
+          "id": "badge",
+          "label": "tTheme:bento_grid.blocks.link_tile.settings.badge.label",
+          "default": ""
+        },
+        {
+          "type": "link",
+          "id": "link",
+          "label": "tTheme:bento_grid.blocks.link_tile.settings.link.label",
+          "hide_text": true,
+          "default": { "href": "https://example.com", "text": "", "target": "_blank" }
+        },
+        {
+          "type": "header",
+          "id": "display_header",
+          "label": "tTheme:global.widgets.settings.display_header.label"
+        },
+        {
+          "type": "select",
+          "id": "size",
+          "label": "tTheme:bento_grid.blocks.shared.size.label",
+          "default": "2x1",
+          "options": [
+            { "value": "1x1", "label": "tTheme:bento_grid.blocks.shared.size.options.1x1" },
+            { "value": "2x1", "label": "tTheme:bento_grid.blocks.shared.size.options.2x1" },
+            { "value": "1x2", "label": "tTheme:bento_grid.blocks.shared.size.options.1x2" },
+            { "value": "2x2", "label": "tTheme:bento_grid.blocks.shared.size.options.2x2" }
+          ]
+        },
+        {
+          "type": "color",
+          "id": "custom_bg",
+          "label": "tTheme:bento_grid.blocks.shared.custom_bg.label",
+          "default": ""
+        },
+        {
+          "type": "select",
+          "id": "tone",
+          "label": "tTheme:bento_grid.blocks.shared.tone.label",
+          "default": "auto",
+          "options": [
+            { "value": "auto", "label": "tTheme:bento_grid.blocks.shared.tone.options.auto" },
+            { "value": "light", "label": "tTheme:bento_grid.blocks.shared.tone.options.light" },
+            { "value": "dark", "label": "tTheme:bento_grid.blocks.shared.tone.options.dark" }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "image_tile",
+      "displayName": "tTheme:bento_grid.blocks.image_tile.name",
+      "settings": [
+        {
+          "type": "header",
+          "id": "content_header",
+          "label": "tTheme:global.widgets.settings.content_header.label"
+        },
+        {
+          "type": "image",
+          "id": "image",
+          "label": "tTheme:global.widgets.settings.image.label"
+        },
+        {
+          "type": "text",
+          "id": "heading",
+          "label": "tTheme:global.widgets.settings.heading.label",
+          "default": ""
+        },
+        {
+          "type": "text",
+          "id": "caption",
+          "label": "tTheme:global.widgets.settings.caption.label",
+          "default": ""
+        },
+        {
+          "type": "link",
+          "id": "link",
+          "label": "tTheme:bento_grid.blocks.image_tile.settings.link.label",
+          "hide_text": true,
+          "default": { "href": "", "text": "", "target": "_blank" }
+        },
+        {
+          "type": "header",
+          "id": "display_header",
+          "label": "tTheme:global.widgets.settings.display_header.label"
+        },
+        {
+          "type": "select",
+          "id": "size",
+          "label": "tTheme:bento_grid.blocks.shared.size.label",
+          "default": "2x2",
+          "options": [
+            { "value": "1x1", "label": "tTheme:bento_grid.blocks.shared.size.options.1x1" },
+            { "value": "2x1", "label": "tTheme:bento_grid.blocks.shared.size.options.2x1" },
+            { "value": "1x2", "label": "tTheme:bento_grid.blocks.shared.size.options.1x2" },
+            { "value": "2x2", "label": "tTheme:bento_grid.blocks.shared.size.options.2x2" }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "stat_tile",
+      "displayName": "tTheme:bento_grid.blocks.stat_tile.name",
+      "settings": [
+        {
+          "type": "header",
+          "id": "content_header",
+          "label": "tTheme:global.widgets.settings.content_header.label"
+        },
+        {
+          "type": "icon",
+          "id": "icon",
+          "label": "tTheme:bento_grid.blocks.stat_tile.settings.icon.label",
+          "default": "star"
+        },
+        {
+          "type": "text",
+          "id": "value",
+          "label": "tTheme:bento_grid.blocks.stat_tile.settings.value.label",
+          "default": "42K+"
+        },
+        {
+          "type": "text",
+          "id": "label",
+          "label": "tTheme:bento_grid.blocks.stat_tile.settings.label.label",
+          "default": "Newsletter readers"
+        },
+        {
+          "type": "header",
+          "id": "display_header",
+          "label": "tTheme:global.widgets.settings.display_header.label"
+        },
+        {
+          "type": "select",
+          "id": "size",
+          "label": "tTheme:bento_grid.blocks.shared.size.label",
+          "default": "1x1",
+          "options": [
+            { "value": "1x1", "label": "tTheme:bento_grid.blocks.shared.size.options.1x1" },
+            { "value": "2x1", "label": "tTheme:bento_grid.blocks.shared.size.options.2x1" }
+          ]
+        },
+        {
+          "type": "color",
+          "id": "custom_bg",
+          "label": "tTheme:bento_grid.blocks.shared.custom_bg.label",
+          "default": ""
+        },
+        {
+          "type": "select",
+          "id": "tone",
+          "label": "tTheme:bento_grid.blocks.shared.tone.label",
+          "default": "auto",
+          "options": [
+            { "value": "auto", "label": "tTheme:bento_grid.blocks.shared.tone.options.auto" },
+            { "value": "light", "label": "tTheme:bento_grid.blocks.shared.tone.options.light" },
+            { "value": "dark", "label": "tTheme:bento_grid.blocks.shared.tone.options.dark" }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "note_tile",
+      "displayName": "tTheme:bento_grid.blocks.note_tile.name",
+      "settings": [
+        {
+          "type": "header",
+          "id": "content_header",
+          "label": "tTheme:global.widgets.settings.content_header.label"
+        },
+        {
+          "type": "text",
+          "id": "eyebrow",
+          "label": "tTheme:global.widgets.settings.eyebrow.label",
+          "default": "Now"
+        },
+        {
+          "type": "text",
+          "id": "heading",
+          "label": "tTheme:global.widgets.settings.heading.label",
+          "default": "Currently working on"
+        },
+        {
+          "type": "richtext",
+          "id": "body",
+          "label": "tTheme:bento_grid.blocks.note_tile.settings.body.label",
+          "default": "<p>Shipping fresh open-source templates and writing about calm software.</p>"
+        },
+        {
+          "type": "header",
+          "id": "display_header",
+          "label": "tTheme:global.widgets.settings.display_header.label"
+        },
+        {
+          "type": "select",
+          "id": "size",
+          "label": "tTheme:bento_grid.blocks.shared.size.label",
+          "default": "2x1",
+          "options": [
+            { "value": "1x1", "label": "tTheme:bento_grid.blocks.shared.size.options.1x1" },
+            { "value": "2x1", "label": "tTheme:bento_grid.blocks.shared.size.options.2x1" },
+            { "value": "1x2", "label": "tTheme:bento_grid.blocks.shared.size.options.1x2" },
+            { "value": "2x2", "label": "tTheme:bento_grid.blocks.shared.size.options.2x2" }
+          ]
+        }
+      ]
+    }
+  ],
+  "defaultBlocks": [
+    {
+      "type": "link_tile",
+      "settings": {
+        "icon": "sparkles",
+        "heading": "Featured Portfolio",
+        "subtitle": "Case studies & interactive work",
+        "badge": "New",
+        "size": "2x2",
+        "link": { "href": "https://example.com/work", "text": "", "target": "_blank" }
+      }
+    },
+    {
+      "type": "link_tile",
+      "settings": {
+        "icon": "github",
+        "heading": "GitHub",
+        "subtitle": "@alexrivera",
+        "size": "1x1",
+        "link": { "href": "https://github.com", "text": "", "target": "_blank" }
+      }
+    },
+    {
+      "type": "stat_tile",
+      "settings": {
+        "icon": "mail",
+        "value": "18K",
+        "label": "Subscribers",
+        "size": "1x1"
+      }
+    },
+    {
+      "type": "note_tile",
+      "settings": {
+        "eyebrow": "Currently",
+        "heading": "Based in Lisbon",
+        "body": "<p>Available for advisory & design sprints next month.</p>",
+        "size": "2x1"
+      }
+    }
+  ]
+}

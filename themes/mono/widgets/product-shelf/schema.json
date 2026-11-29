@@ -1,0 +1,140 @@
+{
+  "type": "product-shelf",
+  "displayName": "tTheme:product_shelf.name",
+  "aliases": ["shop", "store", "products", "affiliate", "merch", "picks", "recommendations"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:global.widgets.settings.title.label",
+      "default": "Shop & Picks"
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "select",
+      "id": "layout",
+      "label": "tTheme:product_shelf.settings.layout.label",
+      "default": "grid",
+      "options": [
+        { "value": "grid", "label": "tTheme:product_shelf.settings.layout.options.grid" },
+        { "value": "carousel", "label": "tTheme:product_shelf.settings.layout.options.carousel" }
+      ]
+    },
+    {
+      "type": "range",
+      "id": "columns_desktop",
+      "label": "tTheme:product_shelf.settings.columns_desktop.label",
+      "default": 2,
+      "min": 2,
+      "max": 3,
+      "step": 1
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "type": "product",
+      "displayName": "tTheme:product_shelf.blocks.product.name",
+      "settings": [
+        {
+          "type": "header",
+          "id": "content_header",
+          "label": "tTheme:global.widgets.settings.content_header.label"
+        },
+        {
+          "type": "image",
+          "id": "image",
+          "label": "tTheme:global.widgets.settings.image.label"
+        },
+        {
+          "type": "text",
+          "id": "tag",
+          "label": "tTheme:product_shelf.blocks.product.settings.tag.label",
+          "default": ""
+        },
+        {
+          "type": "text",
+          "id": "heading",
+          "label": "tTheme:global.widgets.settings.heading.label",
+          "default": "Product Name"
+        },
+        {
+          "type": "text",
+          "id": "price",
+          "label": "tTheme:product_shelf.blocks.product.settings.price.label",
+          "default": "$29"
+        },
+        {
+          "type": "text",
+          "id": "subtitle",
+          "label": "tTheme:product_shelf.blocks.product.settings.subtitle.label",
+          "default": ""
+        },
+        {
+          "type": "link",
+          "id": "link",
+          "label": "tTheme:product_shelf.blocks.product.settings.link.label",
+          "hide_text": true,
+          "default": { "href": "https://example.com", "text": "", "target": "_blank" }
+        }
+      ]
+    }
+  ],
+  "defaultBlocks": [
+    {
+      "type": "product",
+      "settings": {
+        "tag": "Digital",
+        "heading": "Icon Pack Pro",
+        "price": "$24",
+        "subtitle": "300+ crisp vector icons",
+        "link": { "href": "https://example.com/icons", "text": "", "target": "_blank" }
+      }
+    },
+    {
+      "type": "product",
+      "settings": {
+        "tag": "Guide",
+        "heading": "Freelance Playbook",
+        "price": "$19",
+        "subtitle": "Templates & pricing sheets",
+        "link": { "href": "https://example.com/playbook", "text": "", "target": "_blank" }
+      }
+    }
+  ]
+}
