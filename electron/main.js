@@ -393,9 +393,26 @@ function createWindow() {
     log(`Page failed to load: ${errorDescription} (${errorCode}) - URL: ${validatedURL}`);
   });
 
-  // Handle unresponsive renderer — offer to wait or force-reload
-  mainWindow.on("unresponsive", () => {
+  // Handle unresponsive renderer — offer to wait or force-reload. Electron also
+  // reports a window as unresponsive a few seconds after a close the page kept
+  // open to ask about unsaved edits; a page that still runs code is not hung,
+  // and offering "Reload" there would throw the edits away.
+  mainWindow.on("unresponsive", async () => {
     log("Window became unresponsive");
+    const window = mainWindow;
+    const answers = await Promise.race([
+      window.webContents.executeJavaScript("true").then(
+        () => true,
+        () => false,
+      ),
+      new Promise((resolve) => setTimeout(() => resolve(false), 1000)),
+    ]);
+    if (answers) {
+      log("The page still answers — not offering to reload");
+      return;
+    }
+    if (!mainWindow || mainWindow !== window || window.isDestroyed()) return;
+    log("Offering to reload the unresponsive window");
     dialog
       .showMessageBox(mainWindow, {
         type: "warning",
