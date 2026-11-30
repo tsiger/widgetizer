@@ -23,7 +23,7 @@ WORKDIR /app
 # dependency actually changes. This is an npm-workspaces monorepo, so every
 # workspace package.json must exist before install.
 # (Adding a new package under packages/? Add a matching COPY line here.)
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 COPY packages/core/package.json ./packages/core/
 COPY packages/render-engine/package.json ./packages/render-engine/
 COPY packages/builder-server/package.json ./packages/builder-server/

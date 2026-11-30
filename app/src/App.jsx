@@ -14,6 +14,7 @@ import NotFound from "./pages/NotFound";
 import RouteError from "./pages/RouteError";
 import AdminMenu from "./components/layout/AdminMenu";
 import UpdateBanner from "./components/layout/UpdateBanner";
+import SessionExpiredBanner from "./components/layout/SessionExpiredBanner";
 import DebugStatePanel from "./components/dev/DebugStatePanel";
 import ToastContainer from "@widgetizer/editor-ui/components/ui/ToastContainer.jsx";
 import { ConfirmProvider } from "@widgetizer/editor-ui/components/ui/ConfirmProvider.jsx";
@@ -30,6 +31,7 @@ import usePageStore from "@widgetizer/editor-ui/stores/pageStore";
 import { registerProjectStore } from "@widgetizer/editor-ui/lib/activeProjectId";
 import { useStaleActiveProjectDetection } from "@widgetizer/editor-ui/hooks/useStaleActiveProjectDetection";
 import { handleActiveProjectChange } from "./lib/projectSwitchCoordinator";
+import { initLoginSession } from "./lib/loginSession";
 import "./i18n";
 
 // Register project store for apiFetch X-Project-Id header injection.
@@ -119,6 +121,7 @@ function AppWithToast() {
   return (
     <>
       <UpdateBanner />
+      <SessionExpiredBanner />
       <ConfirmProvider>
         <RouterProvider router={router} />
       </ConfirmProvider>
@@ -132,9 +135,12 @@ function App() {
   const activeProjectId = useProjectStore((state) => state.activeProject?.id);
   const prevProjectIdRef = useRef(activeProjectId);
 
-  // Bootstrap stores on mount
+  // Bootstrap stores on mount. The login watch goes first so it sees the
+  // very first reply too.
   useEffect(() => {
+    const stopLoginSession = initLoginSession();
     useProjectStore.getState().fetchActiveProject();
+    return stopLoginSession;
   }, []);
 
   useEffect(() => {

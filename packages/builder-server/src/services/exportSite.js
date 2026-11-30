@@ -84,12 +84,20 @@ function decodeSitePath(sitePath) {
 }
 
 /**
- * @param {{ getCurrent: () => (null | { exportRoot: string, sitePath: string }) }} options
+ * @param {{ getCurrent: () => (null | { exportRoot: string, sitePath: string }), auth?: object|null }} options
  * @returns {import('express').Express} the app; call `http.createServer(app)` yourself
  */
-export function createExportSiteApp({ getCurrent }) {
+export function createExportSiteApp({ getCurrent, auth = null }) {
   const app = express();
   app.disable("x-powered-by");
+
+  if (process.env.NODE_ENV === "production") {
+    app.set("trust proxy", 1);
+  }
+
+  if (auth) {
+    app.use(auth.createViewerMiddleware({ startPath: START_PATH }));
+  }
 
   app.use((req, res) => {
     res.setHeader("Cache-Control", "no-store");

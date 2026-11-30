@@ -38,15 +38,43 @@ Everything you create lives in a volume called `widgetizer-data`, mounted at
 
 ## Hosting it on a server
 
-Two things to change once it is not just on your own machine:
+Three things to set up once it is not just on your own machine:
 
-1. **`SERVER_URL`** in `docker-compose.yml`: set it to the address people use in
+1. **Password protection (`AUTH_PASSWORD`)**: create a `.env` file next to
+   `docker-compose.yml` with:
+
+   ```bash
+   AUTH_PASSWORD=choose-a-strong-password
+   # Optional: add a username (omit for password-only sign-in)
+   # AUTH_USERNAME=admin
+   ```
+
+   When `AUTH_PASSWORD` is set, Widgetizer shows a sign-in page before letting
+   anyone open the editor or view exports. Signing in once unlocks both the
+   editor and the export viewer. Leave `AUTH_PASSWORD` empty for no login.
+   Optional settings: `AUTH_SECRET` (your own session signing secret; a random
+   one is created and kept in the data volume if omitted) and
+   `AUTH_SESSION_TTL_HOURS` (how long a login stays active, default `168` = 7
+   days).
+
+   Good to know:
+
+   - Changing the password (or username) signs everyone out.
+   - **Sign out** is in the **Manage** menu. It signs out that browser only; to
+     end every sign-in at once, change the password.
+   - After 10 wrong passwords from one address, or 100 from all addresses
+     together, sign-in is blocked for up to 15 minutes.
+   - With login on, **View** on the Export page needs the export viewer
+     (below). With `EXPORT_VIEWER_PORT: "off"` exports can only be downloaded.
+
+2. **`SERVER_URL`** in `docker-compose.yml`: set it to the address people use in
    the browser (e.g. `https://builder.example.com` or `http://<server-ip>:3001`).
    The live preview needs this to load images correctly.
-2. **Port / HTTPS**: the `"3001:3001"` line maps host port to container port.
+3. **Port / HTTPS**: the `"3001:3001"` line maps host port to container port.
    For a real domain with HTTPS, put it behind a reverse proxy (nginx, Caddy or
-   Traefik) that forwards to the container. Forward the export viewer too
-   (below).
+   Traefik) that forwards to the container. Always use HTTPS when exposing a
+   password-protected instance on the public internet. Forward the export viewer
+   too (below).
 
 ## The export viewer
 
