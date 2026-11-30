@@ -9,6 +9,8 @@ import { startOssServer } from "../app/server-common.js";
 // so it can build the renderer URL without guessing.
 await startOssServer({
   defaultPort: 0,
+  // The desktop app has no login, even when AUTH_PASSWORD is in the environment.
+  login: false,
   onReady: (port, viewer) => {
     if (process.parentPort) {
       process.parentPort.postMessage({ type: "server-ready", port, viewerOrigins: viewer?.origins ?? [] });

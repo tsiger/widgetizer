@@ -23,6 +23,17 @@ services:
       # set it to your real address (e.g. https://builder.example.com or
       # http://<server-ip>:3001).
       SERVER_URL: http://localhost:3001
+      # Optional login protection for self-hosting. Leave empty for no login
+      # (local use). Set AUTH_PASSWORD in a `.env` file next to this file (or
+      # directly here) to require signing in before accessing the editor or
+      # export previews. AUTH_USERNAME is optional (omit for password-only login).
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-}
+      AUTH_USERNAME: ${AUTH_USERNAME:-}
+      # Optional signing secret for login sessions (a random one is created
+      # and kept in the data volume if omitted).
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      # How long a sign-in lasts, in hours (default 168 = 7 days).
+      AUTH_SESSION_TTL_HOURS: ${AUTH_SESSION_TTL_HOURS:-}
       # The export viewer's public address, when it isn't the app's address
       # with the port one up (e.g. a separate host behind a proxy). Only its
       # origin counts: the viewer needs the root of its own host or port, so a
@@ -34,6 +45,8 @@ services:
       # links, a missing address answers JSON instead of the 404 page, the
       # export's scripts run on the app's own address, and nothing a viewed
       # site stores is cleared between views. The exported files are unaffected.
+      # With AUTH_PASSWORD set, View is unavailable in this mode (exports can
+      # still be downloaded).
       # EXPORT_VIEWER_PORT: "off"
     volumes:
       # Named volume that keeps your projects, database, uploads and installed

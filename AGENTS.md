@@ -114,6 +114,7 @@ Copy `.env.example` to `.env`. Key variables:
 - `VITE_API_URL` — Frontend API base URL
 - `SERVER_URL` — Server's self-referencing URL
 - `NODE_ENV` — development/production
+- `AUTH_PASSWORD` — Turns on the optional single-user login for the web/Docker server (with `AUTH_USERNAME`, `AUTH_SECRET`, `AUTH_SESSION_TTL_HOURS`; see `docs-llms/core-security.md`)
 
 ## Electron Desktop App
 
