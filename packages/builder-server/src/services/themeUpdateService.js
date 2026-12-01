@@ -33,7 +33,7 @@ const UPDATABLE_PATHS = [
   "widgets",
   "snippets",
   "locales",
-  "screenshot.png",
+  "screenshot.webp",
   // collection-types are theme-owned: replaced wholesale
   // from the theme source on update. collections/ (user item data) is protected
   // and never appears here.

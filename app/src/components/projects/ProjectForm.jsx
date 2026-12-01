@@ -578,7 +578,8 @@ export default function ProjectForm({
                           <img
                             src={getPresetScreenshotUrl(selectedTheme, preset.id, preset.hasScreenshot)}
                             alt={preset.name}
-                            className="w-full aspect-square object-cover"
+                            className="w-full aspect-[4/5] object-cover object-top"
+                            loading="lazy"
                           />
                           {selectedPreset === preset.id ? (
                             <div className="absolute top-2 right-2 w-6 h-6 bg-pink-500 rounded-full flex items-center justify-center shadow">

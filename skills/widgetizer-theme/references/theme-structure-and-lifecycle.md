@@ -4,7 +4,7 @@ Rule labels (Enforced, Contract, Convention) are defined in `SKILL.md`. This ref
 
 ## Package acceptance versus a functioning theme
 
-**Enforced by theme ZIP upload:** one consistent root folder; safe archive paths; root `theme.json`, `layout.liquid`, and `screenshot.png`; entries beneath `assets/`, `templates/`, and `widgets/`; parseable manifest JSON; truthy `name`, `version`, and `author`; accepted version syntax; valid effective collection definitions when present. An update import validates the merged collection definitions, not only the incoming files.
+**Enforced by theme ZIP upload:** one consistent root folder; safe archive paths; root `theme.json`, `layout.liquid`, and `screenshot.webp`; entries beneath `assets/`, `templates/`, and `widgets/`; parseable manifest JSON; truthy `name`, `version`, and `author`; accepted version syntax; valid effective collection definitions when present. An update import validates the merged collection definitions, not only the incoming files.
 
 The directory checks use archive-entry prefixes. They are not exhaustive checks that those folders contain working assets, pages, or widgets. Author real files rather than depending on empty ZIP-directory entries.
 
@@ -12,7 +12,7 @@ Version syntax is `digits.digits.digits`, for example `1.0.0`. The current parse
 
 **Contract:** a usable theme also needs valid widget schemas/templates, renderable starter pages, all referenced assets/snippets, and a layout that emits its content. Every advertised feature must work in the editor and export. Import acceptance alone proves none of these.
 
-**Convention:** provide a real 1280 x 720 PNG screenshot and `locales/en.json` (at least `{}` for a theme with direct labels, no global setting groups, and no theme-owned visitor words). ZIP upload checks the screenshot's presence, not its dimensions, and does not require locales. The editor titles each global settings group from `global.<group>.name` in the locale file, so add that entry for every group. See localization for a matching example. The starter's screenshot is a placeholder; replace it with a real capture of the finished theme, or tell the author it still needs one.
+**Convention:** provide a real 720 x 900 PNG screenshot and `locales/en.json` (at least `{}` for a theme with direct labels, no global setting groups, and no theme-owned visitor words). ZIP upload checks the screenshot's presence, not its dimensions, and does not require locales. The editor titles each global settings group from `global.<group>.name` in the locale file, so add that entry for every group. See localization for a matching example. The starter's screenshot is a placeholder; replace it with a real capture of the finished theme, or tell the author it still needs one.
 
 ## Authored files
 
@@ -20,7 +20,7 @@ Version syntax is `digits.digits.digits`, for example `1.0.0`. The current parse
 my-theme/
   theme.json
   layout.liquid
-  screenshot.png
+  screenshot.webp
   assets/
     base.css
   widgets/
@@ -132,7 +132,7 @@ Project creation excludes templates from the general copy and instantiates them 
 
 At project update:
 
-- Theme infrastructure (`layout.liquid`, `assets`, `widgets`, `snippets`, `locales`, `screenshot.png`, `collection-types`) is refreshed.
+- Theme infrastructure (`layout.liquid`, `assets`, `widgets`, `snippets`, `locales`, `screenshot.webp`, `collection-types`) is refreshed.
 - Defaults come from the new manifest, with the project's preset settings (from the new version of that preset) applied over them; then matching customized settings are preserved; new settings get defaults; removed definitions are dropped. A delta only needs the preset files it changes: a preset left out of a delta still comes through from the earlier versions. Deleting a preset from the theme (a deletion marker, so it is gone from the assembled theme) leaves its projects on the theme's defaults; owner-set values still survive. Moving a setting between groups keeps a unique setting ID's owner value and gives it the preset's default in its new group, but it is not a transparent rename: Liquid references and CSS variables that name the old group must be updated.
 - Existing pages, uploaded media, and collection item data are protected. Missing starter pages/menus can be added; existing content is preserved.
 - Changes to collection definitions can leave archived or newly required fields. A theme update does not automatically migrate arbitrary item schemas or translate content.

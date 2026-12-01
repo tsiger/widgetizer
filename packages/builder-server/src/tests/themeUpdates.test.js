@@ -80,7 +80,7 @@ async function createBaseTheme() {
     path.join(testThemeDir, "layout.liquid"),
     "<!-- Base layout v1.0.0 -->\n<html><body>{{ content }}</body></html>",
   );
-  await fs.writeFile(path.join(testThemeDir, "screenshot.png"), "PNG_PLACEHOLDER_V1");
+  await fs.writeFile(path.join(testThemeDir, "screenshot.webp"), "PNG_PLACEHOLDER_V1");
 
   // assets/
   await fs.ensureDir(path.join(testThemeDir, "assets"));
@@ -412,8 +412,8 @@ describe("Base files preserved", () => {
     assert.ok(await fileExists("menus/main.json"));
   });
 
-  it("screenshot.png preserved from base", async () => {
-    assert.ok(await fileExists("screenshot.png"));
+  it("screenshot.webp preserved from base", async () => {
+    assert.ok(await fileExists("screenshot.webp"));
   });
 });
 
