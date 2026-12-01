@@ -230,7 +230,7 @@ describe("validationRefusal", () => {
   const error = (file, message = "broken") => ({ level: "error", file, rule: "template-shape", message });
 
   it("lets a theme with no errors through, warnings and all", () => {
-    expect(validationRefusal(report([{ level: "warning", file: "screenshot.png", rule: "screenshot", message: "size" }]))).toBe(null);
+    expect(validationRefusal(report([{ level: "warning", file: "screenshot.webp", rule: "screenshot", message: "size" }]))).toBe(null);
   });
 
   it("refuses a theme with errors, naming each", () => {

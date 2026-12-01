@@ -259,11 +259,36 @@ export function validateTheme(dir) {
     }
   }
 
-  function pngSize(file) {
+  function webpSize(file) {
     const buffer = fs.readFileSync(file);
-    const isPng =
-      buffer.length > 24 && buffer.readUInt32BE(0) === 0x89504e47 && buffer.toString("ascii", 12, 16) === "IHDR";
-    return isPng ? { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) } : null;
+    if (
+      buffer.length < 30 ||
+      buffer.toString("ascii", 0, 4) !== "RIFF" ||
+      buffer.toString("ascii", 8, 12) !== "WEBP"
+    ) {
+      return null;
+    }
+    const chunk = buffer.toString("ascii", 12, 16);
+    if (chunk === "VP8 " && buffer.length >= 30) {
+      return {
+        width: buffer.readUInt16LE(26) & 0x3fff,
+        height: buffer.readUInt16LE(28) & 0x3fff,
+      };
+    }
+    if (chunk === "VP8L" && buffer.length >= 25) {
+      const bits = buffer.readUInt32LE(21);
+      return {
+        width: (bits & 0x3fff) + 1,
+        height: ((bits >> 14) & 0x3fff) + 1,
+      };
+    }
+    if (chunk === "VP8X" && buffer.length >= 30) {
+      return {
+        width: 1 + (buffer[24] | (buffer[25] << 8) | (buffer[26] << 16)),
+        height: 1 + (buffer[27] | (buffer[28] << 8) | (buffer[29] << 16)),
+      };
+    }
+    return null;
   }
 
   function distance(a, b) {
@@ -1917,13 +1942,13 @@ export function validateTheme(dir) {
     }
   }
 
-  /** The theme's own screenshot is landscape; a preset's is square, because the app shows preset cards square. */
+  /** Theme and preset screenshots share one 4:5 portrait WebP spec (720×900). */
   function checkScreenshot(file, width, height) {
     if (!isFile(file)) return;
-    const size = pngSize(file);
-    if (!size) error(file, "screenshot", "screenshot.png is not a valid PNG file.");
+    const size = webpSize(file);
+    if (!size) error(file, "screenshot", "screenshot.webp is not a valid WebP file.");
     else if (size.width !== width || size.height !== height) {
-      warn(file, "screenshot", `screenshot.png is ${size.width}×${size.height}; use ${width}×${height}.`);
+      warn(file, "screenshot", `screenshot.webp is ${size.width}×${size.height}; use ${width}×${height}.`);
     }
   }
 
@@ -1979,7 +2004,7 @@ export function validateTheme(dir) {
           "A preset cannot contain collection-types/; collection definitions belong to the theme.",
         );
 
-      checkScreenshot(path.join(dir, "screenshot.png"), 1024, 1024);
+      checkScreenshot(path.join(dir, "screenshot.webp"), 720, 900);
 
       const overridesFile = path.join(dir, "preset.json");
       if (isFile(overridesFile)) {
@@ -2361,7 +2386,7 @@ export function validateTheme(dir) {
   }
 
   function checkPackage() {
-    for (const name of ["layout.liquid", "screenshot.png"]) {
+    for (const name of ["layout.liquid", "screenshot.webp"]) {
       if (!isFile(path.join(themeRoot, name)))
         error(path.join(themeRoot, name), "required-file", `${name} is required.`);
     }
@@ -2369,7 +2394,7 @@ export function validateTheme(dir) {
       if (!isDir(path.join(themeRoot, name)))
         error(path.join(themeRoot, name), "required-file", `The ${name}/ folder is required.`);
     }
-    checkScreenshot(path.join(themeRoot, "screenshot.png"), 1280, 720);
+    checkScreenshot(path.join(themeRoot, "screenshot.webp"), 720, 900);
     for (const name of ["node_modules", "package.json", ".git"]) {
       if (exists(path.join(themeRoot, name))) {
         warn(

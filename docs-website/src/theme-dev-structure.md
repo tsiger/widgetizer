@@ -25,7 +25,7 @@ Every theme lives under `themes/{theme-name}/` and follows the same layout. The 
 themes/my-theme/
 ├── theme.json
 ├── layout.liquid
-├── screenshot.png
+├── screenshot.webp
 ├── widgets/
 │   ├── my-widget/
 │   │   ├── schema.json
@@ -63,12 +63,12 @@ themes/my-theme/
 │   ├── presets.json      # registry: default preset + list of presets
 │   ├── default/
 │   │   ├── preset.json
-│   │   ├── screenshot.png  # 1024×1024
+│   │   ├── screenshot.webp  # 720×900
 │   │   ├── menus/
 │   │   └── templates/
 │   └── alt-preset/
 │       ├── preset.json
-│       ├── screenshot.png
+│       ├── screenshot.webp
 │       ├── collections/  # starter collection items
 │       ├── media/        # starter images + manifest.json
 │       ├── menus/
@@ -95,9 +95,9 @@ The theme manifest. It must include `name`, `version`, and `author` at minimum. 
 
 The main HTML wrapper for every page. This is where global assets are loaded and where page content is inserted. See [Layout & Templates](theme-dev-layout-templates.html) and [Liquid Tags & Filters](theme-dev-liquid-assets.html) for required placeholders and asset loading.
 
-**`screenshot.png`**
+**`screenshot.webp`**
 
-A 1280x720 preview image shown in the theme picker.
+A 720x900 preview image shown in the theme picker.
 
 **`widgets/`**
 
@@ -124,7 +124,7 @@ JSON files named by language code (`en.json`, `el.json`). Each has two halves. K
 
 **`presets/`** (optional)
 
-A folder containing preset variants of the theme, listed in `presets/presets.json`. Each subfolder is one preset and contains its own `preset.json` (overridden theme settings), a square 1024×1024 `screenshot.png` (preview card shown during project creation; the theme's own screenshot is 1280×720), and optionally `menus/`, `templates/`, `collections/` and `media/` to ship preset-specific demo content. Presets are picked at project creation time; see [Themes](themes.html#theme-presets) for the user flow.
+A folder containing preset variants of the theme, listed in `presets/presets.json`. Each subfolder is one preset and contains its own `preset.json` (overridden theme settings), a square 720×900 `screenshot.webp` (preview card shown during project creation; the theme's own screenshot is 720×900), and optionally `menus/`, `templates/`, `collections/` and `media/` to ship preset-specific demo content. Presets are picked at project creation time; see [Themes](themes.html#theme-presets) for the user flow.
 
 # What Widgetizer Loads
 
@@ -182,7 +182,7 @@ Arch is not a separate theme for every preset. Brewline, Brightside, Shearline, 
 When a new project is created, the newest installed version of the theme (its `latest/` snapshot when there is one, otherwise the base) is copied into the project so it can be customized per project without modifying the original theme:
 
 - Destination: the project's own folder (`data/projects/<folderName>/` in a source install)
-- Copied items: every theme file (`theme.json`, `layout.liquid`, `widgets/`, `assets/`, `snippets/`, `menus/`, `locales/`, `collection-types/`, `screenshot.png`, …) **except** `updates/`, `latest/`, `presets/` and `preset-media/`
+- Copied items: every theme file (`theme.json`, `layout.liquid`, `widgets/`, `assets/`, `snippets/`, `menus/`, `locales/`, `collection-types/`, `screenshot.webp`, …) **except** `updates/`, `latest/`, `presets/` and `preset-media/`
 - `templates/` aren't copied as files: each template becomes a page, from the chosen preset's `templates/` when it has them, otherwise from the theme's root `templates/`. Menus follow the same rule.
 - Starter images come only from the chosen preset and are added to the project's media library; the rest of a `preset-media/` pool stays behind.
 

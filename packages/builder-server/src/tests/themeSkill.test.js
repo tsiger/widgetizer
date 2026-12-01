@@ -1147,7 +1147,7 @@ describe("theme validator checks preset starter media", () => {
   async function withMedia(dir, manifest, { images = ["hero.webp", "hero-small.webp"], listed = true } = {}) {
     if (listed) {
       await fs.outputJson(path.join(dir, "presets", "presets.json"), { presets: [{ id: "demo", name: "Demo" }] });
-      await fs.copy(path.join(dir, "screenshot.png"), path.join(dir, "presets", "demo", "screenshot.png"));
+      await fs.copy(path.join(dir, "screenshot.webp"), path.join(dir, "presets", "demo", "screenshot.webp"));
     }
     for (const image of images) await fs.outputFile(presetMedia(dir, "images", image), "IMG");
     if (manifest !== undefined) {
