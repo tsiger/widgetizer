@@ -241,6 +241,91 @@ describe("item mutations", () => {
     assert.equal(again._json.settings.title, "Src (Copy 3)");
   });
 
+  it("builds a copy's address from its new title, as pages do", async () => {
+    // The original's own address is not its title's, so each copy's can only come from the title.
+    await createNews({ slug: "summer", settings: { title: "Big Sale" } });
+    const duplicate = async (itemSlug) =>
+      (await call(collectionController.duplicateItem, { params: { collectionType: "news", itemSlug } }))._json;
+
+    const first = await duplicate("summer");
+    assert.deepEqual([first.title, first.slug], ["Big Sale (Copy)", "big-sale-copy"]);
+    const ofCopy = await duplicate(first.slug);
+    assert.deepEqual([ofCopy.title, ofCopy.slug], ["Big Sale (Copy 2)", "big-sale-copy-2"]);
+    const again = await duplicate("summer");
+    assert.deepEqual([again.title, again.slug], ["Big Sale (Copy 3)", "big-sale-copy-3"]);
+
+    // Each is saved under the address it was given.
+    for (const copy of [first, ofCopy, again]) {
+      const read = await call(collectionController.getItem, {
+        params: { collectionType: "news", itemSlug: copy.slug },
+      });
+      assert.equal(read._json.uuid, copy.uuid);
+    }
+  });
+
+  it("leaves an item that already has the copy's address alone", async () => {
+    await createNews({ settings: { title: "Src" } });
+    const taken = await createNews({ slug: "src-copy", settings: { title: "Something else" } });
+
+    const dup = await call(collectionController.duplicateItem, {
+      params: { collectionType: "news", itemSlug: "src" },
+    });
+    assert.equal(dup._json.settings.title, "Src (Copy)");
+    assert.equal(dup._json.slug, "src-copy-1");
+    const read = await call(collectionController.getItem, {
+      params: { collectionType: "news", itemSlug: "src-copy" },
+    });
+    assert.equal(read._json.uuid, taken._json.uuid);
+    assert.equal(read._json.title, "Something else");
+  });
+
+  it("builds the address from the original's when the title is in letters an address can't have", async () => {
+    await createNews({ slug: "intro", settings: { title: "日本語" } });
+
+    const first = await call(collectionController.duplicateItem, {
+      params: { collectionType: "news", itemSlug: "intro" },
+    });
+    assert.deepEqual([first._json.title, first._json.slug], ["日本語 (Copy)", "intro-copy"]);
+    const ofCopy = await call(collectionController.duplicateItem, {
+      params: { collectionType: "news", itemSlug: "intro-copy" },
+    });
+    assert.deepEqual([ofCopy._json.title, ofCopy._json.slug], ["日本語 (Copy 2)", "intro-copy-copy"]);
+  });
+
+  it("numbers a copy against the titles of its own collection only", async () => {
+    await storage.write(
+      scope,
+      "collection-types/services/schema.json",
+      JSON.stringify({ ...NEWS_SCHEMA, type: "services", slugPrefix: "services" }, null, 2),
+    );
+    await createNews({ settings: { title: "Src" } });
+    for (const title of ["Src (Copy)", "Src (Copy 2)"]) {
+      const other = await call(collectionController.createItem, {
+        params: { collectionType: "services" },
+        body: { settings: { title } },
+      });
+      assert.equal(other._status, 201, JSON.stringify(other._json));
+    }
+
+    const dup = await call(collectionController.duplicateItem, {
+      params: { collectionType: "news", itemSlug: "src" },
+    });
+    assert.equal(dup._status, 201, JSON.stringify(dup._json));
+    assert.equal(dup._json.settings.title, "Src (Copy)");
+  });
+
+  it("duplicates beside an item whose file can't be read, and still numbers the copy", async () => {
+    await createNews({ settings: { title: "Src" } });
+    await createNews({ settings: { title: "Src (Copy)" } });
+    await storage.write(scope, "collections/news/broken.json", "{ not json");
+
+    const dup = await call(collectionController.duplicateItem, {
+      params: { collectionType: "news", itemSlug: "src" },
+    });
+    assert.equal(dup._status, 201, JSON.stringify(dup._json));
+    assert.equal(dup._json.settings.title, "Src (Copy 2)");
+  });
+
   it("duplicates (201), reorders, deletes (200), then 404s re-delete", async () => {
     await createNews({ settings: { title: "Src" } });
     const dup = await call(collectionController.duplicateItem, {
