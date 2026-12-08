@@ -29,9 +29,9 @@ vi.mock("../../../../hooks/useLinkTargets", () => ({
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 // The picker itself is not under test: one button per choice it can report.
 vi.mock("../../../ui/Combobox", () => ({
-  default: ({ onChange, notice, inputRef }) => (
+  default: ({ value, onChange, notice, inputRef }) => (
     <div>
-      <input ref={inputRef} aria-label="link url" />
+      <input ref={inputRef} aria-label="link url" value={value} onChange={(event) => onChange(event.target.value)} />
       {notice}
       <button onClick={() => onChange("p-about")}>page</button>
       <button onClick={() => onChange("i-launch")}>item</button>
@@ -78,6 +78,56 @@ describe("LinkInput target choice", () => {
   it("stores no ref for a custom URL", () => {
     const stored = choose({ pageUuid: "p-about", href: "about.html", text: "Go" }, "custom");
     expect(stored).toEqual({ href: "https://example.com", text: "Go", target: "_self" });
+  });
+});
+
+describe("LinkInput with a link to part of a page", () => {
+  const PAGE_PART = { pageUuid: "p-about", href: "old-name.html#team", text: "Go", target: "_self" };
+  const ITEM_PART = {
+    collectionType: "news",
+    collectionItemUuid: "i-launch",
+    href: "news/old-name.html#photos",
+    text: "Go",
+    target: "_self",
+  };
+
+  function type(value, address) {
+    const onChange = vi.fn();
+    render(<LinkInput id="link" value={value} onChange={onChange} setting={{}} />);
+    fireEvent.change(screen.getByLabelText("link url"), { target: { value: address } });
+    return onChange.mock.calls[0][0];
+  }
+
+  it.each([
+    ["a page", PAGE_PART, "about.html#team"],
+    ["an item", ITEM_PART, "news/launch-day.html#photos"],
+    ["a page the stored address only names", { href: "about.html#team", text: "Go" }, "about.html#team"],
+  ])("shows the current address with its #part, for %s", (_name, value, shown) => {
+    render(<LinkInput id="link" value={value} onChange={vi.fn()} setting={{}} />);
+    expect(screen.getByLabelText("link url")).toHaveValue(shown);
+  });
+
+  it("shows a link to a whole page as that page", () => {
+    render(<LinkInput id="link" value={{ ...PAGE_PART, href: "about.html" }} onChange={vi.fn()} setting={{}} />);
+    expect(screen.getByLabelText("link url")).toHaveValue("p-about");
+  });
+
+  it("keeps the page when only the #part is changed or removed", () => {
+    expect(type(PAGE_PART, "about.html#history")).toEqual({ ...PAGE_PART, href: "about.html#history" });
+    cleanup();
+    expect(type(PAGE_PART, "about.html")).toEqual({ ...PAGE_PART, href: "about.html" });
+  });
+
+  it("keeps the item when only the #part is changed", () => {
+    expect(type(ITEM_PART, "news/launch-day.html#press")).toEqual({ ...ITEM_PART, href: "news/launch-day.html#press" });
+  });
+
+  it("keeps the page when a #part is typed after its address", () => {
+    expect(type({ ...PAGE_PART, href: "about.html" }, "about.html#team")).toEqual({ ...PAGE_PART, href: "about.html#team" });
+  });
+
+  it("drops the page when the rest of the address changes", () => {
+    expect(type(PAGE_PART, "elsewhere.html#team")).toEqual({ href: "elsewhere.html#team", text: "Go", target: "_self" });
   });
 });
 
