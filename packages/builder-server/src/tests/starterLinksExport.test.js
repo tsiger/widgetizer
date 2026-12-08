@@ -42,6 +42,7 @@ const PROJECTS_SCHEMA = {
   settings: [
     { type: "text", id: "title", label: "Title", required: true, usedAsTitle: true },
     { type: "link", id: "back", label: "Back" },
+    { type: "link", id: "photos", label: "Photos" },
   ],
 };
 
@@ -51,12 +52,14 @@ const CTA_SCHEMA = {
   settings: [
     { type: "link", id: "part", label: "Part" },
     { type: "link", id: "item", label: "Item" },
+    { type: "link", id: "itemPart", label: "Item part" },
     { type: "richtext", id: "body", label: "Body" },
   ],
 };
 const CTA_TEMPLATE =
   `<a class="part" href="{{ widget.settings.part.href }}">part</a>` +
   `<a class="item" href="{{ widget.settings.item.href }}">item</a>` +
+  `<a class="item-part" href="{{ widget.settings.itemPart.href }}">item part</a>` +
   `<div class="body">{{ widget.settings.body | raw }}</div>`;
 
 // What a theme ships: slug-format addresses, no references.
@@ -66,6 +69,7 @@ const starterWidgets = () => ({
     settings: {
       part: { href: "furniture.html#living", text: "Living", target: "_self" },
       item: { href: "projects/industrial.html", text: "Industrial", target: "_self" },
+      itemPart: { href: "projects/industrial.html#photos", text: "Photos", target: "_self" },
       body: '<p><a href="furniture.html#living">Living</a> <a href="projects/industrial.html#photos">Photos</a></p>',
     },
   },
@@ -88,7 +92,8 @@ before(async () => {
   await storage.write(
     scope,
     "collection-types/projects/template.liquid",
-    `<a class="back" href="{{ item.settings.back.href }}">back</a>`,
+    `<a class="back" href="{{ item.settings.back.href }}">back</a>` +
+      `<a class="photos" href="{{ item.settings.photos.href }}">photos</a>`,
   );
 
   await writePage("index.json", {
@@ -116,7 +121,11 @@ before(async () => {
     schemaVersion: 1,
     created: "2026-01-02T00:00:00.000Z",
     updated: "2026-01-02T00:00:00.000Z",
-    settings: { title: "Industrial", back: { href: "furniture.html#living", text: "Back", target: "_self" } },
+    settings: {
+      title: "Industrial",
+      back: { href: "furniture.html#living", text: "Back", target: "_self" },
+      photos: { href: "projects/industrial.html#photos", text: "Photos", target: "_self" },
+    },
   };
   await storage.write(scope, "collections/projects/industrial.json", JSON.stringify(item));
 
@@ -150,6 +159,7 @@ describe("starter links after their targets are renamed", () => {
     const html = await fs.readFile(path.join(dir, "index.html"), "utf8");
     assert.equal(hrefOf(html, "part"), "sofas.html#living");
     assert.equal(hrefOf(html, "item"), "projects/factory.html");
+    assert.equal(hrefOf(html, "item-part"), "projects/factory.html#photos");
     assert.ok(html.includes('href="sofas.html#living"'), html);
     assert.ok(html.includes('href="projects/factory.html#photos"'), html);
     assert.ok(!html.includes("furniture.html") && !html.includes("industrial.html"), "no old address is left");
@@ -159,11 +169,13 @@ describe("starter links after their targets are renamed", () => {
     const html = await fs.readFile(path.join(dir, "el", "index.html"), "utf8");
     assert.equal(hrefOf(html, "part"), "../sofas.html#living");
     assert.equal(hrefOf(html, "item"), "../projects/factory.html");
+    assert.equal(hrefOf(html, "item-part"), "../projects/factory.html#photos");
     assert.ok(html.includes('href="../projects/factory.html#photos"'), html);
   });
 
-  it("a link field inside a collection item follows the renamed page", async () => {
+  it("link fields inside a collection item follow the renamed page and the renamed item", async () => {
     const html = await fs.readFile(path.join(dir, "projects", "factory.html"), "utf8");
     assert.equal(hrefOf(html, "back"), "../sofas.html#living");
+    assert.equal(hrefOf(html, "photos"), "../projects/factory.html#photos");
   });
 });

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import {
   resolveRichtextLinkRefs,
@@ -113,6 +114,68 @@ describe("resolveRichtextLinkRefs keeps the stored href's #part", () => {
   });
 });
 
+// Link resolution runs on richtext the sanitizer has already passed, so it must not turn
+// the text inside an attribute's value into an attribute of its own.
+describe("resolveRichtextLinkRefs leaves every other attribute as it was", () => {
+  const attributesOf = (html) => {
+    const element = new DOMParser().parseFromString(html, "text/html").body.querySelector("a, p");
+    return Object.fromEntries([...element.attributes].map(({ name, value }) => [name, value]));
+  };
+
+  it.each([
+    [
+      "an apostrophe in the href",
+      `<a href="x.html'onmouseover=alert(1) '" data-page-uuid="page-1">x</a>`,
+      { href: "about-us.html", "data-page-uuid": "page-1" },
+    ],
+    [
+      "an apostrophe in the href's #part",
+      `<a href="x.html#y'onmouseover=alert(1) '" data-page-uuid="page-1">x</a>`,
+      { href: "about-us.html#y'onmouseover=alert(1) '", "data-page-uuid": "page-1" },
+    ],
+    [
+      "a $ replacement pattern in the href's #part",
+      '<a class="q onmouseover=alert(1) z" href="x.html#$`$&$$" data-page-uuid="page-1">x</a>',
+      { class: "q onmouseover=alert(1) z", href: "about-us.html#$`$&$$", "data-page-uuid": "page-1" },
+    ],
+    [
+      "an href inside another attribute's value",
+      `<a class="q href='z' onmouseover=alert(1) w" href="x.html" data-page-uuid="page-1">x</a>`,
+      { class: "q href='z' onmouseover=alert(1) w", href: "about-us.html", "data-page-uuid": "page-1" },
+    ],
+    [
+      "a uuid inside another attribute's value",
+      `<a class="q data-page-uuid='page-1'" href="https://example.com/">x</a>`,
+      { class: "q data-page-uuid='page-1'", href: "https://example.com/" },
+    ],
+    [
+      "a > inside another attribute's value",
+      `<a class="q > href='z' onmouseover=alert(1) w" href="x.html" data-page-uuid="page-1">x</a>`,
+      { class: "q > href='z' onmouseover=alert(1) w", href: "about-us.html", "data-page-uuid": "page-1" },
+    ],
+    [
+      "a whole link inside another element's attribute",
+      `<p class="<a data-page-uuid='page-1' href='x.html' onmouseover=alert(1) >">x</p>`,
+      { class: "<a data-page-uuid='page-1' href='x.html' onmouseover=alert(1) >" },
+    ],
+  ])("with %s", (_name, html, expected) => {
+    expect(attributesOf(resolveRichtextLinkRefs(html, deps))).toEqual(expected);
+  });
+
+  it("escapes a double quote a single-quoted href's #part carries", () => {
+    const html = `<a href='x.html#"onmouseover=alert(1) "' data-page-uuid='page-1'>x</a>`;
+    expect(attributesOf(resolveRichtextLinkRefs(html, deps))).toEqual({
+      href: 'about-us.html#"onmouseover=alert(1) "',
+      "data-page-uuid": "page-1",
+    });
+  });
+
+  it("drops only the href and the ref of a deleted target", () => {
+    const html = `<a class="q href='z' onmouseover=alert(1) w" href="x.html" data-page-uuid="deleted">x</a>`;
+    expect(attributesOf(resolveRichtextLinkRefs(html, deps))).toEqual({ class: "q href='z' onmouseover=alert(1) w" });
+  });
+});
+
 describe("resolveRichtextLinksInWidgetData", () => {
   it("resolves richtext in top-level settings and block settings", () => {
     const schema = {
@@ -195,6 +258,14 @@ describe("enrichRichtextLinkRefs with a #part at the end of the href", () => {
     expect(enrichRichtextLinkRefs('<a href="news/hello.html#photos">y</a>', maps)).toBe(
       '<a data-collection-item-uuid="item-1" href="news/hello.html#photos">y</a>',
     );
+  });
+
+  it("leaves an unfinished tag alone, however much of it there is", () => {
+    const html = `<a href="about.html">x</a>${"<p ".repeat(50_000)}`;
+    const started = performance.now();
+    expect(enrichRichtextLinkRefs(html, maps)).toContain("data-page-uuid");
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(enrichRichtextLinkRefs('<a href="about.html"', maps)).toBe('<a href="about.html"');
   });
 
   it("leaves a bare anchor and an unknown page alone", () => {

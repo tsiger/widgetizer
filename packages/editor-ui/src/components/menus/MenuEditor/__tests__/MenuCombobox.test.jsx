@@ -89,3 +89,26 @@ describe("MenuCombobox — the closed field names the target's language", () => 
     expect(screen.queryByTitle("English")).toBeNull();
   });
 });
+
+describe("MenuCombobox — text being typed", () => {
+  it("stays as typed until the field is left, even while it names a page", () => {
+    // "about.html" comes back as the page it names, as it does for a link tied to that page.
+    const field = (value) => (
+      <MenuCombobox
+        options={OPTIONS}
+        value={value}
+        onChange={vi.fn()}
+        placeholder="Select…"
+        isOpen={false}
+        onOpenChange={vi.fn()}
+      />
+    );
+    const { rerender } = render(field("about.html#team"));
+    const input = screen.getByPlaceholderText("Select…");
+    fireEvent.change(input, { target: { value: "about.html" } });
+    rerender(field("p1"));
+    expect(input).toHaveValue("about.html");
+    fireEvent.blur(input);
+    expect(input).toHaveValue("About");
+  });
+});

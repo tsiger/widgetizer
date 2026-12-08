@@ -107,7 +107,7 @@ The frontend is split across React pages under `packages/editor-ui/src/pages/` a
 ### Components
 
 - **`packages/editor-ui/src/components/menus/MenuForm.jsx`** — the shared name/description form used by both add and edit pages.
-- **`packages/editor-ui/src/components/menus/MenuEditor/`** — the structure editor (`index.jsx` plus `SortableList.jsx`, `SortableItem.jsx`, `DragOverlay.jsx`, the `MenuCombobox.jsx` link-target picker, and `utils/` tree helpers). The combobox lets the author pick an internal page or collection item as the link target, which writes back the corresponding stable UUID.
+- **`packages/editor-ui/src/components/menus/MenuEditor/`** — the structure editor (`index.jsx` plus `SortableList.jsx`, `SortableItem.jsx`, `DragOverlay.jsx`, the `MenuCombobox.jsx` link-target picker, and `utils/` tree helpers). The combobox lets the author pick an internal page or collection item as the link target, which writes back the corresponding stable UUID. A link to part of a page shows as its address (`furniture.html#living`) rather than the page's name; changing only the `#part` keeps the UUID.
 
 ### Route Context
 

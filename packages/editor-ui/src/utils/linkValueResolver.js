@@ -1,5 +1,20 @@
 import { splitHrefFragment } from "@widgetizer/core/internalHref";
 
+/** The stored address of a picker option (a page or a collection item), with a `#part` when there is one. */
+export function linkOptionHref(option, fragment = "") {
+  const path = option.isCollectionItem ? `${option.slugPrefix}/${option.slug}` : option.slug;
+  return `${path}.html${fragment}`;
+}
+
+/**
+ * Whether an address typed over a link differs from it only in the `#part`, so the
+ * link still goes to the same page or item and keeps its stable reference.
+ */
+export function changesOnlyFragment(typed, currentHref) {
+  const { path } = splitHrefFragment(typed);
+  return path !== "" && path === splitHrefFragment(currentHref).path;
+}
+
 /**
  * Resolve a stored `link` setting value to a display-ready shape for the editor's
  * link picker (LinkInput). Pure + side-effect free so it can be unit-tested.
@@ -35,7 +50,7 @@ export function resolveStoredLink(value = {}, optionsByUuid, pageOptionBySlug, l
       return {
         collectionType: collectionType || opt.collectionType,
         collectionItemUuid,
-        href: `${opt.slugPrefix}/${opt.slug}.html${fragment}`,
+        href: linkOptionHref(opt, fragment),
         text,
         target,
       };
@@ -47,7 +62,7 @@ export function resolveStoredLink(value = {}, optionsByUuid, pageOptionBySlug, l
   if (pageUuid) {
     const opt = optionsByUuid.get(pageUuid);
     if (opt) {
-      return { pageUuid, href: `${opt.slug}.html${fragment}`, text, target };
+      return { pageUuid, href: linkOptionHref(opt, fragment), text, target };
     }
     return value; // absent from options — preserve the ref
   }

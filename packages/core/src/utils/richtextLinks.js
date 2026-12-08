@@ -17,31 +17,64 @@
 
 import { pageHref, itemHref, splitHrefFragment } from "./internalHref.js";
 
-// Render content is DOMPurify-normalized (double-quoted), but the on-disk lifecycle
-// helpers also run on RAW stored HTML (source-mode / imported / preset), which may use
-// single quotes — so every attr/href matcher accepts either quote (["']). Values (uuids,
-// slugs) never contain quotes, so [^"'] is a safe value class.
-const ANCHOR_OPEN_TAG_RE = /<a\b[^>]*>/gi;
-const PAGE_UUID_ATTR_RE = /\s+data-page-uuid=["']([^"']*)["']/i;
-const ITEM_UUID_ATTR_RE = /\s+data-collection-item-uuid=["']([^"']*)["']/i;
-const HREF_ATTR_RE = /\s+href=["'][^"']*["']/i;
-const HREF_VALUE_RE = /\s+href=["']([^"']*)["']/i;
+// Links are found and changed by reading each tag's attributes, never by searching the
+// tag's text. Render resolution runs after the sanitizer, so an attribute value taken for
+// markup here would put a script back into the page: `class="href='x' onclick=…"` is one
+// harmless value, and so is a tag spelled out inside a value. Every tag is matched whole,
+// quoted values included, so nothing inside one is mistaken for another tag. The `>` is
+// optional only so an unfinished tag is read once, not again from each `<` inside it.
+// Attributes may be quoted either way: render content is DOMPurify-normalized
+// (double-quoted), but the on-disk helpers also run on raw stored HTML (source-mode,
+// imported, preset).
+const TAG_RE = /<\/?[a-z](?:"[^"]*"|'[^']*'|[^"'>])*>?/gi;
+const ANCHOR_OPEN_TAG_RE = /^<a[\s/][^]*>$/i;
+const ATTR_RE = /[\s/]+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/y;
+
+const PAGE_REF = "data-page-uuid";
+const ITEM_REF = "data-collection-item-uuid";
+
+/** `html` with `replace(openTag)` applied to each `<a …>` opening tag. */
+function replaceAnchorTags(html, replace) {
+  return html.replace(TAG_RE, (tag) => (ANCHOR_OPEN_TAG_RE.test(tag) ? replace(tag) : tag));
+}
+
+/** An anchor tag's attributes, each with its value and where it sits in the tag. */
+function attributesOf(openTag) {
+  const attributes = [];
+  ATTR_RE.lastIndex = "<a".length;
+  for (let start = ATTR_RE.lastIndex, m; (m = ATTR_RE.exec(openTag)); start = ATTR_RE.lastIndex) {
+    attributes.push({ name: m[1].toLowerCase(), value: m[2] ?? m[3] ?? m[4] ?? "", start, end: ATTR_RE.lastIndex });
+  }
+  return attributes;
+}
+
+/** The value of an anchor tag's attribute, undefined when it has none. */
+function attributeOf(openTag, name) {
+  return attributesOf(openTag).find((attribute) => attribute.name === name)?.value;
+}
+
+/** An anchor tag without the named attributes. */
+function stripAttrs(openTag, ...names) {
+  let kept = "";
+  let from = 0;
+  for (const { name, start, end } of attributesOf(openTag)) {
+    if (!names.includes(name)) continue;
+    kept += openTag.slice(from, start);
+    from = end;
+  }
+  return kept + openTag.slice(from);
+}
 
 /** The `#part` of an anchor's stored href, which a rebuilt href keeps. */
 function fragmentOf(openTag) {
-  const match = openTag.match(HREF_VALUE_RE);
-  return match ? splitHrefFragment(match[1]).fragment : "";
+  return splitHrefFragment(attributeOf(openTag, "href")).fragment;
 }
 
 function setHref(openTag, href) {
-  if (HREF_ATTR_RE.test(openTag)) {
-    return openTag.replace(HREF_ATTR_RE, ` href="${href}"`);
-  }
-  return openTag.replace(/^<a\b/i, `<a href="${href}"`);
-}
-
-function stripAttrs(openTag, ...res) {
-  return res.reduce((tag, re) => tag.replace(re, ""), openTag);
+  const written = ` href="${href.replaceAll('"', "&quot;")}"`;
+  const existing = attributesOf(openTag).find((attribute) => attribute.name === "href");
+  const { start, end } = existing ?? { start: "<a".length, end: "<a".length };
+  return openTag.slice(0, start) + written + openTag.slice(end);
 }
 
 /**
@@ -63,26 +96,26 @@ export function resolveRichtextLinkRefs(
   { pagesByUuid, collectionItemsByUuid, outputPathPrefix = "", cleanUrls = false, defaultLanguage = "" } = {},
 ) {
   if (typeof html !== "string" || html === "" || !html.includes("data-")) return html;
-  return html.replace(ANCHOR_OPEN_TAG_RE, (openTag) => {
-    const itemMatch = openTag.match(ITEM_UUID_ATTR_RE);
-    if (itemMatch) {
+  return replaceAnchorTags(html, (openTag) => {
+    const itemUuid = attributeOf(openTag, ITEM_REF);
+    if (itemUuid !== undefined) {
       if (!collectionItemsByUuid) return openTag; // map unavailable → fallback to stored href
-      const entry = collectionItemsByUuid.get(itemMatch[1]);
+      const entry = collectionItemsByUuid.get(itemUuid);
       if (entry) {
         const opts = { cleanUrls, outputPathPrefix, language: entry.language, defaultLanguage };
         return setHref(openTag, itemHref(entry.slugPrefix, entry.slug, opts) + fragmentOf(openTag));
       }
-      return stripAttrs(openTag, HREF_ATTR_RE, ITEM_UUID_ATTR_RE); // deleted → neutralize
+      return stripAttrs(openTag, "href", ITEM_REF); // deleted → neutralize
     }
-    const pageMatch = openTag.match(PAGE_UUID_ATTR_RE);
-    if (pageMatch) {
+    const pageUuid = attributeOf(openTag, PAGE_REF);
+    if (pageUuid !== undefined) {
       if (!pagesByUuid) return openTag;
-      const page = pagesByUuid.get(pageMatch[1]);
+      const page = pagesByUuid.get(pageUuid);
       if (page) {
         const opts = { cleanUrls, outputPathPrefix, language: page.language, defaultLanguage };
         return setHref(openTag, pageHref(page.slug, opts) + fragmentOf(openTag));
       }
-      return stripAttrs(openTag, HREF_ATTR_RE, PAGE_UUID_ATTR_RE);
+      return stripAttrs(openTag, "href", PAGE_REF);
     }
     return openTag;
   });
@@ -199,10 +232,8 @@ export function remapRichtextLinkRefs(html, { pageMap, itemMap } = {}) {
  */
 export function enrichRichtextLinkRefs(html, { pageSlugToUuid, itemUuidBySlugPath } = {}) {
   if (typeof html !== "string" || !html.includes("<a")) return html;
-  return html.replace(ANCHOR_OPEN_TAG_RE, (openTag) => {
-    const hrefMatch = openTag.match(HREF_VALUE_RE);
-    if (!hrefMatch) return openTag;
-    const href = hrefMatch[1];
+  return replaceAnchorTags(html, (openTag) => {
+    const href = attributeOf(openTag, "href");
     if (!href || href.includes("://") || href.startsWith("#")) return openTag;
     const target = splitHrefFragment(href).path;
     if (!target.endsWith(".html")) return openTag;
@@ -210,7 +241,7 @@ export function enrichRichtextLinkRefs(html, { pageSlugToUuid, itemUuidBySlugPat
     if (itemM && itemUuidBySlugPath) {
       const uuid = itemUuidBySlugPath.get(`${itemM[1]}/${itemM[2]}`);
       if (uuid) {
-        return stripAttrs(openTag, PAGE_UUID_ATTR_RE, ITEM_UUID_ATTR_RE).replace(
+        return stripAttrs(openTag, PAGE_REF, ITEM_REF).replace(
           /^<a\b/i,
           `<a data-collection-item-uuid="${uuid}"`,
         );
@@ -220,7 +251,7 @@ export function enrichRichtextLinkRefs(html, { pageSlugToUuid, itemUuidBySlugPat
     if (pageM && pageSlugToUuid) {
       const uuid = pageSlugToUuid.get(pageM[1]);
       if (uuid) {
-        return stripAttrs(openTag, PAGE_UUID_ATTR_RE, ITEM_UUID_ATTR_RE).replace(
+        return stripAttrs(openTag, PAGE_REF, ITEM_REF).replace(
           /^<a\b/i,
           `<a data-page-uuid="${uuid}"`,
         );
