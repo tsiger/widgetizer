@@ -13,11 +13,12 @@
  * Run with: node --test server/tests/media.test.js
  */
 
-import { describe, it, before, after, beforeEach } from "node:test";
+import { describe, it, before, after, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
 import path from "node:path";
 import os from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 
 // ============================================================================
@@ -904,6 +905,232 @@ describe("uploadProjectMedia", () => {
     const sanitized = await fs.readFile(filePath, "utf8");
     assert.ok(!sanitized.includes("onload"), "onload handler should be stripped");
     assert.ok(sanitized.includes("<circle"), "Valid SVG content should remain");
+  });
+
+  // An upload sent with the browser's name, as the route sends it (no `filename`).
+  async function jpegUpload(originalname, width, height) {
+    const buffer = await createTestJpeg(width, height);
+    return { originalname, mimetype: "image/jpeg", size: buffer.length, path: await stage(originalname, buffer) };
+  }
+  const upload = (file) => callController(uploadProjectMedia, { params: { projectId: PROJECT_ID }, files: [file] });
+  const storedWidth = async (name) =>
+    (await sharp(path.join(getProjectImagesDir(PROJECT_FOLDER), name)).metadata()).width;
+
+  // Hold the nth call of an asset storage method until release(). `reached`
+  // resolves when the call arrives. With `stale`, the call runs before it is
+  // held, so it returns what was true then.
+  function holdCall(method, { nth = 1, stale = false } = {}) {
+    const real = testAssetStorage[method].bind(testAssetStorage);
+    const reached = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    let calls = 0;
+    mock.method(testAssetStorage, method, async (...args) => {
+      if (++calls !== nth) return real(...args);
+      const early = stale ? await real(...args) : undefined;
+      reached.resolve();
+      await gate.promise;
+      return stale ? early : real(...args);
+    });
+    return { reached: reached.promise, release: gate.resolve };
+  }
+
+  it("refuses the upload when the folder can't be listed, and leaves the file with that name alone", async () => {
+    const existingPath = path.join(getProjectImagesDir(PROJECT_FOLDER), "photo.jpg");
+    const existing = await createTestJpeg(120, 90);
+    await fs.writeFile(existingPath, existing);
+
+    mock.method(testAssetStorage, "list", async () => {
+      throw new Error("EACCES: permission denied, scandir '/srv/data/uploads/images'");
+    });
+    let res;
+    try {
+      res = await upload(await jpegUpload("photo.jpg", 300, 200));
+    } finally {
+      mock.restoreAll();
+    }
+
+    assert.equal(res._status, 500);
+    assert.equal(
+      res._json.error,
+      "Couldn't check the media folder, so nothing was uploaded.",
+      "the person uploading isn't shown the system error or its path",
+    );
+    assert.deepEqual(await fs.readFile(existingPath), existing, "the existing file must be untouched");
+    assert.equal((await readMediaFile(PROJECT_ID)).files.length, 0, "nothing was recorded");
+
+    // The failed request holds no name and no lock: the next upload goes through.
+    const next = await upload(await jpegUpload("photo.jpg", 300, 200));
+    assert.equal(next._status, 201);
+    assert.equal(next._json.processedFiles[0].path, "/uploads/images/photo-1.jpg");
+  });
+
+  it("holds no name when a batch's second folder can't be listed", async () => {
+    const realList = testAssetStorage.list.bind(testAssetStorage);
+    mock.method(testAssetStorage, "list", async (scope, prefix) => {
+      if (prefix === "files/") throw new Error("listing unavailable");
+      return realList(scope, prefix);
+    });
+    const pdf = Buffer.from("%PDF-1.4 test");
+    let res;
+    try {
+      res = await callController(uploadProjectMedia, {
+        params: { projectId: PROJECT_ID },
+        files: [
+          await jpegUpload("mixed.jpg", 100, 80),
+          { originalname: "mixed.pdf", mimetype: "application/pdf", size: pdf.length, path: await stage("mixed.pdf", pdf) },
+        ],
+      });
+    } finally {
+      mock.restoreAll();
+    }
+    assert.equal(res._status, 500);
+
+    // The image was given its name before the files listing failed.
+    const next = await upload(await jpegUpload("mixed.jpg", 100, 80));
+    assert.equal(next._json.processedFiles[0].path, "/uploads/images/mixed.jpg");
+  });
+
+  it("gives two overlapping uploads of one name different names", async () => {
+    // Hold the first upload at its write, so the second lists the folder while
+    // the first's file is not in it yet.
+    const firstWrite = holdCall("upload");
+    let first, second;
+    try {
+      const firstPending = upload(await jpegUpload("photo.jpg", 100, 80));
+      await firstWrite.reached;
+      second = await upload(await jpegUpload("photo.jpg", 160, 120));
+      firstWrite.release();
+      first = await firstPending;
+    } finally {
+      firstWrite.release();
+      mock.restoreAll();
+    }
+
+    assert.equal(first._status, 201, JSON.stringify(first._json));
+    assert.equal(second._status, 201, JSON.stringify(second._json));
+    assert.equal(first._json.processedFiles[0].path, "/uploads/images/photo.jpg");
+    assert.equal(second._json.processedFiles[0].path, "/uploads/images/photo-1.jpg");
+    assert.equal(await storedWidth("photo.jpg"), 100, "the first upload's file is its own");
+    assert.equal(await storedWidth("photo-1.jpg"), 160, "the second upload's file is its own");
+    const records = (await readMediaFile(PROJECT_ID)).files.map((file) => file.path).sort();
+    assert.deepEqual(records, ["/uploads/images/photo-1.jpg", "/uploads/images/photo.jpg"]);
+  });
+
+  it("keeps a name taken while another upload is choosing from an older listing", async () => {
+    // The second upload lists the folder before the first one's file is in it,
+    // and chooses its name only after that file is stored.
+    const firstWrite = holdCall("upload");
+    const secondListing = holdCall("list", { nth: 2, stale: true });
+    let first, second;
+    try {
+      const firstPending = upload(await jpegUpload("photo.jpg", 100, 80));
+      await firstWrite.reached;
+      const secondPending = upload(await jpegUpload("photo.jpg", 160, 120));
+      await secondListing.reached;
+      firstWrite.release();
+      // Give the first upload every chance to finish and free its name.
+      for (let i = 0; i < 200 && (await readMediaFile(PROJECT_ID)).files.length === 0; i++) await delay(10);
+      await Promise.race([firstPending, delay(100)]);
+      secondListing.release();
+      [first, second] = await Promise.all([firstPending, secondPending]);
+    } finally {
+      firstWrite.release();
+      secondListing.release();
+      mock.restoreAll();
+    }
+
+    assert.equal(first._json.processedFiles[0].path, "/uploads/images/photo.jpg");
+    assert.equal(second._json.processedFiles[0].path, "/uploads/images/photo-1.jpg");
+    assert.equal(await storedWidth("photo.jpg"), 100, "the first upload's file is its own");
+    assert.equal(await storedWidth("photo-1.jpg"), 160, "the second upload's file is its own");
+  });
+
+  it("refuses an upload whose listing never finishes, and lets the project's other uploads go on", async () => {
+    const firstWrite = holdCall("upload");
+    const secondListing = holdCall("list", { nth: 2 });
+    mock.timers.enable({ apis: ["setTimeout"] });
+    let first, second, third;
+    try {
+      // One upload is being stored when the second's listing gets stuck; a third comes after it.
+      const firstPending = upload(await jpegUpload("first.jpg", 100, 80));
+      await firstWrite.reached;
+      const secondPending = upload(await jpegUpload("second.jpg", 100, 80));
+      await secondListing.reached;
+      const thirdPending = upload(await jpegUpload("third.jpg", 100, 80));
+      firstWrite.release();
+
+      let refused = false;
+      secondPending.then(() => (refused = true));
+      mock.timers.tick(59_999);
+      await new Promise(setImmediate);
+      assert.equal(refused, false, "a slow listing gets 60 seconds");
+
+      mock.timers.tick(1);
+      [first, second, third] = await Promise.all([firstPending, secondPending, thirdPending]);
+    } finally {
+      firstWrite.release();
+      secondListing.release();
+      mock.timers.reset();
+      mock.restoreAll();
+    }
+
+    assert.equal(second._status, 500);
+    assert.equal(second._json.error, "Couldn't check the media folder, so nothing was uploaded.");
+    assert.equal(first._status, 201);
+    assert.equal(third._status, 201);
+    const records = (await readMediaFile(PROJECT_ID)).files.map((file) => file.path).sort();
+    assert.deepEqual(records, ["/uploads/images/first.jpg", "/uploads/images/third.jpg"]);
+  });
+
+  it("keeps the names of an image's size copies taken while it is being stored", async () => {
+    // Wide enough for a thumb copy, photo-thumb.jpg, written after the original.
+    const firstWrite = holdCall("upload");
+    let first, second;
+    try {
+      const firstPending = upload(await jpegUpload("photo.jpg", 300, 200));
+      await firstWrite.reached;
+      second = await upload(await jpegUpload("photo-thumb.jpg", 120, 90));
+      firstWrite.release();
+      first = await firstPending;
+    } finally {
+      firstWrite.release();
+      mock.restoreAll();
+    }
+
+    assert.equal(first._json.processedFiles[0].sizes.thumb.path, "/uploads/images/photo-thumb.jpg");
+    assert.equal(second._json.processedFiles[0].path, "/uploads/images/photo-thumb-1.jpg");
+    assert.equal(await storedWidth("photo-thumb.jpg"), 150, "the first image's copy is its own");
+    assert.equal(await storedWidth("photo-thumb-1.jpg"), 120, "the second upload's file is its own");
+  });
+
+  it("frees a name when its upload is done, so it can be used again after a delete", async () => {
+    const first = await upload(await jpegUpload("photo.jpg", 100, 80));
+    assert.equal(first._json.processedFiles[0].path, "/uploads/images/photo.jpg");
+
+    const deleted = await callController(deleteProjectMedia, {
+      params: { projectId: PROJECT_ID, fileId: first._json.processedFiles[0].id },
+    });
+    assert.equal(deleted._status, 200, JSON.stringify(deleted._json));
+
+    const again = await upload(await jpegUpload("photo.jpg", 160, 120));
+    assert.equal(again._json.processedFiles[0].path, "/uploads/images/photo.jpg");
+  });
+
+  it("frees the names of an upload that was refused or failed", async () => {
+    mock.method(testAssetStorage, "upload", async () => {
+      throw new Error("disk full");
+    });
+    let failed;
+    try {
+      failed = await upload(await jpegUpload("photo.jpg", 100, 80));
+    } finally {
+      mock.restoreAll();
+    }
+    assert.equal(failed._status, 400);
+    assert.match(failed._json.rejectedFiles[0].reason, /disk full/);
+
+    const next = await upload(await jpegUpload("photo.jpg", 100, 80));
+    assert.equal(next._json.processedFiles[0].path, "/uploads/images/photo.jpg");
   });
 });
 
