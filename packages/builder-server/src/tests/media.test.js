@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import fs from "fs-extra";
 import path from "node:path";
 import os from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 
 // ============================================================================
@@ -915,13 +916,31 @@ describe("uploadProjectMedia", () => {
   const storedWidth = async (name) =>
     (await sharp(path.join(getProjectImagesDir(PROJECT_FOLDER), name)).metadata()).width;
 
+  // Hold the nth call of an asset storage method until release(). `reached`
+  // resolves when the call arrives. With `stale`, the call runs before it is
+  // held, so it returns what was true then.
+  function holdCall(method, { nth = 1, stale = false } = {}) {
+    const real = testAssetStorage[method].bind(testAssetStorage);
+    const reached = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    let calls = 0;
+    mock.method(testAssetStorage, method, async (...args) => {
+      if (++calls !== nth) return real(...args);
+      const early = stale ? await real(...args) : undefined;
+      reached.resolve();
+      await gate.promise;
+      return stale ? early : real(...args);
+    });
+    return { reached: reached.promise, release: gate.resolve };
+  }
+
   it("refuses the upload when the folder can't be listed, and leaves the file with that name alone", async () => {
     const existingPath = path.join(getProjectImagesDir(PROJECT_FOLDER), "photo.jpg");
     const existing = await createTestJpeg(120, 90);
     await fs.writeFile(existingPath, existing);
 
     mock.method(testAssetStorage, "list", async () => {
-      throw new Error("listing unavailable");
+      throw new Error("EACCES: permission denied, scandir '/srv/data/uploads/images'");
     });
     let res;
     try {
@@ -931,7 +950,11 @@ describe("uploadProjectMedia", () => {
     }
 
     assert.equal(res._status, 500);
-    assert.match(res._json.error, /listing unavailable/);
+    assert.equal(
+      res._json.error,
+      "Couldn't check the media folder, so nothing was uploaded.",
+      "the person uploading isn't shown the system error or its path",
+    );
     assert.deepEqual(await fs.readFile(existingPath), existing, "the existing file must be untouched");
     assert.equal((await readMediaFile(PROJECT_ID)).files.length, 0, "nothing was recorded");
 
@@ -970,30 +993,16 @@ describe("uploadProjectMedia", () => {
   it("gives two overlapping uploads of one name different names", async () => {
     // Hold the first upload at its write, so the second lists the folder while
     // the first's file is not in it yet.
-    const realUpload = testAssetStorage.upload.bind(testAssetStorage);
-    let firstReachedWrite;
-    const reached = new Promise((resolve) => (firstReachedWrite = resolve));
-    let letFirstWrite;
-    const gate = new Promise((resolve) => (letFirstWrite = resolve));
-    let held = false;
-    mock.method(testAssetStorage, "upload", async (...args) => {
-      if (!held) {
-        held = true;
-        firstReachedWrite();
-        await gate;
-      }
-      return realUpload(...args);
-    });
-
+    const firstWrite = holdCall("upload");
     let first, second;
     try {
       const firstPending = upload(await jpegUpload("photo.jpg", 100, 80));
-      await reached;
+      await firstWrite.reached;
       second = await upload(await jpegUpload("photo.jpg", 160, 120));
-      letFirstWrite();
+      firstWrite.release();
       first = await firstPending;
     } finally {
-      letFirstWrite();
+      firstWrite.release();
       mock.restoreAll();
     }
 
@@ -1005,6 +1014,56 @@ describe("uploadProjectMedia", () => {
     assert.equal(await storedWidth("photo-1.jpg"), 160, "the second upload's file is its own");
     const records = (await readMediaFile(PROJECT_ID)).files.map((file) => file.path).sort();
     assert.deepEqual(records, ["/uploads/images/photo-1.jpg", "/uploads/images/photo.jpg"]);
+  });
+
+  it("keeps a name taken while another upload is choosing from an older listing", async () => {
+    // The second upload lists the folder before the first one's file is in it,
+    // and chooses its name only after that file is stored.
+    const firstWrite = holdCall("upload");
+    const secondListing = holdCall("list", { nth: 2, stale: true });
+    let first, second;
+    try {
+      const firstPending = upload(await jpegUpload("photo.jpg", 100, 80));
+      await firstWrite.reached;
+      const secondPending = upload(await jpegUpload("photo.jpg", 160, 120));
+      await secondListing.reached;
+      firstWrite.release();
+      // Give the first upload every chance to finish and free its name.
+      for (let i = 0; i < 200 && (await readMediaFile(PROJECT_ID)).files.length === 0; i++) await delay(10);
+      await Promise.race([firstPending, delay(100)]);
+      secondListing.release();
+      [first, second] = await Promise.all([firstPending, secondPending]);
+    } finally {
+      firstWrite.release();
+      secondListing.release();
+      mock.restoreAll();
+    }
+
+    assert.equal(first._json.processedFiles[0].path, "/uploads/images/photo.jpg");
+    assert.equal(second._json.processedFiles[0].path, "/uploads/images/photo-1.jpg");
+    assert.equal(await storedWidth("photo.jpg"), 100, "the first upload's file is its own");
+    assert.equal(await storedWidth("photo-1.jpg"), 160, "the second upload's file is its own");
+  });
+
+  it("keeps the names of an image's size copies taken while it is being stored", async () => {
+    // Wide enough for a thumb copy, photo-thumb.jpg, written after the original.
+    const firstWrite = holdCall("upload");
+    let first, second;
+    try {
+      const firstPending = upload(await jpegUpload("photo.jpg", 300, 200));
+      await firstWrite.reached;
+      second = await upload(await jpegUpload("photo-thumb.jpg", 120, 90));
+      firstWrite.release();
+      first = await firstPending;
+    } finally {
+      firstWrite.release();
+      mock.restoreAll();
+    }
+
+    assert.equal(first._json.processedFiles[0].sizes.thumb.path, "/uploads/images/photo-thumb.jpg");
+    assert.equal(second._json.processedFiles[0].path, "/uploads/images/photo-thumb-1.jpg");
+    assert.equal(await storedWidth("photo-thumb.jpg"), 150, "the first image's copy is its own");
+    assert.equal(await storedWidth("photo-thumb-1.jpg"), 120, "the second upload's file is its own");
   });
 
   it("frees a name when its upload is done, so it can be used again after a delete", async () => {

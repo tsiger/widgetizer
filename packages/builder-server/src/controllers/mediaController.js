@@ -500,7 +500,12 @@ export async function uploadProjectMedia(req, res) {
           if (!listedNames[subdir]) {
             // A listing that fails is not an empty folder: every name would look
             // free, and the upload would overwrite the file that has it.
-            const keys = await assetStorage.list(scope, `${subdir}/`);
+            let keys;
+            try {
+              keys = await assetStorage.list(scope, `${subdir}/`);
+            } catch (cause) {
+              throw new Error("Couldn't check the media folder, so nothing was uploaded.", { cause });
+            }
             listedNames[subdir] = new Set(keys.map((k) => path.basename(k).toLowerCase()));
           }
           const listed = listedNames[subdir];
