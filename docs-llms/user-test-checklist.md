@@ -347,8 +347,8 @@ The Folder Name field is currently hidden. Mark PROJ-012, PROJ-013, PROJ-015 and
 - [ ] PROJ-070 - From the Logo picker, open an image's details, change its alt text and save the drawer.
   Expected: Only the image details are saved; Project details is not submitted.
 
-- [ ] PROJ-071 - Open the ⋮ menu of a project in the Projects list, then paste the Project details address of a project that isn't active into the address bar.
-  Expected: The menu has no "Project details" item, and the pasted address goes back to the Projects list.
+- [ ] PROJ-071 - Open the ⋮ menu of the active project in the Projects list, then of another project. Then paste the Project details address of a project that isn't active into the address bar.
+  Expected: Only the active project's menu has "Project details", and it opens that project's details. The pasted address goes back to the Projects list.
 
 - [ ] PROJ-071B - Create a project with a logo chosen on the Identity tab (try a PNG, then an SVG), then open its Project details and Media library.
   Expected: The logo shows a preview before creating. After creating, Identity shows that logo and the Media library lists it as used. A PDF or an image over the size limit is refused before creating.
