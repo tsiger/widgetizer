@@ -1045,6 +1045,43 @@ describe("uploadProjectMedia", () => {
     assert.equal(await storedWidth("photo-1.jpg"), 160, "the second upload's file is its own");
   });
 
+  it("refuses an upload whose listing never finishes, and lets the project's other uploads go on", async () => {
+    const firstWrite = holdCall("upload");
+    const secondListing = holdCall("list", { nth: 2 });
+    mock.timers.enable({ apis: ["setTimeout"] });
+    let first, second, third;
+    try {
+      // One upload is being stored when the second's listing gets stuck; a third comes after it.
+      const firstPending = upload(await jpegUpload("first.jpg", 100, 80));
+      await firstWrite.reached;
+      const secondPending = upload(await jpegUpload("second.jpg", 100, 80));
+      await secondListing.reached;
+      const thirdPending = upload(await jpegUpload("third.jpg", 100, 80));
+      firstWrite.release();
+
+      let refused = false;
+      secondPending.then(() => (refused = true));
+      mock.timers.tick(59_999);
+      await new Promise(setImmediate);
+      assert.equal(refused, false, "a slow listing gets 60 seconds");
+
+      mock.timers.tick(1);
+      [first, second, third] = await Promise.all([firstPending, secondPending, thirdPending]);
+    } finally {
+      firstWrite.release();
+      secondListing.release();
+      mock.timers.reset();
+      mock.restoreAll();
+    }
+
+    assert.equal(second._status, 500);
+    assert.equal(second._json.error, "Couldn't check the media folder, so nothing was uploaded.");
+    assert.equal(first._status, 201);
+    assert.equal(third._status, 201);
+    const records = (await readMediaFile(PROJECT_ID)).files.map((file) => file.path).sort();
+    assert.deepEqual(records, ["/uploads/images/first.jpg", "/uploads/images/third.jpg"]);
+  });
+
   it("keeps the names of an image's size copies taken while it is being stored", async () => {
     // Wide enough for a thumb copy, photo-thumb.jpg, written after the original.
     const firstWrite = holdCall("upload");

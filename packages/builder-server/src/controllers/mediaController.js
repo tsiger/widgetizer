@@ -256,6 +256,29 @@ export async function getProjectMedia(req, res) {
 const serializeUploadNames = createKeyedSerializer();
 /** projectId -> lower-cased `<subdir>/<name>` of every asset an upload in flight will write. */
 const uploadNamesInFlight = new Map();
+// Every upload to a project waits for the listing in progress, so one that never
+// finishes would block them all until a restart. The limit is generous because a
+// healthy listing can take many seconds: it shares libuv's threads with the
+// image processing of every upload on the server.
+const LISTING_TIMEOUT_MS = 60_000;
+
+/** The folder's keys, or a rejection when the listing fails or takes too long. */
+async function listUploads(assetStorage, scope, prefix) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Listing ${prefix} took longer than ${LISTING_TIMEOUT_MS / 1000} seconds.`)),
+      LISTING_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([assetStorage.list(scope, prefix), timeout]);
+  } catch (cause) {
+    throw new Error("Couldn't check the media folder, so nothing was uploaded.", { cause });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Give the names back once a request's files are stored or refused. Inside the
@@ -500,12 +523,7 @@ export async function uploadProjectMedia(req, res) {
           if (!listedNames[subdir]) {
             // A listing that fails is not an empty folder: every name would look
             // free, and the upload would overwrite the file that has it.
-            let keys;
-            try {
-              keys = await assetStorage.list(scope, `${subdir}/`);
-            } catch (cause) {
-              throw new Error("Couldn't check the media folder, so nothing was uploaded.", { cause });
-            }
+            const keys = await listUploads(assetStorage, scope, `${subdir}/`);
             listedNames[subdir] = new Set(keys.map((k) => path.basename(k).toLowerCase()));
           }
           const listed = listedNames[subdir];
