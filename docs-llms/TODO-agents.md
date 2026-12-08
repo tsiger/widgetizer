@@ -325,6 +325,16 @@ About one full `npm test` run in five fails one test whose request got another s
 
 **Start:** [SplitButton.jsx](../packages/editor-ui/src/components/ui/SplitButton.jsx). **Source:** upload-limit review, 2026-11-19.
 
+#### R-MENUFOCUS · Escape in a row's ⋮ menu drops keyboard focus
+
+**Deferred · Low · OSS**
+
+With focus on an item of a project's ⋮ menu, Escape closes the menu and focus falls to the page body instead of returning to the ⋮ button. Tab still carries on from the same place in the list. Confirmed in Chrome on Projects (`app/src/pages/Projects.jsx:126`). The same close-only Escape handler is in `Pages.jsx`, `Menus.jsx`, `CollectionItems.jsx`, `ExportHistoryTable.jsx` and `MediaList.jsx` (read, not tried). `SplitButton` already returns focus to its trigger. GitHub #183 covers the menus' wider keyboard work: fix this with it.
+
+**Done when:** Escape from an open row menu puts focus back on its ⋮ button on all six screens, with a test.
+
+**Start:** [SplitButton.jsx](../packages/editor-ui/src/components/ui/SplitButton.jsx) as the model. **Source:** review of PR #258, 2026-12-08.
+
 #### QA-EXTRA · Choose extra checks when changing an area
 
 **Deferred · Low · Tests**

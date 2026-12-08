@@ -958,11 +958,6 @@ app.on("before-quit", () => {
   stopServer();
 });
 
-app.on("quit", () => {
-  logFile?.close();
-  logFile = null;
-});
-
 app.on("window-all-closed", () => {
   log("All windows closed");
   if (process.platform !== "darwin") {
