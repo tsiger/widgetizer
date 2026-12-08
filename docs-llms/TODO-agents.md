@@ -315,6 +315,16 @@ About one full `npm test` run in five fails one test whose request got another s
 
 **Start:** `grep -rn "listen(0" packages app` in the test files. **Source:** `storage-limits` merge, 2026-11-19.
 
+#### R-IMPORTERRORS · The Import Backup dialog's errors aren't announced
+
+**Deferred · Low · OSS**
+
+The dialog's error box (`app/src/components/projects/ProjectImportModal.jsx`) is a plain `<div>` with no `role="alert"`, and focus doesn't move to it, so a screen reader says nothing when a file is refused or an import fails. The toasts that repeat some of these errors (`Toast.jsx`, `ToastContainer.jsx`) have no alert or live region either. Read in the code, not tried with a screen reader.
+
+**Done when:** each error the dialog shows is announced when it appears, with a test.
+
+**Start:** [FormField.jsx](../packages/editor-ui/src/components/ui/FormField.jsx), whose error has `role="alert"`. **Source:** review of PR #260, 2026-12-08.
+
 #### R-SPLITFOCUS · Disabled SplitButton menu items can't be focused, so their reason isn't announced
 
 **Deferred · Low · OSS**
