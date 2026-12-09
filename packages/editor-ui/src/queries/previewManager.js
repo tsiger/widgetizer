@@ -2,7 +2,7 @@ import { editorFetch, editorFetchJson, rethrowQueryError, throwApiError } from "
 import useProjectStore from "../stores/projectStore";
 import useWidgetStore from "../stores/widgetStore";
 import fontDefinitions from "@widgetizer/core/config/fonts.json" with { type: "json" };
-import { isCssVariableName } from "@widgetizer/core/cssVariables";
+import { cssVariableValue, isCssVariableName } from "@widgetizer/core/cssVariables";
 import { getPreviewTargetOrigin } from "../lib/previewBase";
 import { pageOpensTransparent } from "../lib/transparentHeader";
 import { readThemeSetting, themeSettingsOfType } from "@widgetizer/core/themeSettingChanges";
@@ -532,6 +532,15 @@ function settingsToCssVariables(settings) {
       });
     }
   });
+
+  // Each text value as `{% theme_settings %}` writes it on the published page:
+  // stripped, or left out when it would leave a comment, string or bracket open.
+  for (const [key, value] of Object.entries(variables)) {
+    if (typeof value !== "string") continue;
+    const written = cssVariableValue(value);
+    if (written === undefined) delete variables[key];
+    else variables[key] = written;
+  }
 
   return variables;
 }

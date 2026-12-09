@@ -156,6 +156,18 @@ describe("saving a font or a CSS variable's text (PATCH)", () => {
     const good = await save([{ group: "layout", id: "gap", baseValue: "12px", value: "24px" }]);
     assert.equal(setting(good._json.theme, "layout", "gap").value, "24px");
   });
+
+  it("resets a CSS variable's text that leaves a comment, quote or bracket open", async () => {
+    for (const text of ["16px /*", '16px "', "calc(16px", "16px\\"]) {
+      await writeStored(THEME);
+      const res = await save([{ group: "layout", id: "gap", value: text }]);
+      assert.equal(setting(res._json.theme, "layout", "gap").value, "12px", JSON.stringify(text));
+      assert.deepEqual(res._json.warnings.map((warning) => warning.code), ["VALUE_CORRECTED"], JSON.stringify(text));
+    }
+    await writeStored(THEME);
+    const closed = await save([{ group: "layout", id: "gap", value: "calc(16px + 1px) /* gap */" }]);
+    assert.equal(setting(closed._json.theme, "layout", "gap").value, "calc(16px + 1px) /* gap */");
+  });
 });
 
 describe("a value already stored badly is neutralised when the page is rendered", () => {
@@ -172,6 +184,41 @@ describe("a value already stored badly is neutralised when the page is rendered"
       "--layout-gap: 16px color: red  body  margin: 0;",
     ]);
     assert.equal(rule.split("}").length, 2, "the rule is closed once, by its own brace");
+  });
+
+  it("leaves out a value that would leave a comment, quote or bracket open, and keeps the ones after it", async () => {
+    const stored = themeWith({ "layout.gap": "16px /*", "typography.heading_font": { stack: '"Inter, sans-serif', weight: 600 } });
+    stored.settings.global.layout.push(
+      { id: "bracket", type: "text", default: "calc(4px", outputAsCssVar: true },
+      { id: "quote", type: "text", default: '4px "', outputAsCssVar: true },
+      { id: "backslash", type: "text", default: "16px\\", outputAsCssVar: true },
+      { id: "width", type: "range", default: 12, unit: "px)", outputAsCssVar: true },
+      { id: "after", type: "text", default: "4px", outputAsCssVar: true },
+    );
+    await writeStored(stored);
+
+    const rule = await previewRootRule(stored);
+
+    assert.deepEqual(declarations(rule), [
+      "--colors-accent: #ff0000;",
+      "--typography-heading_font-weight: 600;",
+      "--layout-after: 4px;",
+    ]);
+  });
+
+  // The live preview sets the variables on this tag's `:root` rule; with no tag,
+  // edits would not show until a reload.
+  it("still writes the tag when every value is left out", async () => {
+    const stored = { name: "Vars", version: "1.0.0", settings: { global: { layout: [{ id: "gap", type: "text", default: "12px", value: "16px /*", outputAsCssVar: true }] } } };
+    await writeStored(stored);
+    const res = mockRes();
+    await createPreviewToken(mockReq({ pageData: PAGE, themeSettings: stored, previewMode: "editor" }), res);
+    const html = getToken(res._json.token);
+
+    const rule = html.match(/<style id="theme-settings-styles">([\s\S]*?)<\/style>/)?.[1];
+    assert.ok(rule !== undefined, "the tag is written");
+    assert.match(rule, /:root \{/);
+    assert.deepEqual(declarations(rule), []);
   });
 
   it("leaves out a setting whose group or id can't be a variable's name, and a code setting", async () => {

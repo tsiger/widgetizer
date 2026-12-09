@@ -1465,6 +1465,88 @@ describe("cssVariableValue", () => {
     assert.equal(cssVariableValue("16px"), "16px");
     assert.equal(cssVariableValue(600), "600");
   });
+
+  // CSS reads on past the `;` while one of these is open, so the value would
+  // take the declarations written after it.
+  it("is undefined for a value that leaves a comment, string or bracket open", () => {
+    for (const value of ["hello /*", 'it"s', "it's", "calc(1px", "[x", "a ) b", "a ] b", "(a]", "hello\\", 'a "b\\"']) {
+      assert.equal(cssVariableValue(value), undefined, JSON.stringify(value));
+    }
+  });
+
+  it("judges what is left once the breaking characters are stripped", () => {
+    assert.equal(cssVariableValue("calc(1px;)"), "calc(1px)");
+    assert.equal(cssVariableValue("a { b"), "a  b");
+    assert.equal(cssVariableValue("calc(1px {"), undefined);
+  });
+
+  // Up to its `)`, an unquoted `url(` is one address to CSS: a quote or `/*` in it
+  // opens nothing, and one holding a quote, a `(`, a space or a backslash is broken
+  // and reads on to the next `)` wherever it is.
+  it("reads an unquoted url( the way CSS does", () => {
+    for (const value of ["url(/img/a.png)", "url(/img/*/a.png)", "url(  /a.png  )", "url()", 'url("a(b.png")', "url( 'a.png' )"]) {
+      assert.equal(cssVariableValue(value), value, JSON.stringify(value));
+    }
+    for (const value of ["url(x') ')", "URL(x') ')", "url( x\"y) \")", "url(x/*) ' */)", "url(x/*) (( */)", 'url(a" ) /* ")', "url(a b)", "url(a(b)", "url(x\\)", "url(/a.png"]) {
+      assert.equal(cssVariableValue(value), undefined, JSON.stringify(value));
+    }
+  });
+
+  it("tells url( from a longer name that ends in url", () => {
+    assert.equal(cssVariableValue("xurl(x') ')"), "xurl(x') ')");
+    assert.equal(cssVariableValue("-url(a)"), "-url(a)");
+  });
+
+  // `#url` and `@url` are names of their own, so the `(` after them is a bracket
+  // and a `/*` inside it opens a comment.
+  it("reads the ( after #url or @url as a bracket", () => {
+    for (const value of ["#url(/*)", "@url(/*)", "1url(/*)"]) {
+      assert.equal(cssVariableValue(value), undefined, JSON.stringify(value));
+    }
+    assert.equal(cssVariableValue("#url(/a.png)"), "#url(/a.png)");
+  });
+
+  // Browsers disagree on whether a non-ASCII character continues a name, so
+  // `url(` straight after one is the function to some and a bracket to others.
+  it("is undefined for url( straight after a non-ASCII character", () => {
+    for (const value of ["\u00a0url(x') ')", "\u00e9url(/a.png)"]) {
+      assert.equal(cssVariableValue(value), undefined, JSON.stringify(value));
+    }
+    assert.equal(cssVariableValue("caf\u00e9 url(/a.png)"), "caf\u00e9 url(/a.png)");
+    assert.equal(cssVariableValue('"Noto Sans \u00e9", sans-serif'), '"Noto Sans \u00e9", sans-serif');
+  });
+
+  // A no-break space is an ordinary character to CSS, though JavaScript's `\s` takes it.
+  it("takes only the space as whitespace in a url(", () => {
+    assert.equal(cssVariableValue('url(\u00a0"x) /*")'), undefined);
+    assert.equal(cssVariableValue("url(/images/a\u00a0b.png)"), "url(/images/a\u00a0b.png)");
+    assert.equal(cssVariableValue("URL(/a.png)"), "URL(/a.png)");
+    assert.equal(cssVariableValue("a url("), undefined);
+  });
+
+  // An escape there could spell `url(` another way (`u\72l(`), or hide a bracket.
+  it("is undefined for a backslash outside a quoted string, and keeps one inside", () => {
+    for (const value of ["u\\72l(x') ')", "a\\(b", "\\31 px"]) {
+      assert.equal(cssVariableValue(value), undefined, JSON.stringify(value));
+    }
+    assert.equal(cssVariableValue('"a\\"b"'), '"a\\"b"');
+    assert.equal(cssVariableValue('"x\\\\"'), '"x\\\\"');
+  });
+
+  it("keeps a value that closes everything it opens", () => {
+    for (const value of [
+      "calc(100% - (2rem + 1px))",
+      'url("a(b.png")',
+      "'single' \"double\"",
+      '"a /* not a comment"',
+      "/* a ( note ' */ 12px",
+      '"a\\"b"',
+      "[x] (y)",
+      "a */ b",
+    ]) {
+      assert.equal(cssVariableValue(value), value, JSON.stringify(value));
+    }
+  });
 });
 
 describe("hasCssValueBreaker", () => {
@@ -1472,6 +1554,12 @@ describe("hasCssValueBreaker", () => {
     for (const text of ["a;b", "a{b", "a}b", "a<b", "a>b", "a\nb", "a\u0000b"]) {
       assert.equal(hasCssValueBreaker(text), true, JSON.stringify(text));
       assert.equal(hasCssValueBreaker(text), true, `${JSON.stringify(text)} asked again`);
+    }
+  });
+
+  it("finds a value that leaves a comment, string or bracket open, or ends in a backslash", () => {
+    for (const text of ["hello /*", 'it"s', "it's", "calc(1px", "[x", "a ) b", "a ] b", "hello\\", "url(x') ')", "a\\(b"]) {
+      assert.equal(hasCssValueBreaker(text), true, JSON.stringify(text));
     }
   });
 

@@ -79,10 +79,15 @@ export const ThemeSettingsTag = {
 
     // Every value is stripped here whatever checked it on the way in: a value
     // saved before those checks, or copied across by a theme update, is still
-    // written by this tag on every render.
-    const cssString = Object.entries(cssVariables)
-      .map(([key, value]) => `${key}: ${cssVariableValue(value)};`)
-      .join("\n  ");
+    // written by this tag on every render. One that would still leave a comment,
+    // string or bracket open is left out, so the variables after it are kept.
+    // The tag is written even when every value is left out: the live preview
+    // sets the variables on its `:root` rule, and needs the tag to find.
+    const declarations = Object.entries(cssVariables)
+      .map(([key, value]) => [key, cssVariableValue(value)])
+      .filter(([, value]) => value !== undefined);
+
+    const cssString = declarations.map(([key, value]) => `${key}: ${value};`).join("\n  ");
 
     const output = `<style id="theme-settings-styles">\n:root {\n  ${cssString}\n}\n</style>`;
 
