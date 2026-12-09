@@ -98,9 +98,10 @@ function getOrCreateEngine(projectDir, themeSnippetsDir, coreSnippetsDir) {
 
 /**
  * Drop what rendering keeps from a project's theme files: its engine, which in
- * production holds every snippet it has parsed for as long as the process runs,
- * and its icons, which a publish never checks for changes. Call after anything
- * rewrites those files (a theme update), or the old ones keep rendering.
+ * production holds every snippet it has parsed for as long as the process runs
+ * (up to 1,024, LiquidJS's limit, past which the least recently used are read
+ * again), and its icons, which a publish never checks for changes. Call after
+ * anything rewrites those files (a theme update), or the old ones keep rendering.
  * @param {string} projectDir - The same project directory passed in render `deps`
  */
 export function forgetProjectRenderCaches(projectDir) {
