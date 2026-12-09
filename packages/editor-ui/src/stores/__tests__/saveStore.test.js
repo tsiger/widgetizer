@@ -2122,6 +2122,35 @@ describe("saveStore (useAutoSave)", () => {
       expect(useAutoSave.getState().themeConflict).toBe(null);
     });
 
+    it("records the values the server reset, for the editor to name", async () => {
+      seedPageStore();
+      makeThemeStoreLive({ colors: { primary: "#fff" } }, { colors: { primary: "#000" } });
+      useAutoSave.getState().setThemeSettingsModified(true);
+      const corrected = { code: "VALUE_CORRECTED", id: "note", label: "Note" };
+      mockThemeStoreState.saveSettings.mockResolvedValueOnce({
+        warnings: [corrected, { code: "MEDIA_USAGE_STALE" }],
+        adopted: true,
+      });
+
+      const result = await useAutoSave.getState().save(false);
+
+      expect(result).toEqual({ status: "success" });
+      expect(useAutoSave.getState().themeValuesCorrected).toMatchObject({ warnings: [corrected] });
+      useAutoSave.getState().clearThemeValuesCorrected();
+      expect(useAutoSave.getState().themeValuesCorrected).toBe(null);
+    });
+
+    it("records no reset values when the server corrected nothing", async () => {
+      seedPageStore();
+      makeThemeStoreLive({ colors: { primary: "#fff" } }, { colors: { primary: "#000" } });
+      useAutoSave.getState().setThemeSettingsModified(true);
+      mockThemeStoreState.saveSettings.mockResolvedValueOnce({ warnings: [], adopted: true });
+
+      await useAutoSave.getState().save(false);
+
+      expect(useAutoSave.getState().themeValuesCorrected).toBe(null);
+    });
+
     it("records that a conflict dropped an edit to a setting the theme no longer has", async () => {
       seedPageStore();
       makeThemeStoreLive({ colors: { primary: "#fff" } }, { colors: { primary: "#000" } });

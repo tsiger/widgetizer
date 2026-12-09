@@ -11,34 +11,7 @@ import useThemeStore from "../stores/themeStore";
 import useProjectStore from "../stores/projectStore";
 import useGuardedFormPage from "../hooks/useGuardedFormPage";
 import { useThemeLocale } from "../hooks/useThemeLocale";
-
-/**
- * A save warning as text, in the editor's own words: each carries a `code`. A
- * corrected value names its setting the way the field is labelled (the theme's
- * label, translated); while the theme's words are not loaded yet the setting
- * goes unnamed rather than showing its key. A correction that names no
- * setting keeps the server's sentence when it sent one.
- */
-function describeWarning(warning, t, tTheme) {
-  switch (warning.code) {
-    case "MEDIA_USAGE_STALE":
-      return t("themeSettings.toasts.mediaUsageStale");
-    case "SETTING_REMOVED":
-    case "SETTING_AMBIGUOUS":
-      return t("themeSettings.toasts.settingRemoved");
-    case "VALUE_CORRECTED": {
-      const label = warning.label || warning.id;
-      if (!label) return warning.message || t("themeSettings.toasts.valueCorrectedUnnamed");
-      const name = tTheme(label);
-      if (label.startsWith("tTheme:") && name === label.slice("tTheme:".length)) {
-        return t("themeSettings.toasts.valueCorrectedUnnamed");
-      }
-      return t("themeSettings.toasts.valueCorrected", { label: name });
-    }
-    default:
-      return warning.message || t("themeSettings.toasts.valueCorrectedUnnamed");
-  }
-}
+import { describeThemeSaveWarning } from "../utils/themeSaveWarnings";
 
 export default function Settings() {
   const { t } = useTranslation();
@@ -118,11 +91,11 @@ export default function Settings() {
       if (result.conflict) {
         // The edits are kept on top of the current settings, still unsaved —
         // except any for a setting the theme no longer has, which the warnings name.
-        const extra = (result.warnings ?? []).map((warning) => describeWarning(warning, t, tTheme));
+        const extra = (result.warnings ?? []).map((warning) => describeThemeSaveWarning(warning, t, tTheme));
         showToast([t("themeSettings.toasts.conflict"), ...extra].join(" "), "warning");
         clearConflict();
       } else if (result.warnings?.length) {
-        showToast(result.warnings.map((warning) => describeWarning(warning, t, tTheme)).join(" "), "warning");
+        showToast(result.warnings.map((warning) => describeThemeSaveWarning(warning, t, tTheme)).join(" "), "warning");
       } else {
         showToast(t("themeSettings.toasts.saveSuccess"), "success");
       }
