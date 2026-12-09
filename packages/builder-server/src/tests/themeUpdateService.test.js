@@ -47,6 +47,7 @@ const { buildLatestSnapshot, invalidateThemeSourceCache } = await import("../con
 const { checkForUpdates, applyThemeUpdate, mergeThemeSettings, toggleThemeUpdates } =
   await import("../services/themeUpdateService.js");
 const { closeDb } = await import("../db/index.js");
+const { renderPageLayout } = await import("@widgetizer/render-engine");
 const { withContentWriteLock } = await import("../services/contentCoordination.js");
 
 // ============================================================================
@@ -408,6 +409,44 @@ describe("applyThemeUpdate", () => {
     const item = await fs.readJson(path.join(projectDir, "collections", "portfolio", "alpha.json"));
     assert.equal(item.uuid, "u-alpha");
     assert.equal(item.settings.title, "Alpha");
+  });
+
+  it("renders with the updated snippets straight after the update", async () => {
+    await createTheme("1.0.0", {
+      updates: [
+        { version: "1.1.0", files: { "layout.liquid": "{% render 'note' %}", "snippets/note.liquid": "note v1.1" } },
+      ],
+    });
+    await fs.outputFile(path.join(getThemeDir(THEME_NAME), "snippets", "note.liquid"), "note v1");
+    await buildLatestSnapshot(THEME_NAME);
+    await createProject("1.0.0");
+    const projectDir = getProjectDir(PROJECT_FOLDER);
+    await fs.outputFile(path.join(projectDir, "snippets", "note.liquid"), "note v1");
+    await fs.writeFile(path.join(projectDir, "layout.liquid"), "{% render 'note' %}");
+
+    const deps = {
+      projectId: PROJECT_ID,
+      projectDir,
+      coreWidgetsDir: path.join(TEST_ROOT, "core-widgets"),
+      coreSnippetsDir: path.join(TEST_ROOT, "core-snippets"),
+      getProjectData: () => null,
+      getMediaFiles: async () => ({ files: [] }),
+      listPages: async () => [],
+      sanitizeWidgetData: () => {},
+      preprocessThemeSettings: (raw) => raw,
+      buildRuntimeSiteIcons: () => ({}),
+    };
+    const render = () => renderPageLayout(deps, { mainContent: "" }, { slug: "index" }, {}, "publish", {});
+
+    // The packaged app runs in production, where the engine caches parsed snippets.
+    process.env.NODE_ENV = "production";
+    try {
+      assert.equal(await render(), "note v1");
+      await applyThemeUpdate(PROJECT_ID);
+      assert.equal(await render(), "note v1.1");
+    } finally {
+      process.env.NODE_ENV = "test";
+    }
   });
 
   it("adds new menus without overwriting existing user menus", async () => {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { getCollectionSchemas } from "../queries/collectionManager";
 import useProjectStore from "../stores/projectStore";
 
@@ -15,6 +15,19 @@ import useProjectStore from "../stores/projectStore";
 const CACHE_DURATION = 60000; // 1 minute
 const schemasCache = new Map(); // projectId -> { data, time }
 const inflight = new Map(); // projectId -> Promise
+const listeners = new Set(); // every mounted hook: (projectId) => void
+
+/**
+ * Drop a project's schemas because they changed on the server outside this
+ * editor's own writes (a theme update replaces the collection types). Every
+ * mounted screen of that project, the sidebar included, reads them again.
+ * @param {string} projectId
+ */
+export function invalidateCollectionSchemas(projectId) {
+  schemasCache.delete(projectId);
+  inflight.delete(projectId);
+  for (const listener of listeners) listener(projectId);
+}
 
 /** A project's schemas, from the cache or the server (shared with any request already running). Sets no state. */
 function readSchemas(projectId, force) {
@@ -22,18 +35,40 @@ function readSchemas(projectId, force) {
   if (!force && cached && Date.now() - cached.time < CACHE_DURATION) return Promise.resolve(cached.data);
   let promise = force ? null : inflight.get(projectId);
   if (!promise) {
+    // Only the project's current read may fill the cache: one an invalidation
+    // or a forced read replaced may hold older schemas.
     promise = (async () => {
       try {
         const data = await getCollectionSchemas();
-        schemasCache.set(projectId, { data, time: Date.now() });
+        if (inflight.get(projectId) === promise) schemasCache.set(projectId, { data, time: Date.now() });
         return data;
       } finally {
-        inflight.delete(projectId);
+        if (inflight.get(projectId) === promise) inflight.delete(projectId);
       }
     })();
     inflight.set(projectId, promise);
   }
   return promise;
+}
+
+/** Show a read's answer, unless a later read was started (or the screen moved on) since. */
+async function applyRead(promise, latestRead, { setSchemas, setError, setLoading }) {
+  const readId = ++latestRead.current;
+  const isLatest = () => readId === latestRead.current;
+  try {
+    const data = await promise;
+    if (isLatest()) {
+      setSchemas(data);
+      setError(null);
+    }
+  } catch (err) {
+    if (isLatest()) {
+      setError(err);
+      setSchemas([]);
+    }
+  } finally {
+    if (isLatest()) setLoading(false);
+  }
 }
 
 export default function useCollections() {
@@ -57,36 +92,32 @@ export default function useCollections() {
     }
   }
 
-  // The load runs inline: an effect may not call a function of this hook that
-  // sets state (react-hooks/set-state-in-effect).
+  // Every read (the first, one after an invalidation, a manual refetch) takes a
+  // number, and only the latest is applied, so an older one answering late can't
+  // replace newer schemas. A project change or unmount also supersedes them.
+  const latestRead = useRef(0);
+
+  // An invalidation reads again while the current schemas stay on screen.
   useEffect(() => {
     if (!activeProjectId) return;
-    const promise = readSchemas(activeProjectId, false);
-    (async () => {
-      try {
-        setSchemas(await promise);
-        setError(null);
-      } catch (err) {
-        setError(err);
-        setSchemas([]);
-      } finally {
-        setLoading(false);
-      }
-    })();
+    const read = () =>
+      applyRead(readSchemas(activeProjectId, false), latestRead, { setSchemas, setError, setLoading });
+    read();
+    const onInvalidate = (projectId) => {
+      if (projectId === activeProjectId) read();
+    };
+    listeners.add(onInvalidate);
+    return () => {
+      latestRead.current += 1;
+      listeners.delete(onInvalidate);
+    };
   }, [activeProjectId]);
 
   const refetch = useCallback(async () => {
     if (!activeProjectId) return;
     setLoading(true);
     setError(null);
-    try {
-      setSchemas(await readSchemas(activeProjectId, true));
-    } catch (err) {
-      setError(err);
-      setSchemas([]);
-    } finally {
-      setLoading(false);
-    }
+    await applyRead(readSchemas(activeProjectId, true), latestRead, { setSchemas, setError, setLoading });
   }, [activeProjectId]);
 
   return { schemas, loading, error, refetch };

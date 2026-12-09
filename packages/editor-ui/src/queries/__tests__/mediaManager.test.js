@@ -50,6 +50,97 @@ describe("mediaManager", () => {
     );
   });
 
+  it("does not let a fetch from before an invalidation refill the cache", async () => {
+    const OLD = { files: [{ id: "1", usedIn: [] }] };
+    const NEW = { files: [{ id: "1", usedIn: ["index"] }] };
+    let answerOld;
+    editorFetchJson
+      .mockImplementationOnce(() => new Promise((resolve) => (answerOld = () => resolve(OLD))))
+      .mockResolvedValueOnce(NEW);
+
+    const { getProjectMedia, invalidateMediaCache } = await import("../mediaManager");
+
+    const before = getProjectMedia("project-1");
+    invalidateMediaCache("project-1");
+    answerOld();
+    expect(await before).toBe(OLD);
+    expect(await getProjectMedia("project-1")).toBe(NEW);
+    expect(await getProjectMedia("project-1")).toBe(NEW);
+    expect(editorFetchJson).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a newer list when a shared fetch from before an invalidation fails afterwards", async () => {
+    const NEW = { files: [{ id: "1", usedIn: ["index"] }] };
+    let failOld;
+    editorFetchJson
+      .mockImplementationOnce(() => new Promise((_, reject) => (failOld = () => reject(new Error("offline")))))
+      .mockResolvedValueOnce(NEW);
+
+    const { getProjectMedia, invalidateMediaCache } = await import("../mediaManager");
+
+    getProjectMedia("project-1").catch(() => {}); // the request the next caller shares
+    const waiting = getProjectMedia("project-1");
+    invalidateMediaCache("project-1");
+    expect(await getProjectMedia("project-1")).toBe(NEW);
+    failOld();
+    expect(await waiting).toBe(NEW);
+    expect(await getProjectMedia("project-1")).toBe(NEW);
+    expect(editorFetchJson).toHaveBeenCalledTimes(2);
+  });
+
+  it("answers a forced read with a list loaded after it began, without asking again", async () => {
+    const OLD = { files: [{ id: "1", usedIn: [] }] };
+    const NEW = { files: [{ id: "1", usedIn: ["index"] }] };
+    let failShared;
+    editorFetchJson
+      .mockResolvedValueOnce(OLD)
+      .mockImplementationOnce(() => new Promise((_, reject) => (failShared = () => reject(new Error("offline")))))
+      .mockResolvedValueOnce(NEW);
+
+    const { getProjectMedia, invalidateMediaCache } = await import("../mediaManager");
+
+    await getProjectMedia("project-1");
+    getProjectMedia("project-1", true).catch(() => {});
+    const forced = getProjectMedia("project-1", true); // shares the request above
+    invalidateMediaCache("project-1");
+    expect(await getProjectMedia("project-1")).toBe(NEW);
+    failShared();
+    expect(await forced).toBe(NEW);
+    expect(editorFetchJson).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not take a list an upload added to for a newer one when a forced read's request fails", async () => {
+    const OLD = { files: [{ id: "1", usedIn: [] }] };
+    const NEW = { files: [{ id: "1", usedIn: ["index"] }] };
+    let failShared;
+    editorFetchJson
+      .mockResolvedValueOnce(OLD)
+      .mockImplementationOnce(() => new Promise((_, reject) => (failShared = () => reject(new Error("offline")))))
+      .mockResolvedValueOnce(NEW);
+    uploadFormData.mockResolvedValue({ status: 201, data: { processedFiles: [{ id: "2" }], rejectedFiles: [] } });
+
+    const { getProjectMedia, uploadProjectMedia } = await import("../mediaManager");
+
+    await getProjectMedia("project-1");
+    getProjectMedia("project-1", true).catch(() => {});
+    const forced = getProjectMedia("project-1", true); // shares the request above
+    await uploadProjectMedia("project-1", [{ name: "new.jpg" }]);
+    failShared();
+    expect(await forced).toBe(NEW);
+    expect(editorFetchJson).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries a failed shared request once for all its callers", async () => {
+    editorFetchJson.mockRejectedValue(new Error("offline"));
+
+    const { getProjectMedia } = await import("../mediaManager");
+
+    const callers = Array.from({ length: 8 }, () => getProjectMedia("project-1"));
+    const settled = await Promise.allSettled(callers);
+    expect(settled.every(({ status }) => status === "rejected")).toBe(true);
+    expect(editorFetchJson).toHaveBeenCalledTimes(2);
+  });
+
   it("puts freshly uploaded files at the top of the cached list (newest first, as the server returns them)", async () => {
     const existingData = { files: [{ id: "1", originalName: "existing.jpg" }] };
     const uploadedFile = { id: "2", originalName: "new.jpg" };
