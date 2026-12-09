@@ -2694,11 +2694,13 @@ describe("rendering from a reused project folder", () => {
       await writeNote(a.folderName, "note of A");
       assert.equal(await publish(a), "note of A");
 
+      assert.ok(global.iconsCache?.has(a.id), "the render cached A's icons");
       const renamed = await callController(updateProject, {
         params: { id: a.id },
         body: { name: a.name, folderName: "rename-a-moved" },
       });
       assert.equal(renamed._status, 200);
+      assert.ok(!global.iconsCache.has(a.id), "renaming A drops its former folder's render caches");
       assert.equal(await publish(a, "rename-a-moved"), "note of A");
 
       const b = await createTestProject("Rename B", { folderName: "reused-after-rename" });

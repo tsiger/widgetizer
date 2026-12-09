@@ -71,7 +71,7 @@ import coreSiteStringsEn from "@widgetizer/core/widgets/locales/en.json" with { 
  * @property {(siteIconSrc: string, mediaFiles: object, imageBasePath: string) => object} buildRuntimeSiteIcons
  */
 
-// Cache for LiquidJS engines, keyed by project directory path
+// projectDir -> { projectId, engine }; see getOrCreateEngine.
 const engineCache = new Map();
 // projectDir -> number, bumped by forgetProjectRenderCaches so an icon read
 // that was running then does not cache what it read.
@@ -1011,7 +1011,7 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
   };
 
   // Fixed name; guarded so a symlinked icons.json can't pull JSON in from
-  // outside the project. null → the reads below fail and icons stay empty.
+  // outside the project. null → treated as a missing file.
   const iconsPath = await resolveInside(deps.projectDir, "assets", "icons.json");
 
   if (!shouldReloadIcons && renderMode === "preview") {
