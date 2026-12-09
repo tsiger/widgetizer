@@ -21,6 +21,7 @@ import { EditingLanguageProvider } from "../lib/editingLanguage.jsx";
 import useDeleteKeyShortcut from "../hooks/useDeleteKeyShortcut";
 import { useThemeLocale } from "../hooks/useThemeLocale";
 import { mediaUsageStaleMessage } from "../utils/mediaUsageDisplay";
+import { describeThemeSaveWarning } from "../utils/themeSaveWarnings";
 import { announceIdRepairs, dismissIdRepairs } from "../lib/idRepairNotice";
 import { useEditorPath } from "../lib/routeBase.jsx";
 import { pagesListHref } from "../lib/contentRoutes";
@@ -124,6 +125,16 @@ export default function PageEditor() {
     useAutoSave.getState().clearThemeConflict();
     useThemeStore.getState().clearConflict?.();
   }, [themeConflict, t]);
+
+  // The server reset site settings it refused to their defaults. The Site
+  // settings page names them on its own save; a save from here names them too.
+  const themeValuesCorrected = useAutoSave((state) => state.themeValuesCorrected);
+  useEffect(() => {
+    if (!themeValuesCorrected) return;
+    const message = themeValuesCorrected.warnings.map((warning) => describeThemeSaveWarning(warning, t, tTheme)).join(" ");
+    useToastStore.getState().showToast(message, "warning");
+    useAutoSave.getState().clearThemeValuesCorrected();
+  }, [themeValuesCorrected, t, tTheme]);
 
   // Handle block selection (cross-component coordination)
   const handleBlockSelect = (blockId) => {

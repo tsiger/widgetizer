@@ -11,7 +11,7 @@ All setting types share the following common properties:
 - `description` (string, optional): Usually a `tTheme:` prefixed key for help text displayed below the input (e.g., `"tTheme:carousel.settings.title.description"`). Direct strings are also supported.
 - `default` (any, optional): The default value for the setting if none is provided.
 - `defaultKey` (string, optional, widget and block settings): Names a visitor-facing site string (`"site.news_grid.empty"`) whose wording, in the language of the page being rendered, is the starting value until the owner types one. Beside a literal `default`, the resolved word is instead written into the widget when it is added. A `defaultBlocks` entry names its words through a `defaultKeys` map (`{ "label": "site.core_form.name_field" }`). See [Visitor-facing text](theming.md#visitor-facing-text).
-- `outputAsCssVar` (boolean, optional): For a **global theme setting**, `true` makes `{% theme_settings %}` output its value as a CSS custom property. This flag does not automatically generate variables for widget/block settings; render those explicitly in the widget's scoped styling.
+- `outputAsCssVar` (boolean, optional): For a **global theme setting**, `true` makes `{% theme_settings %}` output its value as a CSS custom property. This flag does not automatically generate variables for widget/block settings; render those explicitly in the widget's scoped styling. The value is one CSS value: on a `text` or `textarea` setting it must not contain `;`, `{`, `}`, `<`, `>` or a control character (a line break, a tab), must close any comment (`/*`), quote, bracket or unquoted `url(` it opens, must hold no `)` or `]` without an opening one and no backslash outside quotes (a saved value that fails is reset to the default; a `default` is not checked, and on the page it is stripped of those characters, or left out without a warning when it still leaves something open, so keep defaults to plain values), and the flag is not supported on a `code` setting, which is never written as a variable. The setting's group and `id` form the variable's name, so both must be made of letters, digits, `_` and `-`.
 
 ---
 
@@ -354,7 +354,7 @@ A set of radio buttons for selecting a single option from a list. The `options` 
 
 ### Font Picker
 
-A specialized input with two dropdowns for selecting a font family and its corresponding weight. The value is an object containing `stack` and `weight`. **Note:** This type automatically outputs CSS variables for `-family` and `-weight` and does not require the `outputAsCssVar` flag.
+A specialized input with two dropdowns for selecting a font family and its corresponding weight. The value is an object containing `stack` and `weight`. **Note:** This type automatically outputs CSS variables for `-family` and `-weight` and does not require the `outputAsCssVar` flag. A saved value must be a font from the app's font list at a weight that font offers; anything else is reset to the setting's `default`. The `default` itself is not checked, so a theme may ship a stack of its own there.
 
 ```json
 {
@@ -368,7 +368,7 @@ A specialized input with two dropdowns for selecting a font family and its corre
 }
 ```
 
-The family list is the shared catalogue in `packages/core/src/config/fonts.json` — system stacks plus 233 Google Fonts, each with its available weights. `{% fonts %}` loads a Google font for a `font_picker` in any global group whose `stack` matches a catalogue entry's stack string exactly, so presets and defaults must copy the stack verbatim; an unknown stack gets its CSS variables but no stylesheet. The editor's live preview loads the same fonts from the same CDN. The font picker's own samples use Bunny Fonts, with its `Family:400,700` URL syntax. Language filters use each catalogue entry's `subsets`. They include Armenian, Georgian, Ethiopic, Gurmukhi, Myanmar (Burmese), Khmer, Lao, Sinhala and Telugu, with separate Simplified and Traditional Chinese filters. Filtering changes only the displayed choices; it does not change the selected font. The catalogue offers conventional weights in 100-point steps, up to 900 where supported. Roboto Flex supports these weights on Google Fonts, but Bunny currently serves only 400; use Google Fonts for sites that need its other weights. The picker cannot accurately preview those Roboto Flex weights through Bunny.
+The family list is the shared catalogue in `packages/core/src/config/fonts.json` — system stacks plus 247 Google Fonts, each with its available weights. `{% fonts %}` loads a Google font for a `font_picker` in any global group whose `stack` matches a catalogue entry's stack string exactly, so presets and defaults must copy the stack verbatim; an unknown stack gets its CSS variables but no stylesheet. The editor's live preview loads the same fonts from the same CDN. The font picker's own samples use Bunny Fonts, with its `Family:400,700` URL syntax. Language filters use each catalogue entry's `subsets`. They include Armenian, Georgian, Ethiopic, Gurmukhi, Myanmar (Burmese), Khmer, Lao, Sinhala and Telugu, with separate Simplified and Traditional Chinese filters. Filtering changes only the displayed choices; it does not change the selected font. The catalogue offers conventional weights in 100-point steps, up to 900 where supported. Roboto Flex supports these weights on Google Fonts, but Bunny currently serves only 400; use Google Fonts for sites that need its other weights. The picker cannot accurately preview those Roboto Flex weights through Bunny.
 
 **Privacy Option**: When users select Google Fonts, they can optionally enable the "Use Privacy-Friendly Font CDN" setting (checkbox type, `use_bunny_fonts`) to serve fonts via Bunny Fonts instead of Google Fonts CDN. This provides GDPR compliance without tracking or data sharing with Google, while maintaining the same font selection and appearance. `{% fonts %}` finds the checkbox by its id in whichever global settings group holds it, and honours its schema `default` until the project saves a value, so a theme can ship it switched on.
 
@@ -652,7 +652,9 @@ The picker offers all pages plus the items of every `hasItemPages` collection, g
 
 The UUID system ensures links remain valid even when the target is renamed or deleted:
 
-1. **Project Creation**: When a project is created from a theme, internal page links in widget settings and menus are automatically enriched with `pageUuid`. This includes links defined in theme templates and schema defaults.
+1. **Project Creation**: When a project is created from a theme, internal page links in widget settings and menus are automatically enriched with `pageUuid`. This includes links defined in theme templates and schema defaults. Links that name a collection item (`services/roof-repair.html`) get `collectionType` + `collectionItemUuid`, and link fields inside a preset's collection items get their references too, in a second pass that runs once the items are seeded (`enrichSeededRichtextLinksFromDir`). A link that already carries a reference is left as it is.
+
+   A `#part` at the end of an internal address (`furniture.html#living`) is kept. The reference comes from the address without it, the stored `href` keeps it, and every place that rebuilds the `href` from the target's current slug (render, export, the editor's link picker) puts it back, so the link still lands on that part after a rename. The link picker shows such a link as its address rather than the page's name, and changing only the `#part` there keeps the reference.
 
 2. **User Selection**: When a user selects an internal target from the dropdown, the system stores both the stable reference (`pageUuid`, or `collectionType` + `collectionItemUuid`) and the current `href` (slug-based filename).
 
@@ -794,7 +796,7 @@ A uniform repeating-row field: an **ordered array of row objects**, each keyed b
 
 **Additional Properties:**
 
-- **`columns`** (array, required): the row shape. Each column is `{ "id": string, "type": "text", "label": string }`. `id` must match `^[a-zA-Z][a-zA-Z0-9_]*$` and must not be a reserved name (`__proto__`, `constructor`, `prototype`). The `columns` array must be non-empty.
+- **`columns`** (array, required): the row shape. Each column is `{ "id": string, "type": "text", "label": string }`. `id` must match `^[a-zA-Z][a-zA-Z0-9_]*$` and must not be a reserved name (`__proto__`, `constructor`, `prototype`). The `columns` array must be non-empty. A column `label` is a theme string like the setting's own label: write it plainly or as a `tTheme:` key, and the editor shows the string from the theme's locale file (`validate:theme` checks the key exists). A column with no label shows its `id`.
 
 ```json
 {
