@@ -15,6 +15,7 @@ export {
   planPagination,
   createLiquidEngine,
   widgetizerLiquidTags,
+  forgetProjectRenderCaches,
 } from "./renderEngine.js";
 
 // Pure `menu`-type setting resolver shared by widget and collection-item rendering.

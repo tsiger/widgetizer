@@ -194,20 +194,38 @@ describe("projectManager getAllProjects caching", () => {
 });
 
 describe("projectManager applyThemeUpdate", () => {
-  it("refreshes the project's theme labels only when the update applied", async () => {
+  it("refreshes the project's theme labels, collection types, link targets, icons and media only when the update applied", async () => {
     vi.resetModules();
+    vi.doMock("../mediaManager", () => ({ invalidateMediaCache: vi.fn() }));
     vi.doMock("../../hooks/useThemeLocale", () => ({ invalidateThemeLocale: vi.fn() }));
+    vi.doMock("../../hooks/useCollections", () => ({ invalidateCollectionSchemas: vi.fn() }));
+    vi.doMock("../../hooks/useLinkTargets", () => ({ invalidateLinkTargetsCache: vi.fn() }));
     const { apiFetchJson } = await import("../../lib/apiFetch");
     const { invalidateThemeLocale } = await import("../../hooks/useThemeLocale");
+    const { invalidateCollectionSchemas } = await import("../../hooks/useCollections");
+    const { invalidateLinkTargetsCache } = await import("../../hooks/useLinkTargets");
     const { applyThemeUpdate } = await import("../projectManager");
+    const { default: useIconsStore } = await import("../../stores/iconsStore");
+    const clearIcons = vi.spyOn(useIconsStore.getState(), "clearCache");
+    const { invalidateMediaCache } = await import("../mediaManager");
+    const invalidations = [
+      invalidateThemeLocale,
+      invalidateCollectionSchemas,
+      invalidateLinkTargetsCache,
+      clearIcons,
+      invalidateMediaCache,
+    ];
 
     apiFetchJson.mockResolvedValueOnce({ success: false, message: "No update available" });
     await applyThemeUpdate("p1");
-    expect(invalidateThemeLocale).not.toHaveBeenCalled();
+    for (const invalidate of invalidations) expect(invalidate).not.toHaveBeenCalled();
 
     apiFetchJson.mockResolvedValueOnce({ success: true, previousVersion: "0.9.9", newVersion: "0.9.10" });
     await applyThemeUpdate("p1");
-    expect(invalidateThemeLocale).toHaveBeenCalledWith("p1");
+    for (const invalidate of invalidations) expect(invalidate).toHaveBeenCalledWith("p1");
     vi.doUnmock("../../hooks/useThemeLocale");
+    vi.doUnmock("../../hooks/useCollections");
+    vi.doUnmock("../../hooks/useLinkTargets");
+    vi.doUnmock("../mediaManager");
   });
 });

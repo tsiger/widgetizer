@@ -53,6 +53,7 @@ const projectRepo = await import("../db/repositories/projectRepository.js");
 const mediaRepo = await import("../db/repositories/mediaRepository.js");
 const { PassThrough } = await import("node:stream");
 const AdmZip = await import("adm-zip");
+const { renderPageLayout } = await import("@widgetizer/render-engine");
 
 // ============================================================================
 // Global setup & teardown
@@ -2618,4 +2619,120 @@ describe("siteIdentity", () => {
       assert.equal(projectRepo.getProjectById(project.id).folderName, project.folderName);
     });
   }
+});
+
+// ============================================================================
+// A folder given to another project, or returned to
+// ============================================================================
+
+// In production the render engine keeps every snippet it parses for as long as
+// the process runs. A project must render its own theme files in a folder it
+// was given, whoever had that folder before.
+describe("rendering from a reused project folder", () => {
+  let previousEnv;
+
+  beforeEach(async () => {
+    await resetProjects();
+    previousEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+  });
+
+  const restoreEnv = () => {
+    if (previousEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousEnv;
+  };
+
+  const writeNote = async (folderName, text) => {
+    const dir = getProjectDir(folderName);
+    await fs.outputFile(path.join(dir, "layout.liquid"), "{% render 'note' %}");
+    await fs.outputFile(path.join(dir, "snippets", "note.liquid"), text);
+  };
+
+  const publish = (project, folderName = project.folderName) =>
+    renderPageLayout(
+      {
+        projectId: project.id,
+        projectDir: getProjectDir(folderName),
+        coreWidgetsDir: path.join(TEST_ROOT, "core-widgets"),
+        coreSnippetsDir: path.join(TEST_ROOT, "core-snippets"),
+        getProjectData: () => null,
+        getMediaFiles: async () => ({ files: [] }),
+        listPages: async () => [],
+        sanitizeWidgetData: () => {},
+        preprocessThemeSettings: (raw) => raw,
+        buildRuntimeSiteIcons: () => ({}),
+      },
+      { mainContent: "" },
+      { slug: "index" },
+      {},
+      "publish",
+      {},
+    );
+
+  it("renders a new project's own snippets in a deleted project's folder", async () => {
+    try {
+      const a = await createTestProject("Reuse A", { folderName: "reused-after-delete" });
+      await writeNote(a.folderName, "note of A");
+      assert.equal(await publish(a), "note of A");
+
+      assert.ok(global.iconsCache?.has(a.id), "the render cached A's icons");
+      const deleted = await callController(deleteProject, { params: { id: a.id } });
+      assert.equal(deleted._status, 200);
+      assert.ok(!global.iconsCache.has(a.id), "deleting A drops its render caches");
+      const b = await createTestProject("Reuse B", { folderName: "reused-after-delete" });
+      assert.equal(b.folderName, "reused-after-delete");
+      await writeNote(b.folderName, "note of B");
+      assert.equal(await publish(b), "note of B");
+    } finally {
+      restoreEnv();
+    }
+  });
+
+  it("renders a new project's own snippets in a renamed project's former folder", async () => {
+    try {
+      const a = await createTestProject("Rename A", { folderName: "reused-after-rename" });
+      await writeNote(a.folderName, "note of A");
+      assert.equal(await publish(a), "note of A");
+
+      assert.ok(global.iconsCache?.has(a.id), "the render cached A's icons");
+      const renamed = await callController(updateProject, {
+        params: { id: a.id },
+        body: { name: a.name, folderName: "rename-a-moved" },
+      });
+      assert.equal(renamed._status, 200);
+      assert.ok(!global.iconsCache.has(a.id), "renaming A drops its former folder's render caches");
+      assert.equal(await publish(a, "rename-a-moved"), "note of A");
+
+      const b = await createTestProject("Rename B", { folderName: "reused-after-rename" });
+      assert.equal(b.folderName, "reused-after-rename");
+      await writeNote(b.folderName, "note of B");
+      assert.equal(await publish(b), "note of B");
+    } finally {
+      restoreEnv();
+    }
+  });
+
+  it("renders a project's current snippets after it is renamed away and back", async () => {
+    try {
+      const a = await createTestProject("Round Trip", { folderName: "round-trip-home" });
+      await writeNote(a.folderName, "note v1");
+      assert.equal(await publish(a), "note v1");
+
+      const away = await callController(updateProject, {
+        params: { id: a.id },
+        body: { name: a.name, folderName: "round-trip-away" },
+      });
+      assert.equal(away._status, 200);
+      await writeNote("round-trip-away", "note v2"); // e.g. a theme update while away
+
+      const back = await callController(updateProject, {
+        params: { id: a.id },
+        body: { name: a.name, folderName: "round-trip-home" },
+      });
+      assert.equal(back._status, 200);
+      assert.equal(await publish(a), "note v2");
+    } finally {
+      restoreEnv();
+    }
+  });
 });
