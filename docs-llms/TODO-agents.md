@@ -345,6 +345,16 @@ With focus on an item of a project's ⋮ menu, Escape closes the menu and focus 
 
 **Start:** [SplitButton.jsx](../packages/editor-ui/src/components/ui/SplitButton.jsx) as the model. **Source:** review of PR #258, 2026-12-08.
 
+#### R-MEDIAREAD · A media-library read that fails part-way can leave a link to a left-out original
+
+**Deferred · Low · OSS**
+
+An export reads the media library (`readMediaFile`) separately in several places: `generateSite`'s `publishedImageName`, the render engine's `createBaseRenderContext` (once per render; it also hands the `| collection` loader its namer) and the used-image copy in `exportController.js`. If every read fails, paths keep naming originals and the copy falls back to the whole `uploads/images/` tree, so the site holds together. If one read fails and a later one succeeds, a path renamed nowhere names an original the copy leaves out: say the header's read fails, then that page's listings keep `assets/images/hero.jpg` while only `hero-large.jpg` is copied, and the export still reports success. Not seen: it needs a read that fails and then succeeds within one export, which the in-process SQLite reads aren't known to do.
+
+**Done when:** one read serves the whole export (or the copy follows what the pages name), with a test for a read that fails once.
+
+**Start:** [generateSite.js](../packages/builder-server/src/services/generateSite.js) (`publishedImageName`), [renderEngine.js](../packages/render-engine/src/renderEngine.js) (`createBaseRenderContext`), [exportController.js](../packages/builder-server/src/controllers/exportController.js) (used-image copy). **Source:** review of PR #268, 2026-12-10.
+
 #### QA-EXTRA · Choose extra checks when changing an area
 
 **Deferred · Low · Tests**
