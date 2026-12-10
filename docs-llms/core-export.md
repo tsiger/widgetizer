@@ -177,7 +177,7 @@ See [Collections](core-collections.md) for the collection model and item-templat
 
 All copying happens **after** HTML generation, into the export's `assets/` tree:
 
-- **Theme assets** — the project's `assets/` directory (e.g. `base.css`, `scripts.js`) is copied to `assets/` with subfolders preserved, excluding OS metadata and the render-time `icons.json` source. Shared dependencies requiring subfolders belong here; widgets enqueue them with `theme: true`.
+- **Theme assets** — the project's `assets/` directory (e.g. `base.css`, `scripts.js`) is copied to `assets/` with subfolders preserved, excluding dot-named files and folders, OS metadata and the render-time `icons.json` source. Shared dependencies requiring subfolders belong here; widgets enqueue them with `theme: true`.
 - **Core placeholder assets** — `placeholder.svg`, `placeholder-portrait.svg`, `placeholder-square.svg` from `STATIC_CORE_ASSETS_DIR` are copied to `assets/` so placeholder-using widgets work.
 - **Widget assets** — the project's `widgets/` tree is searched recursively for `.css`/`.js` files, but only filenames registered by script/style enqueues during rendering are selected for copying. Selected files are intentionally flattened into `assets/`. The supported authoring contract requires CSS/JS directly in each widget folder, with widget-prefixed filenames (`slideshow.css`, `comparison-slider.js`) unique across widgets and shared theme assets. Recursive discovery does not imply nested widget asset support: generated URLs retain subpaths while copying drops them. Later copies overwrite filename conflicts. See [Widget asset rules](theming-widgets.md#enqueuing-external-css--js); the app does not currently enforce these requirements, and automated checks belong to the future theme-author CLI.
 - **Used images only** — media metadata is read (`readMediaFile` from `mediaService.js`) and only images with a non-empty `usedIn` whose `path` starts with `/uploads/images/` are copied to `assets/images/`. For each, all generated public sizes except `thumb` are copied; raster originals are copied only when there is no public `large` variant; SVG originals are always copied. The count copied vs. skipped is logged. If media tracking fails, it falls back to copying the entire `uploads/images/` tree.
@@ -185,6 +185,10 @@ All copying happens **after** HTML generation, into the export's `assets/` tree:
 - **Containment** — a tracked path is copied only when it resolves inside the project's `uploads/images/` or `uploads/files/` (`uploadSourcePath`); media metadata can arrive from a backup made elsewhere, and a `../` path would otherwise publish a file from outside the project.
 
 The file-asset path (copy to `assets/files/`, `/uploads/files/` → `assets/files/` rewrite, and the `filePath` render variable supplied to widget templates) is what makes referenced PDFs downloadable and MP4/MP3 files playable from the exported static site. See [Media Library](core-media.md) for the shared image/file media model and usage tracking, and [Setting Types](theming-setting-types.md) for the `file` and `video` setting types that themes use to reference a file asset.
+
+### Hidden files and OS metadata
+
+Every file and folder whose name starts with a dot, and OS metadata (`Thumbs.db`, `__MACOSX/`, …), is left out of both the export directory and the ZIP (`isExportableEntry`): a dot entry in a project's `assets/` is a hidden note, a credentials file or a `.git/` folder, never something to publish, and nothing the export writes has such a name. A backslash in a name counts as a folder separator, as it does once the ZIP is unpacked. The rule covers the whole-folder copies (the project's `assets/`, and the two copy-everything fallbacks for uploads) and the ZIP walk. The one exception is `.well-known/` at the export root, the only place a host reads it from; `assets/.well-known/` and a dot entry inside `.well-known/` are left out. No copy step writes to the export root, so only a `.well-known/` added to an export folder by hand reaches the exception. `findWidgetAssets` skips dot entries too, so a file in a widget's hidden folder is never published in place of the enqueued asset it shares a name with. Used images and files are copied by name from the media library, whose upload names never start with a dot.
 
 ### Asset cache busting
 
@@ -326,7 +330,7 @@ When viewing/serving an export, `findEntryFile` prefers `index.html`, then `home
 
 ### Downloads
 
-ZIPs (`archiver`, level 9) bundle all generated HTML, the full `assets/` tree, root metadata (`manifest.json`, and when present `widgetizer.forms.json` / `site.webmanifest` / site icons), and the preserved directory structure — ready to deploy to any static host. OS metadata (`.DS_Store`, `Thumbs.db`, `__MACOSX/`, …) is left out of both the export directory and the ZIP (`isExportableEntry`).
+ZIPs (`archiver`, level 9) bundle all generated HTML, the full `assets/` tree, root metadata (`manifest.json`, and when present `widgetizer.forms.json` / `site.webmanifest` / site icons), and the preserved directory structure — ready to deploy to any static host. The ZIP walk leaves out what the copies do (see [Hidden files and OS metadata](#hidden-files-and-os-metadata)), so a dot entry already in an export folder (added by hand, or by an older version) is not downloaded either.
 
 ## 8. Storage & Cross-Tenant Safety
 
