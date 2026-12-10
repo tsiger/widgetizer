@@ -1148,12 +1148,18 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
   // reading the same collection only hit storage once. The cache is per-render
   // (scoped to `globals`) because `outputPathPrefix` differs across output depths,
   // so a root page and a nested item page must not share a `url`.
+  // A published site holds an image's sizes, not its original once a `large`
+  // size exists, so a path in content that names the original is renamed. A
+  // preview serves the originals and leaves them alone.
+  const publishedImageName = renderMode === "publish" ? createPublishedImageNamer(mediaFiles) : null;
+
   if (typeof deps.buildCollectionItemsLoader === "function" && !globals.getCollectionItems) {
     if (!globals.collectionCache) globals.collectionCache = new Map();
     globals.getCollectionItems = deps.buildCollectionItemsLoader({
       globals,
       imageBasePath,
       fileBasePath,
+      publishedImageName,
     });
   }
 
@@ -1164,10 +1170,7 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
     globals,
     imagePath: imageBasePath,
     filePath: fileBasePath,
-    // A published site holds an image's sizes, not its original once a `large`
-    // size exists, so a path in content that names the original is renamed. A
-    // preview serves the originals and leaves them alone.
-    publishedImageName: renderMode === "publish" ? createPublishedImageNamer(mediaFiles) : null,
+    publishedImageName,
     // Export-generated site icons carry root-relative filenames, so prefix them
     // per render depth. Runtime icons are built from the already-prefixed
     // imageBasePath, so they need no further prefixing.

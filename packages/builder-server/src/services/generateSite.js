@@ -485,7 +485,10 @@ export async function* generateSite(deps, options) {
   });
 
   // Read once for the whole site, like the renderer's own copy: which images
-  // have a `large` size decides the file a stored path is published as.
+  // have a `large` size decides the file a stored path is published as. A read
+  // that fails leaves every path naming its original. The export copies with the
+  // same read, and when it fails there too it copies every upload, originals
+  // included, so those paths still find their file.
   let publishedImageName = (name) => name;
   try {
     publishedImageName = createPublishedImageNamer((await deps.getMediaFiles?.())?.files);

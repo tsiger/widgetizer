@@ -100,6 +100,13 @@ before(async () => {
     path.join(widgetDir, "widget.liquid"),
     `<div class="prose">{{ widget.settings.body | raw }}</div>\n<div class="banner" style="background-image: url('{{ widget.settings.banner }}')"></div>`,
   );
+  // A listing that prints each item's rich text, as a theme's blog list can.
+  const listDir = path.join(projectDir, "widgets", "news-list");
+  await fs.outputFile(path.join(listDir, "schema.json"), JSON.stringify({ type: "news-list", displayName: "News list", settings: [] }));
+  await fs.outputFile(
+    path.join(listDir, "widget.liquid"),
+    `{% assign posts = 'news' | collection %}{% for post in posts %}<div class="listing">{{ post.settings.body | raw }}</div>{% endfor %}`,
+  );
   await fs.outputFile(
     path.join(getProjectPagesDir(PROJECT_FOLDER), "index.json"),
     JSON.stringify({
@@ -108,8 +115,11 @@ before(async () => {
       slug: "index",
       name: "Home",
       seo: { title: "Home" },
-      widgets: { w1: { type: "prose", settings: { body: BODY, banner: "/uploads/images/hero.jpg" } } },
-      widgetsOrder: ["w1"],
+      widgets: {
+        w1: { type: "prose", settings: { body: BODY, banner: "/uploads/images/hero.jpg" } },
+        w2: { type: "news-list", settings: {} },
+      },
+      widgetsOrder: ["w1", "w2"],
     }),
   );
   await storage.write(scope, "collection-types/news/schema.json", JSON.stringify(NEWS_SCHEMA));
@@ -161,5 +171,34 @@ describe("a path in content that names an image's original", () => {
     assert.ok(html.includes('src="../assets/images/hero-large.jpg"'), html);
     assert.ok(html.includes('src="../assets/images/small.jpg"'), html);
     assert.ok(!html.includes("assets/images/hero.jpg"), "no reference to the original is left");
+  });
+});
+
+describe("a listing of collection items", () => {
+  it("renames the path in each item's rich text too", async () => {
+    const html = await read("index.html");
+    const listing = html.slice(html.indexOf('<div class="listing">'));
+    assert.ok(listing.startsWith('<div class="listing">'), "the listing is on the page");
+    assert.ok(listing.includes('href="assets/images/hero-large.jpg"'), listing);
+    assert.ok(listing.includes('src="assets/images/hero-large.jpg"'), listing);
+    assert.ok(!listing.includes("assets/images/hero.jpg"), "no reference to the original is left");
+  });
+});
+
+describe("a media library that can't be read", () => {
+  it("names the original, which the export then holds", async () => {
+    const { getDb } = await import("../db/index.js");
+    getDb().exec("ALTER TABLE media_files RENAME TO media_files_unreadable");
+    let res;
+    try {
+      res = await runExport();
+    } finally {
+      getDb().exec("ALTER TABLE media_files_unreadable RENAME TO media_files");
+    }
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    const outputDir = latestExportDir();
+    const html = await fs.readFile(path.join(outputDir, "index.html"), "utf8");
+    assert.ok(html.includes('href="assets/images/hero.jpg"'), "the link names the original");
+    assert.ok(await fs.pathExists(path.join(outputDir, "assets", "images", "hero.jpg")), "and the original is published");
   });
 });
