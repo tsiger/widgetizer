@@ -10,6 +10,8 @@
 import { describe, it, before, after, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
+import sharp from "sharp";
+import os from "node:os";
 import path from "node:path";
 
 import { createExportHarness } from "./helpers/exportHarness.js";
@@ -19,7 +21,8 @@ const PROJECT_FOLDER = "broken-site-project";
 
 const { storage, scope, getProjectDir, getProjectPagesDir, PUBLISH_DIR, runExport, resetExports, seedProjectScaffold, cleanup } =
   await createExportHarness({
-    rootPrefix: "widgetizer-broken-site",
+    // A space in the data folder, as in macOS's "Application Support".
+    rootPrefix: "widgetizer broken site",
     projectId: PROJECT_ID,
     projectFolder: PROJECT_FOLDER,
     siteUrl: "https://example.com",
@@ -28,6 +31,8 @@ const { storage, scope, getProjectDir, getProjectPagesDir, PUBLISH_DIR, runExpor
     theme: "__broken_site_theme__",
   });
 const exportRepo = await import("../db/repositories/exportRepository.js");
+const projectRepo = await import("../db/repositories/projectRepository.js");
+const { STATIC_CORE_ASSETS_DIR } = await import("../config.js");
 
 const projectDir = () => getProjectDir(PROJECT_FOLDER);
 const pagesDir = () => getProjectPagesDir(PROJECT_FOLDER);
@@ -67,10 +72,15 @@ const history = () => exportRepo.getExports(PROJECT_ID);
 
 /** A reply that says nothing about where the server keeps its files. */
 function assertNoServerPath(res) {
-  const text = JSON.stringify({ error: res._json.error, message: res._json.message });
-  assert.ok(!text.includes(projectDir()), `the reply holds the project's folder: ${text}`);
-  assert.ok(!text.includes(path.dirname(projectDir())), `the reply holds a server folder: ${text}`);
+  const text = `${res._json.error}\n${res._json.message}`;
+  const tmp = os.tmpdir();
+  for (const dir of [projectDir(), PUBLISH_DIR, tmp, fs.realpathSync(tmp), path.dirname(STATIC_CORE_ASSETS_DIR), process.cwd()]) {
+    assert.ok(!text.includes(dir), `the reply holds ${dir}: ${text}`);
+  }
+  assert.doesNotMatch(text, /(^|[\s'"(,])\/(Users|home|private|var|tmp|opt|srv)\//, `the reply holds a server path: ${text}`);
 }
+const aboutWith = (widgets) =>
+  JSON.stringify({ id: "about", uuid: "p-about", slug: "about", name: "About us", widgets, widgetsOrder: Object.keys(widgets) });
 
 before(async () => {
   await seedProjectScaffold();
@@ -132,6 +142,37 @@ describe("content that can't be read is refused before anything is written", () 
     await replaceFile(path.join(pagesDir(), "global", "areas", "before_footer.json"), "{ not json");
     await assertRefused(await runExport(), ["pages/global/header.json", "pages/global/areas/before_footer.json"]);
   });
+
+  it("a homepage file that isn't valid JSON, named rather than called missing", async () => {
+    await replaceFile(path.join(pagesDir(), "index.json"), "{ not json");
+    const res = await runExport();
+    assert.notEqual(res._json.error, "Export failed: No homepage found");
+    await assertRefused(res, ["pages/index.json"]);
+  });
+
+  it("a page in a language the site publishes, even one whose homepage is the file that can't be read", async () => {
+    projectRepo.updateProject(PROJECT_ID, { languages: ["el"] });
+    try {
+      await replaceFile(path.join(pagesDir(), "el", "index.json"), "{ not json");
+      await assertRefused(await runExport(), ["pages/el/index.json"]);
+    } finally {
+      projectRepo.updateProject(PROJECT_ID, { languages: [] });
+    }
+  });
+});
+
+describe("files that are no page of the site don't stop an export", () => {
+  it("a macOS metadata file beside the pages", async () => {
+    await replaceFile(path.join(pagesDir(), "._about.json"), Buffer.from([0, 5, 22, 7, 0, 2, 0, 0]));
+    const res = await runExport();
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+  });
+
+  it("an unreadable page in the folder of a language the site doesn't publish", async () => {
+    await replaceFile(path.join(pagesDir(), "el", "about.json"), "{ not json");
+    const res = await runExport();
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+  });
 });
 
 describe("a missing layout is refused before anything is written", () => {
@@ -147,9 +188,9 @@ describe("a missing layout is refused before anything is written", () => {
 });
 
 describe("a page that can't be built fails the export", () => {
-  async function assertFailed(res, expected) {
+  async function assertFailed(res, expected, title = "Export failed: a page could not be built") {
     assert.equal(res._status, 400, JSON.stringify(res._json));
-    assert.equal(res._json.error, "Export failed: a page could not be built");
+    assert.equal(res._json.error, title);
     for (const text of expected) assert.ok(res._json.message.includes(text), res._json.message);
     assertNoServerPath(res);
     assert.equal(history()[0].status, "failed", "pages were written before it, so it is a failed export");
@@ -180,7 +221,35 @@ describe("a page that can't be built fails the export", () => {
 
   it("a layout with an error", async () => {
     await replaceFile(path.join(projectDir(), "layout.liquid"), `<html>{% if %}{{ main_content | raw }}</html>`);
-    await assertFailed(await runExport(), ["the theme's layout failed"]);
+    // Every page is built inside it, so every page fails.
+    await assertFailed(await runExport(), ["pages could not be built", "the theme's layout failed"], "Export failed: pages could not be built");
+  });
+
+  it("a widget that renders a snippet nobody has, naming the snippet but no folder", async () => {
+    await writeWidget("needs-snippet", `{% render "nothere" %}`);
+    await replaceFile(path.join(pagesDir(), "about.json"), aboutWith({ w1: { type: "needs-snippet", settings: {} } }));
+    try {
+      await assertFailed(await runExport(), ['the "needs-snippet" widget failed', '"nothere"']);
+    } finally {
+      await fs.remove(path.join(projectDir(), "widgets", "needs-snippet"));
+    }
+  });
+
+  it("a widget saved without a type", async () => {
+    await replaceFile(path.join(pagesDir(), "about.json"), aboutWith({ w1: { settings: {} } }));
+    await assertFailed(await runExport(), ["a widget with no type failed"]);
+  });
+
+  it("every page that fails, in one refusal: two named, the rest counted", async () => {
+    await replaceFile(path.join(pagesDir(), "about.json"), aboutWith({ w1: { type: "gone", settings: {} } }));
+    for (const slug of ["contact", "team"]) {
+      await replaceFile(
+        path.join(pagesDir(), `${slug}.json`),
+        JSON.stringify({ id: slug, uuid: `p-${slug}`, slug, name: slug, widgets: { w1: { type: "gone", settings: {} } }, widgetsOrder: ["w1"] }),
+      );
+    }
+    const res = await runExport();
+    await assertFailed(res, ["3 pages could not be built", "and 1 more"], "Export failed: pages could not be built");
   });
 
   it("a collection item whose template has an error", async () => {
@@ -193,6 +262,7 @@ describe("a file that can't be written or copied fails the export", () => {
   async function assertFailed(res, text) {
     assert.equal(res._status, 500, JSON.stringify(res._json));
     assert.match(res._json.message, text);
+    assertNoServerPath(res);
     assert.equal(history()[0].status, "failed");
     assert.deepEqual(await exportFolders(), []);
   }
@@ -204,6 +274,35 @@ describe("a file that can't be written or copied fails the export", () => {
       return outputFile(file, ...rest);
     });
     await assertFailed(await runExport(), /disk full/);
+  });
+
+  it("a page, naming it but not the folder the error quotes", async () => {
+    const outputFile = fs.outputFile;
+    mock.method(fs, "outputFile", async (file, ...rest) => {
+      if (path.basename(String(file)) === "about.html") {
+        throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: "EACCES" });
+      }
+      return outputFile(file, ...rest);
+    });
+    await assertFailed(await runExport(), /about\.html could not be written \(EACCES: permission denied, open 'about\.html'\)/);
+  });
+
+  it("the site icon's files, which is the disk's failure, not the image's", async () => {
+    await replaceFile(
+      path.join(projectDir(), "theme.json"),
+      JSON.stringify({ settings: { global: { general: [{ id: "favicon", value: "/uploads/images/icon.png" }], colors: [] } } }),
+    );
+    await replaceFile(path.join(projectDir(), "uploads", "images", "icon.png"), await sharp({ create: { width: 64, height: 64, channels: 4, background: "#08f" } }).png().toBuffer());
+    const writeFile = fs.writeFile;
+    mock.method(fs, "writeFile", async (file, ...rest) => {
+      if (path.basename(String(file)) === "favicon-32.png") {
+        throw Object.assign(new Error(`ENOSPC: no space left on device, open '${file}'`), { code: "ENOSPC" });
+      }
+      return writeFile(file, ...rest);
+    });
+    const res = await runExport();
+    assert.notEqual(res._json.error, "Export failed: the site icon could not be made");
+    await assertFailed(res, /site icon files could not be written \(ENOSPC: no space left on device, open 'favicon-32\.png'\)/);
   });
 
   it("the theme's assets", async () => {

@@ -1174,6 +1174,18 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
 }
 
 /**
+ * A render that fails still answers markup, which suits a preview: the editor
+ * shows the error where the widget would be. A caller that must not ship that
+ * markup (a site build) puts a `renderErrors` array on its shared globals; every
+ * failure is recorded there as well, for it to act on.
+ * @param {object|null} sharedGlobals
+ * @param {{ kind: "widget"|"layout"|"item", message: string, widgetId?: string, type?: string }} problem
+ */
+function recordRenderError(sharedGlobals, problem) {
+  if (Array.isArray(sharedGlobals?.renderErrors)) sharedGlobals.renderErrors.push(problem);
+}
+
+/**
  * Renders a specific widget template with given data using LiquidJS.
  * Handles core widgets, global widgets (header/footer), and theme widgets.
  * Loads widget schema defaults, merges with provided settings, and resolves menu data.
@@ -1187,17 +1199,6 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
  * @param {{ area?: string }} [placement] - The shared area the widget belongs to, if any
  * @returns {Promise<string>} Rendered HTML string, or error HTML if rendering fails
  */
-/**
- * A render that fails still answers markup, which suits a preview: the editor
- * shows the error where the widget would be. A caller that must not ship that
- * markup (a site build) puts a `renderErrors` array on its shared globals; every
- * failure is recorded there as well, for it to act on.
- * @param {object|null} sharedGlobals
- * @param {{ kind: "widget"|"layout", message: string, widgetId?: string, type?: string }} problem
- */
-function recordRenderError(sharedGlobals, problem) {
-  if (Array.isArray(sharedGlobals?.renderErrors)) sharedGlobals.renderErrors.push(problem);
-}
 
 async function renderWidget(
   deps,
@@ -1836,9 +1837,17 @@ async function renderCollectionItemPage(
     page: itemPageData,
     project: projectContextFor(projectData, sharedGlobals),
   };
-  const mainContentHtml = await engine.parseAndRender(template, itemRenderContext, {
-    globals: itemRenderContext.globals,
-  });
+  let mainContentHtml;
+  try {
+    mainContentHtml = await engine.parseAndRender(template, itemRenderContext, {
+      globals: itemRenderContext.globals,
+    });
+  } catch (error) {
+    // A site build records it like a failed widget; anyone else gets the throw as before.
+    if (!Array.isArray(sharedGlobals?.renderErrors)) throw error;
+    recordRenderError(sharedGlobals, { kind: "item", type: schema.type, message: error.message });
+    mainContentHtml = "";
+  }
 
   // Item-specific body class so a `.page-{slug}` index rule never leaks here.
   const html = await renderPageLayout(

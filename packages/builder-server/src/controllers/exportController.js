@@ -1,7 +1,9 @@
 import fs from "fs-extra";
+import os from "node:os";
 import path from "node:path";
-import { getProjectDir, getPublishDir, APP_ROOT, STATIC_CORE_ASSETS_DIR } from "../config.js";
+import { getProjectDir, getPublishDir, APP_ROOT, DATA_DIR, STATIC_CORE_ASSETS_DIR } from "../config.js";
 import { isWithinDirectory } from "../utils/pathSecurity.js";
+import { withoutServerPaths } from "../utils/serverPaths.js";
 import { createKeyedSerializer } from "../utils/serializeByKey.js";
 import { getProjectFolderName } from "../utils/projectHelpers.js";
 import { handleProjectResolutionError } from "../utils/projectErrors.js";
@@ -276,6 +278,18 @@ async function cleanupProjectExportsLocked(projectId, folderName) {
 }
 
 /** The export's own words for each reason a site can't be generated. */
+/**
+ * At most two named, then a count: a long list in a message goes unread. The
+ * whole list goes to the server log.
+ * @param {string[]} items
+ * @param {string} separator
+ */
+function firstTwo(items, separator) {
+  if (items.length <= 2) return items.join(separator);
+  console.warn("Export failed on %d:\n%s", items.length, items.join("\n"));
+  return `${items.slice(0, 2).join(separator)}${separator}and ${items.length - 2} more`;
+}
+
 function refusalFor(code, details) {
   switch (code) {
     case "NO_HOMEPAGE":
@@ -324,7 +338,7 @@ function refusalFor(code, details) {
     case "UNREADABLE_CONTENT": {
       const { files } = details;
       return exportRefusal(
-        `${files.length === 1 ? "This file" : "These files"} can't be read, so the site would be published without ${files.length === 1 ? "it" : "them"}: ${files.join(", ")}. Restore ${files.length === 1 ? "it" : "them"} from a backup or delete ${files.length === 1 ? "it" : "them"} from the project, then export again.`,
+        `${files.length === 1 ? "This file" : "These files"} can't be read, so the site would be published without ${files.length === 1 ? "it" : "them"}: ${firstTwo(files, ", ")}. Restore ${files.length === 1 ? "it" : "them"} from a backup or delete ${files.length === 1 ? "it" : "them"} from the project, then export again.`,
         "Export failed: unreadable content",
       );
     }
@@ -334,15 +348,23 @@ function refusalFor(code, details) {
         "Export failed: the theme's layout is missing",
       );
     case "RENDER_FAILED": {
-      const { path: pagePath, name, errors } = details;
-      const parts = errors.map((problem) => {
-        if (problem.kind === "layout") return `the theme's layout failed (${problem.message})`;
-        if (problem.kind === "item") return `the "${problem.type}" item template failed (${problem.message})`;
-        return `the "${problem.type || "unknown"}" widget failed (${problem.message})`;
-      });
+      const describe = ({ path: pagePath, name, errors }) => {
+        const parts = errors.map((problem) => {
+          if (problem.kind === "layout") return `the theme's layout failed (${problem.message})`;
+          if (problem.kind === "item") return `the "${problem.type}" item template failed (${problem.message})`;
+          // A widget saved without a type has no name to give.
+          return `${problem.type ? `the "${problem.type}" widget` : "a widget with no type"} failed (${problem.message})`;
+        });
+        return `${name ? `"${name}" (${pagePath})` : pagePath}: ${firstTwo(parts, "; ")}`;
+      };
+      const { pages } = details;
+      const problems =
+        pages.length === 1
+          ? describe(pages[0]).replace(/: /, " could not be built: ")
+          : `${pages.length} pages could not be built. ${firstTwo(pages.map(describe), ". ")}`;
       const err = exportRefusal(
-        `${name ? `"${name}" (${pagePath})` : pagePath} could not be built: ${parts.join("; ")}. Fix or remove what failed, then export again.`,
-        "Export failed: a page could not be built",
+        `${problems}. Fix or remove what failed, then export again.`,
+        pages.length === 1 ? "Export failed: a page could not be built" : "Export failed: pages could not be built",
       );
       // Pages before this one were already written: a failed export, not a refusal.
       err.refusedBeforeWrite = false;
@@ -430,7 +452,7 @@ export async function exportProjectToDir(projectId, options = {}, collectionDeps
     const failOnCopyFailures = () => {
       if (copyFailures.length === 0) return;
       throw new Error(
-        `${copyFailures.length === 1 ? "A file" : `${copyFailures.length} files`} could not be copied into the export: ${copyFailures.join("; ")}`,
+        `${copyFailures.length === 1 ? "A file" : `${copyFailures.length} files`} could not be copied into the export: ${firstTwo(copyFailures, "; ")}`,
       );
     };
     // HTML validation issues across all pages (only when developer mode is on).
@@ -723,8 +745,13 @@ export async function exportProjectToDir(projectId, options = {}, collectionDeps
         // An entry's softFailure is for an app that can carry on without the
         // file. This one can't: a site with no sitemap or a widget's CSS missing
         // would be recorded as a finished export.
-        if (entry.source) await fs.copy(entry.source, target, { overwrite: true });
-        else await fs.outputFile(target, entry.content);
+        try {
+          if (entry.source) await fs.copy(entry.source, target, { overwrite: true });
+          else await fs.outputFile(target, entry.content);
+        } catch (error) {
+          // A disk error ("no space left on device, write") need not say which file.
+          throw new Error(`${entry.path} could not be written (${error.message})`, { cause: error });
+        }
       }
       if (report.formsCount) console.log(`Wrote widgetizer.forms.json with ${report.formsCount} form(s)`);
       await copyMediaAndWriteManifest();
@@ -738,6 +765,10 @@ export async function exportProjectToDir(projectId, options = {}, collectionDeps
     } catch (error) {
       // No history row will point at this folder, so nothing else would remove it.
       await removeLogged(buildDir);
+      // A refusal's message is complete; any other error loses its paths below, so the log keeps them.
+      if (!error.statusCode) console.error("Export of %s v%d failed:", projectFolderName, version, error);
+      // The message is shown to the site's owner.
+      error.message = withoutServerPaths(error.message, [projectDir, buildDir, outputDir, STATIC_CORE_ASSETS_DIR, DATA_DIR, APP_ROOT, os.tmpdir()]);
       throw error;
     }
 
@@ -815,11 +846,13 @@ export async function exportProject(req, res) {
       warnings: result.warnings || [],
     });
   } catch (error) {
+    // Every message here is shown to the site's owner.
+    const message = withoutServerPaths(error.message, [DATA_DIR, APP_ROOT, os.tmpdir()]);
     // Handle errors with explicit status codes (e.g., no index page)
     if (error.statusCode) {
       return res.status(error.statusCode).json({
         error: error.errorTitle || "Export failed",
-        message: error.message,
+        message,
         // Which items stopped the export, so the screen can list and link them.
         ...(error.validationErrors ? { invalidItems: error.validationErrors } : {}),
       });
@@ -828,20 +861,20 @@ export async function exportProject(req, res) {
     if (error.message.includes("Theme settings file not found")) {
       return res.status(404).json({
         error: "Failed to export: Theme settings not found",
-        message: error.message,
+        message,
       });
     }
     // Add specific handling for page listing errors if the helper throws them
     if (error.message.includes("Failed to list pages data")) {
       return res.status(500).json({
         error: "Failed to export: Could not read project pages",
-        message: error.message,
+        message,
       });
     }
     // General error
     res.status(500).json({
       error: "Failed to export project",
-      message: error.message,
+      message,
       stack: process.env.NODE_ENV !== "production" ? error.stack : undefined,
     });
   }

@@ -54,7 +54,9 @@ export async function listPagesFromDir(projectDir, { defaultLanguage, unreadable
     for (const { language, dir } of folders) {
       // withFileTypes so the `global/` subdir (and any other dirs) drop out via isFile().
       const allEntries = dir === pagesDir ? rootEntries : await fs.readdir(dir, { withFileTypes: true });
-      const pageFiles = allEntries.filter((entry) => entry.isFile() && entry.name.endsWith(".json"));
+      // A dot-file is no page: "._about.json" is macOS metadata left by a copy
+      // through a USB stick, network share or zip.
+      const pageFiles = allEntries.filter((entry) => entry.isFile() && entry.name.endsWith(".json") && !entry.name.startsWith("."));
       const loaded = await Promise.all(
         pageFiles.map(async (fileEntry) => {
           const pageId = fileEntry.name.replace(".json", "");
@@ -117,8 +119,8 @@ export async function readGlobalWidgetFromDir(projectDir, widgetType, lang, { un
 /**
  * The content of every shared area the project's theme declares, for one language,
  * as the layout renders it. A declared area never saved is empty. One that cannot be
- * read is left out of the render (and logged), like an unreadable header: rendering
- * shows nothing for it, and only the save path refuses to overwrite it.
+ * read is left out (and logged), like an unreadable header: a preview shows nothing
+ * for it, a site build refuses the site, and the save path refuses to overwrite it.
  * @param {string} projectDir - Absolute path to the project working directory.
  * @param {{ language?: string, defaultLanguage?: string }} [lang]
  * @param {{ unreadable?: string[] }} [options] - Collects the path of every area left out.

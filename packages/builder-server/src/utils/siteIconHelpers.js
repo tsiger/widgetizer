@@ -79,8 +79,10 @@ function pngVariantPipeline(sourcePath, size) {
     .png();
 }
 
+// Made in memory, then written: a failure to make it is the image's, and a
+// failure to write it the disk's, which a caller can tell apart by its `code`.
 async function writePngVariant(sourcePath, outputPath, size) {
-  await pngVariantPipeline(sourcePath, size).toFile(outputPath);
+  await fs.writeFile(outputPath, await pngVariantPipeline(sourcePath, size).toBuffer());
 }
 
 // Wrap a PNG in a single-entry .ico container: 6-byte ICONDIR + 16-byte
