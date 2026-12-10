@@ -6,47 +6,36 @@ import { useIsMultilang } from "../../stores/projectStore";
 
 export default function Combobox({ options, value, onChange, placeholder, notice, inputRef }) {
   const [isOpen, setIsOpen] = useState(false);
-  const [displayValue, setDisplayValue] = useState("");
+  // The text being typed, null when none is. It stays as typed until the field is left:
+  // the value can come back as a page as soon as the text names one ("about.html", on the
+  // way to "about.html#team"), and showing its name would change the text mid-word.
+  const [draft, setDraft] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
   const containerRef = useRef(null);
   const isMultilang = useIsMultilang();
-  // Only while the field shows the selected target, not text being typed over it.
   const selectedOption = options.find((option) => option.value === value);
+  const displayValue = draft ?? (selectedOption ? selectedOption.label : value || "");
+  // Only while the field shows the selected target, not text being typed over it.
   const badgeLanguage =
     isMultilang && selectedOption && displayValue === selectedOption.label ? selectedOption.language : undefined;
-
-  useEffect(() => {
-    const selectedOption = options.find((option) => option.value === value);
-    if (selectedOption) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setDisplayValue(selectedOption.label);
-    } else {
-      setDisplayValue(value || "");
-    }
-  }, [value, options]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (containerRef.current && !containerRef.current.contains(event.target)) {
         setIsOpen(false);
-        const selectedOption = options.find((option) => option.value === value);
-        if (selectedOption) {
-          setDisplayValue(selectedOption.label);
-        } else {
-          setDisplayValue(value || "");
-        }
+        setDraft(null);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [value, options]);
+  }, []);
 
   const handleInputChange = (e) => {
     const text = e.target.value;
     setSearchTerm(text);
-    setDisplayValue(text);
+    setDraft(text);
     onChange(text);
     if (!isOpen) {
       setIsOpen(true);
@@ -55,7 +44,7 @@ export default function Combobox({ options, value, onChange, placeholder, notice
 
   const handleOptionClick = (option) => {
     onChange(option.value);
-    setDisplayValue(option.label);
+    setDraft(null);
     setIsOpen(false);
     setSearchTerm("");
   };
@@ -82,6 +71,7 @@ export default function Combobox({ options, value, onChange, placeholder, notice
             setIsOpen(true);
             setSearchTerm("");
           }}
+          onBlur={() => setDraft(null)}
           placeholder={placeholder}
           className={`form-input w-full ${badgeLanguage ? "pr-20" : "pr-10"}`}
         />

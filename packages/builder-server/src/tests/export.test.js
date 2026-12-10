@@ -1141,6 +1141,79 @@ describe("unfinished exports leave no folder behind", () => {
       await fs.remove(otherProjects);
     }
   });
+
+  it("fails, rather than ship its files, when a leftover at its own build folder cannot be removed", async () => {
+    const next = exportRepo.getNextVersion(PROJECT_ID);
+    const leftover = path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next}.partial`);
+    await fs.outputFile(path.join(leftover, "stale.html"), "from a crashed export");
+
+    // e.g. a file in it held open by another program, on Windows
+    const remove = fs.remove;
+    mock.method(fs, "remove", async (dir, ...rest) => {
+      if (path.resolve(String(dir)) === leftover) throw new Error("EBUSY: resource busy or locked");
+      return remove(dir, ...rest);
+    });
+    let res;
+    try {
+      res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    } finally {
+      mock.restoreAll();
+    }
+
+    try {
+      assert.equal(res._status, 500, JSON.stringify(res._json));
+      assert.ok(!(await fs.pathExists(path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next}`))), "no export under the final name");
+      const [latest] = readExportHistory(PROJECT_ID);
+      assert.equal(latest.version, next);
+      assert.equal(latest.status, "failed");
+    } finally {
+      await fs.remove(leftover);
+    }
+  });
+
+  it("removes the finished folder when its history row cannot be written", async () => {
+    const { getDb } = await import("../db/index.js");
+    const next = exportRepo.getNextVersion(PROJECT_ID);
+    getDb().exec(`CREATE TRIGGER no_success_rows BEFORE INSERT ON exports WHEN NEW.status = 'success'
+      BEGIN SELECT RAISE(ABORT, 'database is locked'); END`);
+    let res;
+    try {
+      res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    } finally {
+      getDb().exec("DROP TRIGGER no_success_rows");
+    }
+
+    assert.equal(res._status, 500, JSON.stringify(res._json));
+    const dir = path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next}`);
+    assert.ok(!(await fs.pathExists(dir)), "the finished folder is removed");
+    assert.ok(!(await fs.pathExists(`${dir}.partial`)));
+    const [latest] = readExportHistory(PROJECT_ID);
+    assert.equal(latest.version, next);
+    assert.equal(latest.status, "failed");
+  });
+
+  it("an error while trimming old exports leaves the new export a success", async () => {
+    const { getDb } = await import("../db/index.js");
+    const db = getDb();
+    // More rows than retention keeps, so this export's trim has rows to delete.
+    const first = exportRepo.getNextVersion(PROJECT_ID);
+    for (let v = first; v < first + 10; v++) exportRepo.recordExport(PROJECT_ID, v, null, "failed");
+    const next = exportRepo.getNextVersion(PROJECT_ID);
+    db.exec(`CREATE TRIGGER no_trim BEFORE DELETE ON exports
+      BEGIN SELECT RAISE(ABORT, 'database is locked'); END`);
+    let res;
+    try {
+      res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    } finally {
+      db.exec("DROP TRIGGER no_trim");
+    }
+
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    assert.ok(await fs.pathExists(path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next}`, "index.html")));
+    const [latest] = readExportHistory(PROJECT_ID);
+    assert.equal(latest.version, next);
+    assert.equal(latest.status, "success");
+  });
 });
 
 // ========================================================================

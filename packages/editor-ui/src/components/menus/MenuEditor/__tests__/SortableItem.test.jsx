@@ -99,3 +99,51 @@ describe("SortableItem — link target selection", () => {
     expect(screen.getByDisplayValue("Project Alpha")).toBeTruthy();
   });
 });
+
+describe("SortableItem — a link to part of a page", () => {
+  const PAGE_PART = { id: "i1", label: "Team", pageUuid: "page-uuid-1", link: "old-name.html#team" };
+  const ITEM_PART = {
+    id: "i1",
+    label: "Featured",
+    collectionItemUuid: "item-uuid-1",
+    collectionType: "projects",
+    link: "projects/old-name.html#photos",
+  };
+  const OPTIONS = [PAGE_OPTION, ITEM_OPTION];
+
+  function type(item, shown, address) {
+    const { onEdit } = renderItem(item, OPTIONS);
+    fireEvent.change(screen.getByDisplayValue(shown), { target: { value: address } });
+    return onEdit.mock.calls[0][1];
+  }
+
+  it("shows the current address with its #part", () => {
+    renderItem(PAGE_PART, OPTIONS);
+    expect(screen.getByDisplayValue("about.html#team")).toBeTruthy();
+    cleanup();
+    renderItem(ITEM_PART, OPTIONS);
+    expect(screen.getByDisplayValue("projects/alpha.html#photos")).toBeTruthy();
+  });
+
+  it("keeps the target when only the #part is changed or removed", () => {
+    expect(type(PAGE_PART, "about.html#team", "about.html#history")).toEqual({ ...PAGE_PART, link: "about.html#history" });
+    cleanup();
+    expect(type(PAGE_PART, "about.html#team", "about.html")).toEqual({ ...PAGE_PART, link: "about.html" });
+    cleanup();
+    expect(type(ITEM_PART, "projects/alpha.html#photos", "projects/alpha.html#press")).toEqual({
+      ...ITEM_PART,
+      link: "projects/alpha.html#press",
+    });
+  });
+
+  it("drops the target when the rest of the address changes", () => {
+    const edited = type(PAGE_PART, "about.html#team", "elsewhere.html#team");
+    expect(edited.link).toBe("elsewhere.html#team");
+    expect(edited.pageUuid).toBeUndefined();
+  });
+
+  it("still shows nothing for a target that was deleted", () => {
+    renderItem({ ...PAGE_PART, pageUuid: "deleted" }, OPTIONS);
+    expect(screen.queryByDisplayValue("old-name.html#team")).toBeNull();
+  });
+});

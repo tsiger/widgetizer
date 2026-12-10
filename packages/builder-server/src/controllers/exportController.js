@@ -101,7 +101,7 @@ function uploadSourcePath(projectDir, mediaPath, folder) {
 // An export is built in `<folder>-v<N>.partial` and renamed to `<folder>-v<N>`
 // once it is complete, so a folder under the final name is always a whole
 // export. The suffix also keeps a half-built one out of the viewer and the
-// download, which accept `<folder>-v<digits>` only.
+// download, which accept `<folder>-v<digits>` and the bare folder name only.
 const PARTIAL_SUFFIX = ".partial";
 
 async function removeLogged(dir) {
@@ -438,9 +438,12 @@ export async function exportProjectToDir(projectId, options = {}, collectionDeps
     const report = {};
 
     async function prepareOutputDir() {
-      // Also clears a leftover at this export's own build path, so the build
-      // starts empty.
-      await removePartialExports(projectFolderName);
+      // Also clears a leftover at this export's own build path. One that stays
+      // fails the export: its files would end up in this one.
+      const { failed } = await removePartialExports(projectFolderName);
+      if (failed.includes(buildDir)) {
+        throw new Error(`Could not remove ${exportDirName}${PARTIAL_SUFFIX}, left by an unfinished export`);
+      }
       await fs.ensureDir(outputAssetsDir);
       await fs.ensureDir(outputImagesDir);
       try {
