@@ -2,7 +2,8 @@ import { useMemo, useCallback, useRef } from "react";
 
 import useLinkTargets from "../../../hooks/useLinkTargets";
 import LinkTargetsNotice from "./LinkTargetsNotice";
-import { resolveStoredLink } from "../../../utils/linkValueResolver";
+import { hrefFragment } from "@widgetizer/core/internalHref";
+import { changesOnlyFragment, linkOptionHref, resolveStoredLink } from "../../../utils/linkValueResolver";
 import TextInput from "./TextInput";
 import CheckboxInput from "./CheckboxInput";
 import SettingsField from "../SettingsField";
@@ -55,20 +56,25 @@ export default function LinkInput({ id, value = {}, onChange, setting }) {
       delete rest.collectionItemUuid;
       delete rest.collectionType;
       if (opt?.isPage) {
-        onChange({ ...rest, pageUuid: opt.value, href: `${opt.slug}.html` });
+        onChange({ ...rest, pageUuid: opt.value, href: linkOptionHref(opt) });
       } else if (opt?.isCollectionItem) {
         onChange({
           ...rest,
           collectionType: opt.collectionType,
           collectionItemUuid: opt.value,
-          href: `${opt.slugPrefix}/${opt.slug}.html`,
+          href: linkOptionHref(opt),
         });
+      } else if (
+        (value.pageUuid || value.collectionItemUuid) &&
+        changesOnlyFragment(selectedValue, resolvedValue.href)
+      ) {
+        onChange({ ...resolvedValue, href: selectedValue });
       } else {
         // Custom URL — no stable ref.
         onChange({ ...rest, href: selectedValue });
       }
     },
-    [optionsByUuid, resolvedValue, onChange],
+    [optionsByUuid, resolvedValue, value, onChange],
   );
 
   const handleFieldChange = useCallback(
@@ -85,8 +91,10 @@ export default function LinkInput({ id, value = {}, onChange, setting }) {
   // Drive the combobox by the ref's uuid only when its option is loaded (so the
   // label resolves); otherwise fall back to the stored href, so a transient stale
   // cache shows a path rather than a raw uuid — and never drops the underlying ref.
+  // A link to part of a page shows its address: the page's name would hide the `#part`.
   const selectedRefUuid = pageUuid || collectionItemUuid;
-  const comboboxValue = selectedRefUuid && optionsByUuid.has(selectedRefUuid) ? selectedRefUuid : href;
+  const namesTarget = selectedRefUuid && optionsByUuid.has(selectedRefUuid) && !hrefFragment(href);
+  const comboboxValue = namesTarget ? selectedRefUuid : href;
 
   return (
     <div className="space-y-4 rounded-md border border-slate-200 bg-slate-50 p-4">

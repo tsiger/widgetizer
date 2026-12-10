@@ -37,7 +37,7 @@ import {
   schemaHasRichtextSetting,
 } from "@widgetizer/core/richtextLinks";
 import { prefixInternalHref, prefixSiteIcons } from "@widgetizer/core/linkPrefixer";
-import { pageHref, itemHref } from "@widgetizer/core/internalHref";
+import { pageHref, itemHref, hrefFragment } from "@widgetizer/core/internalHref";
 import { buildBreadcrumbs, indexListingPages } from "@widgetizer/core/breadcrumbs";
 import { isNotFoundSlug, pagedHref, pageOutputPath, resolveLanguage } from "@widgetizer/core/contentAddress";
 import { LANGUAGE_CODE_RE, languageDir } from "@widgetizer/core/languages";
@@ -71,26 +71,49 @@ import coreSiteStringsEn from "@widgetizer/core/widgets/locales/en.json" with { 
  * @property {(siteIconSrc: string, mediaFiles: object, imageBasePath: string) => object} buildRuntimeSiteIcons
  */
 
-// Cache for LiquidJS engines, keyed by project directory path
+// projectDir -> { projectId, engine }; see getOrCreateEngine.
 const engineCache = new Map();
+// projectDir -> number, bumped by forgetProjectRenderCaches so an icon read
+// that was running then does not cache what it read.
+const iconGenerations = new Map();
 
-// Helper to get or create an engine for a specific project
-function getOrCreateEngine(projectDir, themeSnippetsDir, coreSnippetsDir) {
-  const cacheKey = projectDir;
-
-  if (engineCache.has(cacheKey)) {
-    return engineCache.get(cacheKey);
+// One engine per project folder, kept with the project it was made for. A
+// folder freed by a deletion or rename can be given to another project, and in
+// production the engine still holds the snippets it parsed from the old one; a
+// render for any other project makes a new engine instead. Dropping the folder
+// when it is freed is not enough on its own: a render still running then
+// caches the engine again.
+function getOrCreateEngine(projectDir, projectId, themeSnippetsDir, coreSnippetsDir) {
+  const cached = engineCache.get(projectDir);
+  if (cached && cached.projectId === projectId) {
+    return cached.engine;
   }
 
-  // Create a NEW engine instance with correct roots
   const engine = createLiquidEngine({
     cache: process.env.NODE_ENV === "production",
     root: [themeSnippetsDir, coreSnippetsDir],
     partials: [themeSnippetsDir, coreSnippetsDir],
   });
 
-  engineCache.set(cacheKey, engine);
+  engineCache.set(projectDir, { projectId, engine });
   return engine;
+}
+
+/**
+ * Drop what rendering keeps from a project's theme files: its engine, which in
+ * production holds every snippet it has parsed for as long as the process runs
+ * (up to 1,024, LiquidJS's limit, past which the least recently used are read
+ * again), and its icons, which a publish never checks for changes. Call after
+ * anything rewrites those files (a theme update), or the old ones keep rendering,
+ * and when a project leaves or returns to a folder (deletion, rename).
+ * @param {string} projectDir - The same project directory passed in render `deps`
+ */
+export function forgetProjectRenderCaches(projectDir) {
+  engineCache.delete(projectDir);
+  iconGenerations.set(projectDir, (iconGenerations.get(projectDir) || 0) + 1);
+  for (const [projectId, entry] of global.iconsCache || []) {
+    if (entry.projectDir === projectDir) global.iconsCache.delete(projectId);
+  }
 }
 
 // Authoring tools share the runtime dialect, with optional stricter diagnostics.
@@ -248,7 +271,8 @@ function schemaHasLinkSetting(schema) {
 /**
  * Resolve a single link object's pageUuid/collectionItemUuid to its current slug.
  * If the target exists but was deleted, clears the link. Resolved internal hrefs
- * are depth-prefixed (outputPathPrefix) so they stay valid from nested item pages.
+ * are depth-prefixed (outputPathPrefix) so they stay valid from nested item pages,
+ * and keep the stored href's `#part`.
  * @param {object} linkValue - The link object { pageUuid?, collectionItemUuid?, collectionType?, href, text, target }
  * @param {Map} pagesByUuid - Map of uuid -> page data
  * @param {string} [outputPathPrefix] - "" at root, "../" for nested item pages
@@ -277,7 +301,7 @@ function resolveLinkValue(
     const entry = collectionItemsByUuid && collectionItemsByUuid.get(collectionItemUuid);
     if (entry) {
       const opts = { cleanUrls, outputPathPrefix, language: entry.language, defaultLanguage };
-      return { ...linkValue, href: itemHref(entry.slugPrefix, entry.slug, opts) };
+      return { ...linkValue, href: itemHref(entry.slugPrefix, entry.slug, opts) + hrefFragment(linkValue.href) };
     }
     // Collection item was deleted - clear the link
     return { href: "", text: "", target: "_self" };
@@ -294,7 +318,7 @@ function resolveLinkValue(
   if (page) {
     // Page exists - update href to current slug, depth-aware for nested pages
     const opts = { cleanUrls, outputPathPrefix, language: page.language, defaultLanguage };
-    return { ...linkValue, href: pageHref(page.slug, opts) };
+    return { ...linkValue, href: pageHref(page.slug, opts) + hrefFragment(linkValue.href) };
   } else {
     // Page was deleted - clear the link
     return {
@@ -963,23 +987,45 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
 
   // Cache for project icons (with mtime tracking)
   if (!global.iconsCache) {
-    global.iconsCache = new Map(); // projectId -> { icons: {}, prefix: '', mtime: number }
+    global.iconsCache = new Map(); // projectId -> { icons: {}, prefix: '', mtime: number, projectDir }
   }
 
+  // Only icons read from the folder this render uses count: a render still
+  // running in a project's former folder (renamed) can cache what it found there.
+  const currentIcons = () => {
+    const entry = global.iconsCache.get(projectId);
+    return entry?.projectDir === deps.projectDir ? entry : undefined;
+  };
+  let cachedIcons = currentIcons();
+
   // Check if icons need to be reloaded (new project, or file changed in preview mode)
-  let shouldReloadIcons = !global.iconsCache.has(projectId);
+  let shouldReloadIcons = !cachedIcons;
+  // Taken before any read: if the project's render caches are dropped while this
+  // render reads icons.json, what it read may be the replaced file, so it is
+  // used for this render only and not cached.
+  const iconsGeneration = iconGenerations.get(deps.projectDir) || 0;
+  let loadedIcons = null;
+  const keepIcons = (entry) => {
+    loadedIcons = { ...entry, projectDir: deps.projectDir };
+    if ((iconGenerations.get(deps.projectDir) || 0) === iconsGeneration) global.iconsCache.set(projectId, loadedIcons);
+  };
 
   // Fixed name; guarded so a symlinked icons.json can't pull JSON in from
-  // outside the project. null → the reads below fail and icons stay empty.
+  // outside the project. null → treated as a missing file.
   const iconsPath = await resolveInside(deps.projectDir, "assets", "icons.json");
 
   if (!shouldReloadIcons && renderMode === "preview") {
     // In preview mode, check if file has been modified since last cache
-    const cachedMtime = global.iconsCache.get(projectId)?.mtime;
+    const cachedMtime = cachedIcons.mtime;
     try {
-      const stats = await fs.stat(iconsPath);
-      if (!cachedMtime || stats.mtimeMs > cachedMtime) {
-        shouldReloadIcons = true;
+      if (!iconsPath) {
+        // Refused by the guard: gone, as far as this project is concerned.
+        if (cachedMtime) shouldReloadIcons = true;
+      } else {
+        const stats = await fs.stat(iconsPath);
+        if (!cachedMtime || stats.mtimeMs > cachedMtime) {
+          shouldReloadIcons = true;
+        }
       }
     } catch (error) {
       // icons.json is optional: a missing file is only news if one was cached.
@@ -992,30 +1038,35 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
   }
 
   if (shouldReloadIcons) {
+    // The cache is read again after a failed or empty read: another render may
+    // have loaded the icons meanwhile, and an empty set must not replace them.
+    const startedWith = cachedIcons;
+    let missing = !iconsPath;
     try {
-      if (
-        await fs
-          .access(iconsPath)
-          .then(() => true)
-          .catch(() => false)
-      ) {
+      if (!missing) {
         const stats = await fs.stat(iconsPath);
         const content = await fs.readFile(iconsPath, "utf8");
-        const iconsData = JSON.parse(content);
-        global.iconsCache.set(projectId, { ...iconsData, mtime: stats.mtimeMs });
-      } else {
-        global.iconsCache.set(projectId, { icons: {}, mtime: 0 });
+        keepIcons({ ...JSON.parse(content), mtime: stats.mtimeMs });
       }
     } catch (err) {
-      console.warn(`Failed to load icons for project ${projectId}:`, err);
-      // Ensure we have an entry even if failed
-      if (!global.iconsCache.has(projectId)) {
-        global.iconsCache.set(projectId, { icons: {}, mtime: 0 });
+      if (err.code === "ENOENT") {
+        missing = true;
+      } else {
+        console.warn(`Failed to load icons for project ${projectId}:`, err);
+        cachedIcons = currentIcons();
+        if (!cachedIcons) keepIcons({ icons: {}, mtime: 0 });
       }
+    }
+    if (missing) {
+      // icons.json is optional. A set cached before this read is the one found
+      // gone; only a set another render loaded since is kept.
+      const now = currentIcons();
+      if (now && now !== startedWith) cachedIcons = now;
+      else keepIcons({ icons: {}, mtime: 0 });
     }
   }
 
-  const projectIcons = global.iconsCache.get(projectId) || { icons: {} };
+  const projectIcons = loadedIcons || cachedIcons || { icons: {} };
 
   // Flatten grouped icons into a single icons object for Liquid templates
   // Supports both: { icons: {...} } and { groups: { "Category": {...} } }
@@ -1127,6 +1178,18 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
 }
 
 /**
+ * A render that fails still answers markup, which suits a preview: the editor
+ * shows the error where the widget would be. A caller that must not ship that
+ * markup (a site build) puts a `renderErrors` array on its shared globals; every
+ * failure is recorded there as well, for it to act on.
+ * @param {object|null} sharedGlobals
+ * @param {{ kind: "widget"|"layout"|"item", message: string, widgetId?: string, type?: string }} problem
+ */
+function recordRenderError(sharedGlobals, problem) {
+  if (Array.isArray(sharedGlobals?.renderErrors)) sharedGlobals.renderErrors.push(problem);
+}
+
+/**
  * Renders a specific widget template with given data using LiquidJS.
  * Handles core widgets, global widgets (header/footer), and theme widgets.
  * Loads widget schema defaults, merges with provided settings, and resolves menu data.
@@ -1140,6 +1203,7 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
  * @param {{ area?: string }} [placement] - The shared area the widget belongs to, if any
  * @returns {Promise<string>} Rendered HTML string, or error HTML if rendering fails
  */
+
 async function renderWidget(
   deps,
   widgetId,
@@ -1188,6 +1252,7 @@ async function renderWidget(
     const schemaPath = await resolveInside(baseDir, ...widgetFolder, "schema.json");
     if (!widgetPath) {
       console.warn(`Widget type escapes its allowed directory, refusing to render: ${type}`);
+      recordRenderError(sharedGlobals, { kind: "widget", widgetId, type, message: `Widget template not found: ${type}.liquid` });
       return `<div class="widget-error">Widget template not found: ${escapeHtml(type)}.liquid</div>`;
     }
 
@@ -1198,6 +1263,7 @@ async function renderWidget(
     } catch (error) {
       // If template not found, return an informative error message instead of crashing
       console.warn(`Widget template not found at ${widgetPath}. Error: ${error.message}`);
+      recordRenderError(sharedGlobals, { kind: "widget", widgetId, type, message: `Widget template not found: ${type}.liquid` });
       return `<div class="widget-error">Widget template not found: ${escapeHtml(type)}.liquid</div>`;
     }
 
@@ -1451,7 +1517,7 @@ async function renderWidget(
     const themeSnippetsDir = path.join(projectDir, "snippets");
 
     // Get or create cached engine
-    const engine = getOrCreateEngine(projectDir, themeSnippetsDir, deps.coreSnippetsDir);
+    const engine = getOrCreateEngine(projectDir, deps.projectId, themeSnippetsDir, deps.coreSnippetsDir);
 
     if (paginationPlan) {
       sharedGlobals.collectionSlice = {
@@ -1480,6 +1546,7 @@ async function renderWidget(
     }
   } catch (error) {
     console.error(`Error rendering widget ${widgetId} (Project: ${deps.projectId}):`, error);
+    recordRenderError(sharedGlobals, { kind: "widget", widgetId, type: widgetData?.type, message: error.message });
     // Return a more informative error message in the HTML
     // Everything interpolated here comes from page JSON (widget id and type are
     // author-controlled keys/values) or from an error message that can quote it.
@@ -1531,6 +1598,7 @@ async function renderPageLayout(
       layoutTemplate = await fs.readFile(layoutPath, "utf-8");
     } catch (readErr) {
       console.error(`Layout template not readable under ${projectDir}`);
+      recordRenderError(sharedGlobals, { kind: "layout", message: "layout.liquid could not be read" });
       return `<html><body><h1>Error: Layout template not found</h1><pre>${escapeHtml(readErr.message)}</pre></body></html>`;
     }
 
@@ -1579,7 +1647,7 @@ async function renderPageLayout(
     const themeSnippetsDir = path.join(projectDir, "snippets");
 
     // Get or create cached engine
-    const engine = getOrCreateEngine(projectDir, themeSnippetsDir, deps.coreSnippetsDir);
+    const engine = getOrCreateEngine(projectDir, deps.projectId, themeSnippetsDir, deps.coreSnippetsDir);
 
     const outerThemeReads = sharedGlobals?.currentThemeReads;
     if (themeReads) sharedGlobals.currentThemeReads = themeReads;
@@ -1594,6 +1662,7 @@ async function renderPageLayout(
     }
   } catch (error) {
     console.error(`Error rendering page layout for project ${deps.projectId}:`, error);
+    recordRenderError(sharedGlobals, { kind: "layout", message: error.message });
     return `<html><body><h1>Error rendering page</h1><pre>${escapeHtml(error.message)}</pre></body></html>`;
   }
 }
@@ -1771,7 +1840,7 @@ async function renderCollectionItemPage(
 
   // Render the collection type's template.liquid against the item context.
   const themeSnippetsDir = path.join(deps.projectDir, "snippets");
-  const engine = getOrCreateEngine(deps.projectDir, themeSnippetsDir, deps.coreSnippetsDir);
+  const engine = getOrCreateEngine(deps.projectDir, deps.projectId, themeSnippetsDir, deps.coreSnippetsDir);
   const itemRenderContext = {
     ...baseContext,
     item: resolvedItem,
@@ -1779,9 +1848,17 @@ async function renderCollectionItemPage(
     page: itemPageData,
     project: projectContextFor(projectData, sharedGlobals),
   };
-  const mainContentHtml = await engine.parseAndRender(template, itemRenderContext, {
-    globals: itemRenderContext.globals,
-  });
+  let mainContentHtml;
+  try {
+    mainContentHtml = await engine.parseAndRender(template, itemRenderContext, {
+      globals: itemRenderContext.globals,
+    });
+  } catch (error) {
+    // A site build records it like a failed widget; anyone else gets the throw as before.
+    if (!Array.isArray(sharedGlobals?.renderErrors)) throw error;
+    recordRenderError(sharedGlobals, { kind: "item", type: schema.type, message: error.message });
+    mainContentHtml = "";
+  }
 
   // Item-specific body class so a `.page-{slug}` index rule never leaks here.
   const html = await renderPageLayout(

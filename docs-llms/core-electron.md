@@ -299,6 +299,7 @@ Runtime resilience is split between a React boundary in the renderer and native 
 - **Renderer crash** (`render-process-gone`) — shows the error page with a Retry button.
 - **Blocked window close** (`will-prevent-unload`) — forces close when a `beforeunload` handler tries to block it. Electron never shows a leave-page prompt of its own, and this handler cannot tell a hung page from the navigation guards' legitimate "unsaved changes" objection, so on desktop the window closes without asking and unsaved edits are discarded (the in-app guards only cover navigation *inside* the app). Whether desktop should warn on close is an open product question.
 - **Uncaught exceptions** (`process.on("uncaughtException")`) — logs the error and shows a dialog, but skips the dialog during app quit to prevent blocking shutdown.
+- **Log file failures** (`logFile.js`) — a log file that cannot be opened or written (a full disk, a folder the app may no longer write to) turns file logging off and says so once on the console; logging to the console carries on, and the uncaught-exception dialog is not shown.
 
 ## Auto-Update (renderer side)
 

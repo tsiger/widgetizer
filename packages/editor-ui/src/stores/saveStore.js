@@ -68,6 +68,10 @@ const useAutoSave = create((set, get) => ({
   // top of the server's copy, still unsaved, and the next save sends them.
   // Announced by a mounted component, same as listingAnchorMoved.
   themeConflict: null,
+  // A theme save reset values the server refused to their defaults; holds the
+  // server's VALUE_CORRECTED warnings so the editor can name each setting.
+  // Announced by a mounted component, same as listingAnchorMoved.
+  themeValuesCorrected: null,
 
   // Computed
   // The PAGE's own dirtiness — its widgets, its structure, its header and
@@ -385,6 +389,7 @@ const useAutoSave = create((set, get) => ({
         let themeUsageStale = false;
         let themeConflict = false;
         let themeEditsDropped = false;
+        let themeCorrections = [];
         if ((themeSettingsModified || hasThemeDrift) && themeSettings && activeProject) {
           // A refusal here is the site settings', and the page above may already be
           // saved; marked so the editor's message can say which part was refused.
@@ -401,7 +406,7 @@ const useAutoSave = create((set, get) => ({
             // Discarded mid-flight. The submitted values DID reach the server, and
             // no local state can undo that. themeStore normally takes the server's
             // copy in place of the discarded draft itself (reading it back when the
-            // whole-file fallback returns none). This is a safety net for a result
+            // answer carries none). This is a safety net for a result
             // it did not adopt: read the server back here — only while nothing has
             // edited the theme since the discard, because the editor the user is
             // now looking at stays editable throughout.
@@ -422,6 +427,7 @@ const useAutoSave = create((set, get) => ({
             themeEditsDropped = !!themeResult?.warnings?.some(
               (w) => w?.code === "SETTING_REMOVED" || w?.code === "SETTING_AMBIGUOUS",
             );
+            themeCorrections = themeResult?.warnings?.filter((w) => w?.code === "VALUE_CORRECTED") ?? [];
           }
         }
 
@@ -469,6 +475,9 @@ const useAutoSave = create((set, get) => ({
               return page || themeUsageStale ? { at: Date.now(), page, theme: themeUsageStale } : state.mediaUsageStale;
             })(),
             themeConflict: themeConflict ? { at: Date.now(), editsDropped: themeEditsDropped } : state.themeConflict,
+            themeValuesCorrected: themeCorrections.length
+              ? { at: Date.now(), warnings: themeCorrections }
+              : state.themeValuesCorrected,
           };
         });
 
@@ -650,6 +659,7 @@ const useAutoSave = create((set, get) => ({
   clearMediaUsageStale: () => set({ mediaUsageStale: null }),
 
   clearThemeConflict: () => set({ themeConflict: null }),
+  clearThemeValuesCorrected: () => set({ themeValuesCorrected: null }),
 
   /**
    * A new editing session: the editor has loaded a page, so saving applies again —
@@ -696,6 +706,7 @@ const useAutoSave = create((set, get) => ({
       themeSettingsModified: false,
       autoSaveFailureCount: 0,
       themeConflict: null,
+      themeValuesCorrected: null,
     });
   },
 }));

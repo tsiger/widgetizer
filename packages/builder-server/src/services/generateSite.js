@@ -40,6 +40,8 @@ import { createPublishedImageNamer } from "@widgetizer/core/richtextMedia";
 import { generateExportSiteIcons } from "../utils/siteIconHelpers.js";
 import { formatHtml } from "../utils/htmlProcessor.js";
 import { listPagesFromDir, readAreasFromDir, readGlobalWidgetFromDir, readThemeDataFromDir } from "../utils/projectContentFs.js";
+import { projectLanguages } from "../utils/contentLanguage.js";
+import { withoutServerPaths } from "../utils/serverPaths.js";
 
 // A stored image path left in the page as written (a template printing it, an
 // inline style): the file name runs to the first character a URL in HTML or CSS
@@ -76,6 +78,9 @@ const frontmatter = (lines) => ["---", ...lines, "---", "", ""].join("\n");
 async function findWidgetAssets(dir) {
   let results = [];
   for (const dirent of await fs.readdir(dir, { withFileTypes: true })) {
+    // A hidden folder in a widget (`.git/`, `.backup/`) can hold a file with an
+    // enqueued asset's name; it must not be the one that is published.
+    if (dirent.name.startsWith(".")) continue;
     const fullPath = path.join(dir, dirent.name);
     if (dirent.isDirectory()) results = results.concat(await findWidgetAssets(fullPath));
     else if (/\.(css|js)$/i.test(dirent.name)) results.push(fullPath);
@@ -102,7 +107,14 @@ async function findWidgetAssets(dir) {
  * @param {(code: string, details: object) => Error} options.refuse - The error for a site that
  *   can't be generated, in the app's own words. Codes: NO_HOMEPAGE, TWO_HOMEPAGES,
  *   INVALID_COLLECTION_ITEMS, MISSING_COLLECTION_TEMPLATE, LISTING_TOO_MANY_PAGES,
- *   HOMEPAGE_PAGES_CLASH, COLLECTION_LANGUAGE_CLASH, INVALID_FORMS.
+ *   HOMEPAGE_PAGES_CLASH, COLLECTION_LANGUAGE_CLASH, INVALID_FORMS, and the ones
+ *   for a site that would be built broken: UNREADABLE_CONTENT (`{ files }`: page,
+ *   header, footer or shared-area files that can't be parsed, in the languages the
+ *   site builds) and MISSING_LAYOUT, both before the first file; RENDER_FAILED
+ *   (`{ pages: [{ path, pageId?, name?, errors }] }`: every page and item page whose
+ *   layout, widget or item template failed, once the rest are yielded) and
+ *   SITE_ICON_FAILED (`{ message }`: the image can't be made into icons), which
+ *   come after files were yielded. Their messages never hold a server path.
  * @param {{ storage: object, scope: object, reader?: object }} [options.collections] - No collections when absent.
  * @param {object} [options.scope] - For `options.limits`.
  * @param {object} [options.limits] - Limits adapter, for the forms ceiling.
@@ -114,7 +126,8 @@ async function findWidgetAssets(dir) {
  * @param {boolean} [options.failOnAssetScanError] - Fail when the widgets folder can't be read, instead of warning.
  * @param {(pages: object[], projectData: object) => object[]} [options.filterPages] - Pages left in the running.
  * @param {(projectDir: string) => Promise<object>} [options.readTheme]
- * @param {(lang: object) => Promise<object>} [options.readAreas]
+ * @param {(lang: object, options: { unreadable: string[] }) => Promise<object>} [options.readAreas] -
+ *   May push the path of an area it could not read onto `unreadable`.
  * @param {number} [options.maxListingPages] - Refuse a listing split into more pages than this.
  * @param {number} [options.maxWidgetsPerPage] - Stop rendering a page's widgets past this many.
  * @param {() => Promise<void>} [options.beforeFirstFile] - Runs once every check has passed.
@@ -190,11 +203,29 @@ export async function* generateSite(deps, options) {
   // A slug is unique per language, so anything keyed by page must key by the
   // language-qualified output path rather than the id alone.
   const pageIdentity = (pageData) => pageOutputPath(pageData.id, 1, pageLang(pageData));
-  const selection = selectBuildPages(
-    filterPages(await listPagesFromDir(projectDir, { defaultLanguage }), projectData).map(withNotFoundSeo),
-    projectData,
-    { refuse },
-  );
+  // Every folder a refusal's message may name: it reaches the site's owner.
+  const serverDirs = [projectDir, deps.coreSnippetsDir, deps.coreWidgetsDir, iconOutputDir, os.tmpdir()];
+  const clean = (message) => withoutServerPaths(message, serverDirs);
+
+  // Files that exist but can't be parsed. Left out quietly they would ship a
+  // site missing a page or its header, so the site is refused instead.
+  const unreadable = [];
+  const unreadablePages = [];
+  const listedPages = await listPagesFromDir(projectDir, { defaultLanguage, unreadable: unreadablePages });
+  // The language folder a page file sits in; null for the default language's.
+  const folderOf = (file) => file.split("/").slice(1, -1)[0] ?? null;
+  const enabledFolders = new Set(projectLanguages(projectData).languages);
+  const enabledUnreadable = unreadablePages.filter((file) => folderOf(file) === null || enabledFolders.has(folderOf(file)));
+  // A damaged homepage decides whether its language is built at all. Named here,
+  // before the homepage checks, which would otherwise call it missing.
+  if (enabledUnreadable.some((file) => isHomeSlug(path.posix.basename(file, ".json")))) {
+    throw refuse("UNREADABLE_CONTENT", { files: [...new Set(enabledUnreadable)].sort() });
+  }
+  const selection = selectBuildPages(filterPages(listedPages, projectData).map(withNotFoundSeo), projectData, { refuse });
+  // Only a language that is built publishes its pages: a damaged page in a folder
+  // for a language the site leaves out would never have been published.
+  const builtFolders = new Set(selection.languages);
+  unreadable.push(...unreadablePages.filter((file) => folderOf(file) === null || builtFolders.has(folderOf(file))));
   const { pages } = selection;
   report.languagesSkipped = selection.languagesSkipped;
   report.languages = selection.languages;
@@ -331,6 +362,26 @@ export async function* generateSite(deps, options) {
   const { manifest: formsManifest, warnings: formsWarnings } = formsResult;
   for (const warning of formsWarnings) console.warn(`[forms manifest] ${warning}`);
 
+  // A language's pages wear that language's header and footer. Areas are read
+  // once per language too, so every page shows the same saved areas even if one
+  // is edited meanwhile; they are rendered per page, since active menu items and
+  // relative links depend on the page.
+  const globalsByLanguage = new Map();
+  for (const language of siteLanguages) {
+    const lang = { language, defaultLanguage };
+    globalsByLanguage.set(language, {
+      header: await readGlobalWidgetFromDir(projectDir, "header", lang, { unreadable }),
+      footer: await readGlobalWidgetFromDir(projectDir, "footer", lang, { unreadable }),
+      areas: readAreas ? await readAreas(lang, { unreadable }) : await readAreasFromDir(projectDir, lang, { unreadable }),
+    });
+  }
+  const globalsFor = (language) =>
+    globalsByLanguage.get(resolveLanguage(language, defaultLanguage)) || { header: null, footer: null, areas: {} };
+
+  if (unreadable.length > 0) throw refuse("UNREADABLE_CONTENT", { files: [...new Set(unreadable)].sort() });
+  // Every page is built inside the layout, so without it there is no site.
+  if (!(await fs.pathExists(path.join(projectDir, "layout.liquid")))) throw refuse("MISSING_LAYOUT", {});
+
   // --- Every check has passed: from here on, files are written ---
   if (beforeFirstFile) await beforeFirstFile();
 
@@ -361,12 +412,17 @@ export async function* generateSite(deps, options) {
         projectName: projectData.name,
         siteTitle: projectData.siteTitle,
         siteIconSrc: readIconSource(rawThemeSettings),
+        failOnError: true,
       });
       if (!iconOutputDir) {
         for (const entry of await fs.readdir(iconsDir)) {
           yield { path: entry, content: await fs.readFile(path.join(iconsDir, entry)) };
         }
       }
+    } catch (error) {
+      // A file error is the disk's (full, locked), not the image's: a plain failure.
+      if (typeof error.code === "string") throw new Error(`The site icon files could not be written (${clean(error.message)})`, { cause: error });
+      throw refuse("SITE_ICON_FAILED", { message: clean(error.message) });
     } finally {
       if (!iconOutputDir) await fs.remove(iconsDir);
     }
@@ -397,22 +453,6 @@ export async function* generateSite(deps, options) {
   // and relative otherwise: the same gate as the canonicals and the sitemap.
   const mdBase = siteUrlBase(siteUrl);
 
-  // A language's pages wear that language's header and footer. Areas are read
-  // once per language too, so every page shows the same saved areas even if one
-  // is edited meanwhile; they are rendered per page, since active menu items and
-  // relative links depend on the page.
-  const globalsByLanguage = new Map();
-  for (const language of siteLanguages) {
-    const lang = { language, defaultLanguage };
-    globalsByLanguage.set(language, {
-      header: await readGlobalWidgetFromDir(projectDir, "header", lang),
-      footer: await readGlobalWidgetFromDir(projectDir, "footer", lang),
-      areas: readAreas ? await readAreas(lang) : await readAreasFromDir(projectDir, lang),
-    });
-  }
-  const globalsFor = (language) =>
-    globalsByLanguage.get(resolveLanguage(language, defaultLanguage)) || { header: null, footer: null, areas: {} };
-
   if (pages.length === 0) {
     console.warn(`No exportable pages found for project ${projectId}. Only copying assets/images.`);
   }
@@ -439,6 +479,9 @@ export async function* generateSite(deps, options) {
     pagesByUuid,
     collectionItemsByUuid,
     cleanUrls,
+    // The renderer answers error markup for a layout or widget that fails and
+    // records it here; a page with any is refused, not written.
+    renderErrors: [],
   });
 
   // Read once for the whole site, like the renderer's own copy: which images
@@ -449,6 +492,18 @@ export async function* generateSite(deps, options) {
   } catch (error) {
     console.warn(`Could not read the media list for project ${projectId}: ${error.message}`);
   }
+
+  // Pages that could not be built, each once (a listing split into pages fails
+  // on every one). Rendering goes on without writing them, so the refusal names
+  // them all, not one per attempt.
+  const failedRenders = new Map();
+  const recordFailedRender = (renderErrors, key, page) => {
+    if (renderErrors.length === 0) return false;
+    if (!failedRenders.has(key)) {
+      failedRenders.set(key, { ...page, errors: renderErrors.map((problem) => ({ ...problem, message: clean(problem.message) })) });
+    }
+    return true;
+  };
 
   /** Format (unless turned off), rewrite storage paths, then let the app inspect the page before the marker comment goes on. */
   async function finishHtml(rendered, outputPathPrefix, formatFailureNote, page) {
@@ -534,6 +589,8 @@ export async function* generateSite(deps, options) {
       sharedGlobals,
     );
     collectEnqueuedAssets(sharedGlobals);
+    const pageKey = sharedGlobals.currentCanonicalPath;
+    if (recordFailedRender(sharedGlobals.renderErrors, pageKey, { path: outputFilename, pageId: pageData.id, name: pageData.name })) continue;
 
     let html = await finishHtml(
       renderedHtml,
@@ -554,20 +611,18 @@ export async function* generateSite(deps, options) {
     yield { path: outputFilename, content: html };
 
     if (withMarkdown) {
-      const warn = (error) => console.warn(`Could not generate markdown for ${pageData.id}: ${error.message}`);
-      try {
-        const content =
-          frontmatter([
-            `title: ${pageData.name || pageData.id}`,
-            `description: ${pageData.seo?.description || pageData.description || ""}`,
-            "source_url:",
-            `  html: '${outputFilename}'`,
-            `  md: '${mdFilename}'`,
-          ]) + htmlToMarkdown(pageWidgetsHtml);
-        yield { path: mdFilename, content, softFailure: warn };
-      } catch (error) {
-        warn(error);
-      }
+      // The page already links to this file, so a conversion that fails is
+      // not caught here: the page would point at a file nobody wrote.
+      const warn = (error) => console.warn(`Could not write markdown for ${pageData.id}: ${error.message}`);
+      const content =
+        frontmatter([
+          `title: ${pageData.name || pageData.id}`,
+          `description: ${pageData.seo?.description || pageData.description || ""}`,
+          "source_url:",
+          `  html: '${outputFilename}'`,
+          `  md: '${mdFilename}'`,
+        ]) + htmlToMarkdown(pageWidgetsHtml);
+      yield { path: mdFilename, content, softFailure: warn };
     }
   }
 
@@ -584,7 +639,7 @@ export async function* generateSite(deps, options) {
           outputPathPrefix: outputPathPrefixFor(itemPath),
           currentCanonicalPath: itemPath,
         };
-        const { html: rendered, mainContentHtml, itemPageData } = await renderCollectionItemPageWithDeps(deps, {
+        const itemRender = await renderCollectionItemPageWithDeps(deps, {
           schema,
           item,
           template,
@@ -597,6 +652,8 @@ export async function* generateSite(deps, options) {
           projectData,
           siteUrl,
         });
+        if (recordFailedRender(sharedGlobals.renderErrors, itemPath, { path: itemPath, name: item.settings?.title || item.slug })) continue;
+        const { html: rendered, mainContentHtml, itemPageData } = itemRender;
         collectEnqueuedAssets(sharedGlobals);
 
         const emptyFields = emptyArticleFields(itemPageData.collectionItem);
@@ -628,26 +685,24 @@ export async function* generateSite(deps, options) {
         yield { path: itemPath, content: html };
 
         if (exportMarkdown) {
-          const warn = (error) => console.warn(`Could not generate markdown for ${schema.slugPrefix}/${item.slug}: ${error.message}`);
-          try {
-            const content =
-              frontmatter([
-                `title: ${itemPageData.name || item.slug}`,
-                `description: ${itemPageData.seo?.description || ""}`,
-                `collection: ${schema.type}`,
-                `slug: ${item.slug}`,
-                "source_url:",
-                `  html: '${item.slug}.html'`,
-                `  md: '${item.slug}.md'`,
-              ]) + htmlToMarkdown(mainContentHtml);
-            yield { path: mdPath, content, softFailure: warn };
-          } catch (error) {
-            warn(error);
-          }
+          const warn = (error) => console.warn(`Could not write markdown for ${schema.slugPrefix}/${item.slug}: ${error.message}`);
+          const content =
+            frontmatter([
+              `title: ${itemPageData.name || item.slug}`,
+              `description: ${itemPageData.seo?.description || ""}`,
+              `collection: ${schema.type}`,
+              `slug: ${item.slug}`,
+              "source_url:",
+              `  html: '${item.slug}.html'`,
+              `  md: '${item.slug}.md'`,
+            ]) + htmlToMarkdown(mainContentHtml);
+          yield { path: mdPath, content, softFailure: warn };
         }
       }
     }
   }
+
+  if (failedRenders.size > 0) throw refuse("RENDER_FAILED", { pages: [...failedRenders.values()] });
 
   const afterPagesEntries = afterPages ? await afterPages() : null;
   if (afterPagesEntries) yield* afterPagesEntries;

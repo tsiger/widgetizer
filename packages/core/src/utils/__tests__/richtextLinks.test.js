@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import {
   resolveRichtextLinkRefs,
@@ -85,6 +86,96 @@ describe("resolveRichtextLinkRefs", () => {
   });
 });
 
+describe("resolveRichtextLinkRefs keeps the stored href's #part", () => {
+  it("on a page link and an item link, at any depth", () => {
+    const html =
+      '<a href="stale.html#team" data-page-uuid="page-1">x</a>' +
+      '<a data-collection-item-uuid="item-1" href="old/old.html#photos">y</a>';
+    expect(resolveRichtextLinkRefs(html, depsNested)).toBe(
+      '<a href="../about-us.html#team" data-page-uuid="page-1">x</a>' +
+        '<a data-collection-item-uuid="item-1" href="../news/hello-world.html#photos">y</a>',
+    );
+  });
+
+  it("after an extensionless address, the homepage's included", () => {
+    const pages = new Map([
+      ["page-1", { slug: "about-us" }],
+      ["home", { slug: "index" }],
+    ]);
+    const html = '<a href="about-us.html#team" data-page-uuid="page-1">x</a><a href="index.html#top" data-page-uuid="home">h</a>';
+    expect(resolveRichtextLinkRefs(html, { pagesByUuid: pages, cleanUrls: true })).toBe(
+      '<a href="about-us#team" data-page-uuid="page-1">x</a><a href="./#top" data-page-uuid="home">h</a>',
+    );
+  });
+
+  it("drops it with the href when the target is gone", () => {
+    const html = '<a href="gone.html#team" data-page-uuid="missing">x</a>';
+    expect(resolveRichtextLinkRefs(html, deps)).toBe("<a>x</a>");
+  });
+});
+
+// Link resolution runs on richtext the sanitizer has already passed, so it must not turn
+// the text inside an attribute's value into an attribute of its own.
+describe("resolveRichtextLinkRefs leaves every other attribute as it was", () => {
+  const attributesOf = (html) => {
+    const element = new DOMParser().parseFromString(html, "text/html").body.querySelector("a, p");
+    return Object.fromEntries([...element.attributes].map(({ name, value }) => [name, value]));
+  };
+
+  it.each([
+    [
+      "an apostrophe in the href",
+      `<a href="x.html'onmouseover=alert(1) '" data-page-uuid="page-1">x</a>`,
+      { href: "about-us.html", "data-page-uuid": "page-1" },
+    ],
+    [
+      "an apostrophe in the href's #part",
+      `<a href="x.html#y'onmouseover=alert(1) '" data-page-uuid="page-1">x</a>`,
+      { href: "about-us.html#y'onmouseover=alert(1) '", "data-page-uuid": "page-1" },
+    ],
+    [
+      "a $ replacement pattern in the href's #part",
+      '<a class="q onmouseover=alert(1) z" href="x.html#$`$&$$" data-page-uuid="page-1">x</a>',
+      { class: "q onmouseover=alert(1) z", href: "about-us.html#$`$&$$", "data-page-uuid": "page-1" },
+    ],
+    [
+      "an href inside another attribute's value",
+      `<a class="q href='z' onmouseover=alert(1) w" href="x.html" data-page-uuid="page-1">x</a>`,
+      { class: "q href='z' onmouseover=alert(1) w", href: "about-us.html", "data-page-uuid": "page-1" },
+    ],
+    [
+      "a uuid inside another attribute's value",
+      `<a class="q data-page-uuid='page-1'" href="https://example.com/">x</a>`,
+      { class: "q data-page-uuid='page-1'", href: "https://example.com/" },
+    ],
+    [
+      "a > inside another attribute's value",
+      `<a class="q > href='z' onmouseover=alert(1) w" href="x.html" data-page-uuid="page-1">x</a>`,
+      { class: "q > href='z' onmouseover=alert(1) w", href: "about-us.html", "data-page-uuid": "page-1" },
+    ],
+    [
+      "a whole link inside another element's attribute",
+      `<p class="<a data-page-uuid='page-1' href='x.html' onmouseover=alert(1) >">x</p>`,
+      { class: "<a data-page-uuid='page-1' href='x.html' onmouseover=alert(1) >" },
+    ],
+  ])("with %s", (_name, html, expected) => {
+    expect(attributesOf(resolveRichtextLinkRefs(html, deps))).toEqual(expected);
+  });
+
+  it("escapes a double quote a single-quoted href's #part carries", () => {
+    const html = `<a href='x.html#"onmouseover=alert(1) "' data-page-uuid='page-1'>x</a>`;
+    expect(attributesOf(resolveRichtextLinkRefs(html, deps))).toEqual({
+      href: 'about-us.html#"onmouseover=alert(1) "',
+      "data-page-uuid": "page-1",
+    });
+  });
+
+  it("drops only the href and the ref of a deleted target", () => {
+    const html = `<a class="q href='z' onmouseover=alert(1) w" href="x.html" data-page-uuid="deleted">x</a>`;
+    expect(attributesOf(resolveRichtextLinkRefs(html, deps))).toEqual({ class: "q href='z' onmouseover=alert(1) w" });
+  });
+});
+
 describe("resolveRichtextLinksInWidgetData", () => {
   it("resolves richtext in top-level settings and block settings", () => {
     const schema = {
@@ -151,6 +242,35 @@ describe("enrichRichtextLinkRefs (href → stamp uuid)", () => {
   it("leaves external / unresolved hrefs untouched", () => {
     expect(enrichRichtextLinkRefs('<a href="https://x.com">e</a>', { pageSlugToUuid })).toBe('<a href="https://x.com">e</a>');
     expect(enrichRichtextLinkRefs('<a href="unknown.html">u</a>', { pageSlugToUuid })).toBe('<a href="unknown.html">u</a>');
+  });
+});
+
+describe("enrichRichtextLinkRefs with a #part at the end of the href", () => {
+  const maps = {
+    pageSlugToUuid: new Map([["about", "page-1"]]),
+    itemUuidBySlugPath: new Map([["news/hello", "item-1"]]),
+  };
+
+  it("stamps the page or item the rest of the href names, and leaves the href whole", () => {
+    expect(enrichRichtextLinkRefs('<a href="about.html#team">x</a>', maps)).toBe(
+      '<a data-page-uuid="page-1" href="about.html#team">x</a>',
+    );
+    expect(enrichRichtextLinkRefs('<a href="news/hello.html#photos">y</a>', maps)).toBe(
+      '<a data-collection-item-uuid="item-1" href="news/hello.html#photos">y</a>',
+    );
+  });
+
+  it("leaves an unfinished tag alone, however much of it there is", () => {
+    const html = `<a href="about.html">x</a>${"<p ".repeat(50_000)}`;
+    const started = performance.now();
+    expect(enrichRichtextLinkRefs(html, maps)).toContain("data-page-uuid");
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(enrichRichtextLinkRefs('<a href="about.html"', maps)).toBe('<a href="about.html"');
+  });
+
+  it("leaves a bare anchor and an unknown page alone", () => {
+    const html = '<a href="#team">x</a><a href="nope.html#team">y</a>';
+    expect(enrichRichtextLinkRefs(html, maps)).toBe(html);
   });
 });
 
