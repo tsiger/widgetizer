@@ -186,6 +186,10 @@ All copying happens **after** HTML generation, into the export's `assets/` tree:
 
 The file-asset path (copy to `assets/files/`, `/uploads/files/` → `assets/files/` rewrite, and the `filePath` render variable supplied to widget templates) is what makes referenced PDFs downloadable and MP4/MP3 files playable from the exported static site. See [Media Library](core-media.md) for the shared image/file media model and usage tracking, and [Setting Types](theming-setting-types.md) for the `file` and `video` setting types that themes use to reference a file asset.
 
+### Hidden files and OS metadata
+
+Every file and folder whose name starts with a dot, and OS metadata (`Thumbs.db`, `__MACOSX/`, …), is left out of both the export directory and the ZIP (`isExportableEntry`): a dot entry in a project's `assets/` is a hidden note, a credentials file or a `.git/` folder, never something to publish, and nothing the export writes has such a name. A backslash in a name counts as a folder separator, as it does once the ZIP is unpacked. The rule covers the whole-folder copies (the project's `assets/`, and the two copy-everything fallbacks for uploads) and the ZIP walk. The one exception is `.well-known/` at the export root, the only place a host reads it from; `assets/.well-known/` and a dot entry inside `.well-known/` are left out. No copy step writes to the export root, so only a `.well-known/` added to an export folder by hand reaches the exception. `findWidgetAssets` skips dot entries too, so a file in a widget's hidden folder is never published in place of the enqueued asset it shares a name with. Used images and files are copied by name from the media library, whose upload names never start with a dot.
+
 ### Asset cache busting
 
 Exported **CSS and JS** URLs (`.css` / `.js`, any case) carry a `?v=` token so a re-exported site is not served from a stale browser or CDN cache. An author-supplied query survives — `main.js?channel=stable` becomes `main.js?channel=stable&v=…` — and a `#fragment` stays last. Images and other binaries are not versioned.
@@ -326,7 +330,7 @@ When viewing/serving an export, `findEntryFile` prefers `index.html`, then `home
 
 ### Downloads
 
-ZIPs (`archiver`, level 9) bundle all generated HTML, the full `assets/` tree, root metadata (`manifest.json`, and when present `widgetizer.forms.json` / `site.webmanifest` / site icons), and the preserved directory structure — ready to deploy to any static host. Every file and folder whose name starts with a dot, and OS metadata (`Thumbs.db`, `__MACOSX/`, …), is left out of both the export directory and the ZIP (`isExportableEntry`): a dot entry in a project's `assets/` is a hidden note, a credentials file or a `.git/` folder, never something to publish, and nothing the export writes has such a name. The rule covers the whole-folder copies (the project's `assets/`, and the two copy-everything fallbacks for uploads) and the ZIP walk, so a dot entry sitting in an older export folder is not downloaded either. The one exception is `.well-known/` at the export root, the only place a host reads it from; `assets/.well-known/` and a dot entry inside `.well-known/` are left out. `findWidgetAssets` skips dot entries too, so a file in a widget's hidden folder is never published in place of the enqueued asset it shares a name with.
+ZIPs (`archiver`, level 9) bundle all generated HTML, the full `assets/` tree, root metadata (`manifest.json`, and when present `widgetizer.forms.json` / `site.webmanifest` / site icons), and the preserved directory structure — ready to deploy to any static host. The ZIP walk leaves out what the copies do (see [Hidden files and OS metadata](#hidden-files-and-os-metadata)), so a dot entry already in an export folder (added by hand, or by an older version) is not downloaded either.
 
 ## 8. Storage & Cross-Tenant Safety
 

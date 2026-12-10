@@ -1506,6 +1506,12 @@ describe("isExportableEntry (what an export and its ZIP leave out)", () => {
     assert.equal(isExportableEntry(".nojekyll"), false);
   });
 
+  it("reads a backslash in a name as a folder separator, as the ZIP does", () => {
+    // A file named `public\.hidden` on macOS or Linux unpacks as public/.hidden.
+    assert.equal(isExportableEntry("assets/public\\.hidden"), false);
+    assert.equal(isExportableEntry("assets\\.git\\config"), false);
+  });
+
   it("keeps real site files, a dot inside a name included", () => {
     assert.equal(isExportableEntry("index.html"), true);
     assert.equal(isExportableEntry("assets/style.css"), true);
@@ -2176,6 +2182,71 @@ describe("file asset export", () => {
       !html.includes("/uploads/images/"),
       "Exported HTML should not contain raw /uploads/images/ storage paths",
     );
+  });
+});
+
+describe("a widget's hidden folder", () => {
+  before(async () => {
+    await cleanExportHistory();
+  });
+
+  it("copies nothing from a widget's hidden folder", async () => {
+    // Which of two same-named files is copied last depends on the order a folder
+    // is read in, so the copies themselves are checked, not only the result.
+    const copy = fs.copy;
+    const sources = [];
+    mock.method(fs, "copy", async (src, ...rest) => {
+      sources.push(String(src));
+      return copy(src, ...rest);
+    });
+    let res;
+    try {
+      res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    } finally {
+      mock.restoreAll();
+    }
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    assert.ok(sources.some((src) => path.basename(src) === "hero-slider.css"), "the widget's CSS is copied");
+    assert.deepEqual(
+      sources.filter((src) => src.split(path.sep).includes(".backup")),
+      [],
+      "nothing in the widget's hidden folder is copied",
+    );
+    const published = await fs.readFile(path.join(res._json.outputDir, "assets", "hero-slider.css"), "utf8");
+    assert.equal(published, ".hero { display: flex; }");
+  });
+});
+
+// When the media library can't be read, the export copies every upload instead
+// of the used ones: the hidden-entry rule applies there too.
+describe("the copy-everything fallbacks for uploads", () => {
+  const uploadsDir = () => path.join(getProjectDir(PROJECT_FOLDER), "uploads");
+  const hidden = ["images/.hidden-note.txt", "images/.thumbs/hero.jpg", "files/.private.pdf", "files/.drafts/report.pdf"];
+
+  before(async () => {
+    await cleanExportHistory();
+  });
+
+  it("copies every upload but no hidden file or folder", async () => {
+    for (const rel of hidden) await fs.outputFile(path.join(uploadsDir(), rel), "hidden");
+    const { getDb } = await import("../db/index.js");
+    getDb().exec("ALTER TABLE media_files RENAME TO media_files_unreadable");
+    let res;
+    try {
+      res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    } finally {
+      getDb().exec("ALTER TABLE media_files_unreadable RENAME TO media_files");
+      for (const rel of hidden) await fs.remove(path.join(uploadsDir(), rel.split("/").slice(0, 2).join("/")));
+    }
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    const assetsDir = path.join(res._json.outputDir, "assets");
+    assert.ok(await fs.pathExists(path.join(assetsDir, "images", "unused.png")), "the fallback copied every image");
+    assert.ok(await fs.pathExists(path.join(assetsDir, "files", "unused-doc.pdf")), "the fallback copied every file");
+    for (const rel of hidden) {
+      assert.ok(!(await fs.pathExists(path.join(assetsDir, rel))), `${rel} is not published`);
+    }
+    assert.ok(!(await fs.pathExists(path.join(assetsDir, "images", ".thumbs"))));
+    assert.ok(!(await fs.pathExists(path.join(assetsDir, "files", ".drafts"))));
   });
 });
 

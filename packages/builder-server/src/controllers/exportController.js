@@ -982,11 +982,14 @@ const SYSTEM_JUNK_FILENAMES = new Set([
  *
  * The one exception is `.well-known/` at the export root, the only place a host
  * reads it from. Anything inside it follows the rule again.
- * @param {string} relPath - Forward-slash path of the entry, relative to the export root
+ * @param {string} relPath - Path of the entry, relative to the export root
  * @returns {boolean}
  */
 export function isExportableEntry(relPath) {
-  const segments = relPath.split("/");
+  // A backslash too: on macOS and Linux it can be part of a file's name, and the
+  // ZIP turns it into a folder separator, so `public\.env` would unpack as a
+  // hidden file.
+  const segments = relPath.split(/[\\/]/);
   if (segments.includes("__MACOSX")) return false;
   if (SYSTEM_JUNK_FILENAMES.has(segments[segments.length - 1])) return false;
   return segments.every((segment, index) => !segment.startsWith(".") || (index === 0 && segment === ".well-known"));
@@ -1008,7 +1011,8 @@ function exportableUnder(sourceDir, exportRelDir) {
 /**
  * The ZIP entries for an export folder: every folder (empty ones too) and file
  * under `root`, minus what {@link isExportableEntry} leaves out (dot entries and
- * system junk; an export made before that rule can still hold some). Files are opened only when the ZIP reaches them (see streamZipToResponse).
+ * system junk; an export made before that rule can still hold some). Files are
+ * opened only when the ZIP reaches them (see streamZipToResponse).
  *
  * A symbolic link is stored as a link, with its target relative to its folder,
  * and never followed: following one would put a linked folder's files in twice,
