@@ -1,0 +1,144 @@
+{
+  "type": "profile-header",
+  "displayName": "tTheme:profile_header.name",
+  "aliases": ["bio", "avatar", "hero", "identity", "intro", "profile"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "image",
+      "id": "avatar",
+      "label": "tTheme:profile_header.settings.avatar.label",
+      "size": "narrow"
+    },
+    {
+      "type": "image",
+      "id": "cover_image",
+      "label": "tTheme:profile_header.settings.cover_image.label",
+      "description": "tTheme:profile_header.settings.cover_image.description"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:profile_header.settings.title.label",
+      "default": "Alex Rivera"
+    },
+    {
+      "type": "checkbox",
+      "id": "verified",
+      "label": "tTheme:profile_header.settings.verified.label",
+      "default": false
+    },
+    {
+      "type": "text",
+      "id": "handle",
+      "label": "tTheme:profile_header.settings.handle.label",
+      "default": "@alexrivera · Designer & Maker"
+    },
+    {
+      "type": "text",
+      "id": "status_text",
+      "label": "tTheme:profile_header.settings.status_text.label",
+      "description": "tTheme:profile_header.settings.status_text.description",
+      "default": ""
+    },
+    {
+      "type": "richtext",
+      "id": "bio",
+      "label": "tTheme:profile_header.settings.bio.label",
+      "default": "<p>Building calm tools, writing weekly notes, and sharing favorite finds.</p>"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_social",
+      "label": "tTheme:profile_header.settings.show_social.label",
+      "description": "tTheme:profile_header.settings.show_social.description",
+      "default": true
+    },
+    {
+      "type": "link",
+      "id": "primary_link",
+      "label": "tTheme:profile_header.settings.primary_link.label",
+      "default": {
+        "href": "",
+        "text": "",
+        "target": "_self"
+      }
+    },
+    {
+      "type": "checkbox",
+      "id": "show_save_contact",
+      "label": "tTheme:profile_header.settings.show_save_contact.label",
+      "description": "tTheme:profile_header.settings.show_save_contact.description",
+      "default": false
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "select",
+      "id": "text_alignment",
+      "label": "tTheme:global.widgets.settings.text_alignment.label",
+      "default": "center",
+      "options": [
+        { "value": "start", "label": "tTheme:global.widgets.settings.alignment.options.start" },
+        { "value": "center", "label": "tTheme:global.widgets.settings.alignment.options.center" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "avatar_shape",
+      "label": "tTheme:profile_header.settings.avatar_shape.label",
+      "default": "circle",
+      "options": [
+        { "value": "circle", "label": "tTheme:profile_header.settings.avatar_shape.options.circle" },
+        { "value": "squircle", "label": "tTheme:profile_header.settings.avatar_shape.options.squircle" },
+        { "value": "rounded", "label": "tTheme:profile_header.settings.avatar_shape.options.rounded" },
+        { "value": "square", "label": "tTheme:profile_header.settings.avatar_shape.options.square" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "avatar_size",
+      "label": "tTheme:profile_header.settings.avatar_size.label",
+      "default": "md",
+      "options": [
+        { "value": "sm", "label": "tTheme:profile_header.settings.avatar_size.options.sm" },
+        { "value": "md", "label": "tTheme:profile_header.settings.avatar_size.options.md" },
+        { "value": "lg", "label": "tTheme:profile_header.settings.avatar_size.options.lg" }
+      ]
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "type": "countdown-card",
+  "displayName": "tTheme:countdown_card.name",
+  "aliases": ["timer", "countdown", "launch", "drop", "event", "release"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "text",
+      "id": "eyebrow",
+      "label": "tTheme:global.widgets.settings.eyebrow.label",
+      "default": "Upcoming Drop"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:global.widgets.settings.title.label",
+      "default": "Limited Edition Launch"
+    },
+    {
+      "type": "date",
+      "id": "target_date",
+      "label": "tTheme:countdown_card.settings.target_date.label",
+      "default": "2027-01-01"
+    },
+    {
+      "type": "text",
+      "id": "target_time",
+      "label": "tTheme:countdown_card.settings.target_time.label",
+      "description": "tTheme:countdown_card.settings.target_time.description",
+      "default": "12:00"
+    },
+    {
+      "type": "text",
+      "id": "expired_text",
+      "label": "tTheme:countdown_card.settings.expired_text.label",
+      "default": "It is live now!"
+    },
+    {
+      "type": "link",
+      "id": "link",
+      "label": "tTheme:countdown_card.settings.link.label",
+      "default": { "href": "https://example.com/notify", "text": "Notify Me", "target": "_blank" }
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ]
+}

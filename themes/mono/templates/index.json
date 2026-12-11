@@ -1,0 +1,63 @@
+{
+  "name": "Card",
+  "slug": "index",
+  "widgets": {
+    "profile": {
+      "type": "profile-header",
+      "settings": {
+        "title": "Nikos Stavros",
+        "verified": true,
+        "handle": "Founder · Northstar Architecture",
+        "status_text": "Athens & Remote",
+        "bio": "<p>Residential & commercial architecture focused on timber, stone, and passive climate design.</p>",
+        "show_social": false,
+        "show_save_contact": false,
+        "avatar_shape": "squircle",
+        "avatar_size": "md",
+        "text_alignment": "center"
+      }
+    },
+    "contact": {
+      "type": "contact-card",
+      "settings": {
+        "title": "Direct Contact",
+        "contact_name": "Nikos Stavros",
+        "role": "Founder · Northstar Architecture",
+        "email": "hello@example.com",
+        "phone": "(555) 010-0199",
+        "address": "42 Solonos St, Athens 106 72",
+        "map_url": "https://maps.google.com",
+        "show_hours": true,
+        "show_vcard": true
+      }
+    },
+    "links": {
+      "type": "link-list",
+      "settings": {
+        "layout": "stack",
+        "text_alignment": "start",
+        "show_arrow": true
+      },
+      "blocks": {
+        "portfolio": {
+          "type": "link",
+          "settings": {
+            "link": { "href": "https://example.com/projects", "text": "Studio Portfolio", "target": "_blank" },
+            "subtitle": "Built works & current studies",
+            "icon": "building-arch"
+          }
+        },
+        "consult": {
+          "type": "link",
+          "settings": {
+            "link": { "href": "https://example.com/consult", "text": "Schedule a Site Consultation", "target": "_blank" },
+            "subtitle": "Book a 30-minute introductory call",
+            "icon": "calendar"
+          }
+        }
+      },
+      "blocksOrder": ["portfolio", "consult"]
+    }
+  },
+  "widgetsOrder": ["profile", "contact", "links"]
+}

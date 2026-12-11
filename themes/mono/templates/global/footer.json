@@ -1,0 +1,9 @@
+{
+  "type": "footer",
+  "settings": {
+    "show_social": false,
+    "navigation": "footer-menu",
+    "copyright": "<p>&copy; 2026 Northstar Architecture</p>",
+    "show_back_to_top": false
+  }
+}

@@ -1,0 +1,44 @@
+{%- comment -%}
+  Icon snippet
+  Usage:
+    {% render 'icon', icon: 'sparkles' %}
+    {% render 'icon', icon: 'star', style: 'filled', size: 'lg', shape: 'circle' %}
+{%- endcomment -%}
+
+{%- assign icon_handle = icon | default: settings.icon -%}
+{%- assign current_icon = icons[icon_handle] -%}
+{%- assign class_attr = 'icon' -%}
+{%- if class != blank -%}
+  {%- assign class_attr = class_attr | append: ' ' | append: class -%}
+{%- endif -%}
+{%- capture svg_open -%}<svg class="{{ class_attr }}" aria-hidden="true" {%- endcapture -%}
+
+{%- capture icon_svg -%}
+{%- if current_icon -%}
+  {%- assign rendered_svg = current_icon.body | replace: '<svg', svg_open -%}
+  {{ rendered_svg | raw }}
+{%- else -%}
+  {%- assign fallback_icon = icons['link'] | default: icons['help-circle'] -%}
+  {%- if fallback_icon -%}
+    {%- assign fallback_svg = fallback_icon.body | replace: '<svg', svg_open -%}
+    {{ fallback_svg | raw }}
+  {%- else -%}
+    <svg class="{{ class_attr }}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9 15l6 -6" /><path d="M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464" /><path d="M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463" />
+    </svg>
+  {%- endif -%}
+{%- endif -%}
+{%- endcapture -%}
+
+{%- if style != blank -%}
+  {%- assign icon_style = style | default: 'plain' -%}
+  {%- assign icon_size = size | default: 'md' -%}
+  {%- if icon_style == 'plain' -%}
+    <span class="w-icon-plain w-icon-{{ icon_size }}">{{ icon_svg | raw }}</span>
+  {%- else -%}
+    {%- assign icon_shape = shape | default: 'circle' -%}
+    <span class="w-icon-{{ icon_style }} w-icon-{{ icon_shape }} w-icon-{{ icon_size }}">{{ icon_svg | raw }}</span>
+  {%- endif -%}
+{%- else -%}
+  {{ icon_svg | raw }}
+{%- endif -%}
