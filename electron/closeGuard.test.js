@@ -111,6 +111,113 @@ describe("createCloseGuard", () => {
     expect(io.askPage).toHaveBeenCalledTimes(1);
   });
 
+  it("quits when the user quits again while the dialog is open", () => {
+    guard.onBeforeQuit();
+    closeWithUnsavedEdits();
+    guard.onAsking();
+
+    guard.onBeforeQuit();
+    // The second quit closes the window; the page's objection is let through.
+    expect(closeWithUnsavedEdits().preventDefault).toHaveBeenCalled();
+    expect(io.askPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("quits when the user quits while the dialog from closing the window is open", () => {
+    closeWithUnsavedEdits();
+    guard.onAsking();
+
+    guard.onBeforeQuit();
+    expect(closeWithUnsavedEdits().preventDefault).toHaveBeenCalled();
+    expect(io.askPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops waiting for the page's answer once a second quit has decided", () => {
+    guard.onBeforeQuit();
+    closeWithUnsavedEdits();
+    guard.onBeforeQuit();
+    fireTimers();
+    expect(io.quitApp).not.toHaveBeenCalled();
+    expect(io.closeWindow).not.toHaveBeenCalled();
+  });
+
+  it("ignores the page's late answer once a second quit has decided", () => {
+    guard.onBeforeQuit();
+    closeWithUnsavedEdits();
+    guard.onAsking();
+    guard.onBeforeQuit();
+
+    guard.onAnswer(false); // the dialog's Keep editing, clicked as the window goes
+    expect(closeWithUnsavedEdits().preventDefault).toHaveBeenCalled();
+    guard.onAnswer(true);
+    expect(io.quitApp).not.toHaveBeenCalled();
+    expect(io.closeWindow).not.toHaveBeenCalled();
+  });
+
+  it("asks once more on a quit after the user kept editing", () => {
+    guard.onBeforeQuit();
+    closeWithUnsavedEdits();
+    guard.onAsking();
+    guard.onAnswer(false);
+
+    guard.onBeforeQuit();
+    expect(closeWithUnsavedEdits().preventDefault).not.toHaveBeenCalled();
+    expect(io.askPage).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again on a close after the page was reloaded while its dialog was open", () => {
+    closeWithUnsavedEdits();
+    guard.onAsking();
+    guard.onPageGone(); // the reload took the dialog with it
+
+    expect(closeWithUnsavedEdits().preventDefault).not.toHaveBeenCalled();
+    expect(io.askPage).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks on a quit after the page was reloaded while its dialog was open, instead of discarding", () => {
+    closeWithUnsavedEdits();
+    guard.onAsking();
+    guard.onPageGone();
+
+    guard.onBeforeQuit();
+    expect(closeWithUnsavedEdits().preventDefault).not.toHaveBeenCalled();
+    expect(io.askPage).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets a quit whose dialog went with the page, so a later close of the window only closes it", () => {
+    guard.onBeforeQuit();
+    closeWithUnsavedEdits();
+    guard.onAsking();
+    guard.onPageGone();
+
+    closeWithUnsavedEdits();
+    guard.onAsking();
+    guard.onAnswer(true);
+    expect(io.closeWindow).toHaveBeenCalledTimes(1);
+    expect(io.quitApp).not.toHaveBeenCalled();
+  });
+
+  it("stops waiting for an answer from a page that was reloaded before it asked", () => {
+    closeWithUnsavedEdits();
+    guard.onPageGone();
+    fireTimers();
+    expect(io.closeWindow).not.toHaveBeenCalled();
+  });
+
+  it("still quits when the page goes after a second quit has decided", () => {
+    closeWithUnsavedEdits();
+    guard.onAsking();
+    guard.onBeforeQuit();
+    guard.onPageGone();
+    expect(closeWithUnsavedEdits().preventDefault).toHaveBeenCalled();
+    expect(io.askPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("changes nothing when a page loads with no dialog open", () => {
+    guard.onPageGone(); // the first load
+    expect(closeWithUnsavedEdits().preventDefault).not.toHaveBeenCalled();
+    expect(io.askPage).toHaveBeenCalledTimes(1);
+  });
+
   it("lets an objection that is not part of a close through (a reload)", () => {
     const event = objection();
     guard.onWillPreventUnload(event);

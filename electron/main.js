@@ -432,6 +432,7 @@ function createWindow() {
   // Handle renderer process crash — reload or show error page
   mainWindow.webContents.on("render-process-gone", (event, details) => {
     log(`Renderer process gone: reason=${details.reason}, exitCode=${details.exitCode}`);
+    closeGuard.onPageGone();
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (details.reason === "clean-exit") return;
       showError(
@@ -446,6 +447,9 @@ function createWindow() {
   // The navigation guards object to unloading with unsaved edits. On a close or
   // quit the page asks in the app's dialog; see closeGuard.js.
   mainWindow.webContents.on("will-prevent-unload", (event) => closeGuard.onWillPreventUnload(event));
+  // A new document (a reload) has no dialog open; route changes inside the app
+  // are in-page navigations and do not count.
+  mainWindow.webContents.on("did-navigate", () => closeGuard.onPageGone());
 
   return mainWindow;
 }

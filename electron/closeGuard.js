@@ -7,7 +7,8 @@
  * if the handler calls `preventDefault()`. So on a close or quit the guard keeps
  * the window and has the page ask, in the app's own dialog (a native one leaves
  * Windows inputs dead, see ConfirmProvider). "Discard changes" closes, or
- * resumes the quit; "Keep editing" keeps both.
+ * resumes the quit; "Keep editing" keeps both. Quitting again while the
+ * dialog is open discards and quits.
  *
  * A page that does not say it is asking within `answerTimeoutMs` (frozen, or a
  * screen without the listener) is closed anyway, so nothing can make the window
@@ -55,6 +56,15 @@ export function createCloseGuard({
     /** app `before-quit` */
     onBeforeQuit() {
       quitting = true;
+      // Quitting while the dialog is open, whether a quit or a close opened it,
+      // is taken as the answer: the edits are discarded and this quit goes on.
+      // A second close of the window alone keeps the dialog (below).
+      if (asking) {
+        stopWaiting();
+        asking = false;
+        allowed = true;
+        log("Quit again while asking — discarding the unsaved edits");
+      }
     },
 
     /** main window `close`, which comes before the page's beforeunload */
@@ -95,6 +105,19 @@ export function createCloseGuard({
     onClosed() {
       stopWaiting();
       closing = asking = allowed = false;
+    },
+
+    /**
+     * main window's page was replaced (reloaded, or its renderer crashed) while
+     * it was asking: the dialog went with it, and so did the close or quit that
+     * opened it, which keeping the window had already cancelled
+     */
+    onPageGone() {
+      if (!asking) return;
+      stopWaiting();
+      asking = false;
+      quitting = false;
+      log("The page was replaced while asking — the close is dropped");
     },
 
     /** the page has opened its dialog */
