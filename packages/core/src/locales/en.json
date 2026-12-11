@@ -438,6 +438,18 @@
       "confirm": "Discard changes",
       "cancel": "Keep editing"
     },
+    "restartConfirm": {
+      "title": "Unsaved changes",
+      "message": "You have unsaved changes. If you restart Widgetizer to update it, they will be lost.",
+      "confirm": "Discard and restart",
+      "cancel": "Keep editing"
+    },
+    "closeConfirm": {
+      "title": "Unsaved changes",
+      "message": "You have unsaved changes. If you close Widgetizer, they will be lost.",
+      "confirm": "Discard changes",
+      "cancel": "Keep editing"
+    },
     "appTitle": "Widgetizer",
     "close": "Close",
     "aria": {

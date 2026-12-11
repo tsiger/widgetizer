@@ -12,6 +12,16 @@ import { useTranslation } from "react-i18next";
 // provider-mounted, rendering later in the DOM.
 const openDialogs = [];
 
+// Cmd+Q, Cmd+W, Cmd+H and Cmd+M with no other modifier. With Cmd held, a Mac
+// reports the Latin letter in `key` on a non-Latin layout too (Greek gives "q",
+// not ";"), so `key` alone is right; `code` would turn a Latin layout's
+// punctuation on those keys (the AZERTY comma on M) into a match.
+const APP_MENU_LETTERS = new Set(["q", "w", "h", "m"]);
+function isAppMenuShortcut(e) {
+  if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false;
+  return APP_MENU_LETTERS.has(e.key.toLowerCase());
+}
+
 export default function ConfirmationModal({
   isOpen,
   onClose,
@@ -67,8 +77,13 @@ export default function ConfirmationModal({
   // unstopped Ctrl/Cmd+S would fall through to the browser's own save-page UI.
   // Nothing behind an open confirm may act, visibly or invisibly. Keys the
   // browser reserves for itself (Ctrl/Cmd+W/T/N) cannot be blocked by any page;
-  // tab-close is still caught by the guards' beforeunload layer. If this dialog
-  // ever gains a text input, the allowlist must widen to typing keys.
+  // tab-close is still caught by the guards' beforeunload layer. The Mac app
+  // menu's window and app shortcuts (Cmd+Q quit, Cmd+W close, Cmd+H hide, Cmd+M
+  // minimise) keep their default: in the desktop app a shortcut reaches the menu
+  // only when the page leaves its default alone, and quitting, closing, hiding
+  // or minimising must still work while a dialog is open. They still reach
+  // nothing behind the dialog. If this dialog ever gains a text input, the
+  // allowlist must widen to typing keys.
   //
   // One rung of the event ladder is out of reach: a WINDOW-capture keydown
   // listener fires before this handler and cannot be silenced from here. Don't
@@ -92,6 +107,10 @@ export default function ConfirmationModal({
       // Allowlisted keys keep their DEFAULT action (button activation, Tab
       // movement) — but still must not reach listeners behind the dialog.
       if (e.key === "Enter" || e.key === " ") {
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (isAppMenuShortcut(e)) {
         e.stopImmediatePropagation();
         return;
       }

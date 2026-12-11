@@ -1,5 +1,8 @@
 import { useState, useEffect } from "react";
 import { Download, RefreshCw, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { useConfirm } from "@widgetizer/editor-ui/components/ui/ConfirmProvider.jsx";
+import { hasUnsavedEdits } from "../../lib/unsavedEdits";
 
 const CHANGELOG_URL = "https://docs.widgetizer.org/changelog";
 
@@ -7,6 +10,24 @@ export default function UpdateBanner() {
   const [state, setState] = useState(null); // null | "available" | "downloading" | "ready"
   const [version, setVersion] = useState("");
   const [progress, setProgress] = useState(0);
+  const confirm = useConfirm();
+  const { t } = useTranslation();
+
+  // Ask before restarting: once the updater starts, the installer can close the
+  // app whatever the page answers, so "Keep editing" must come first.
+  const restartNow = async () => {
+    if (hasUnsavedEdits()) {
+      const discard = await confirm({
+        title: t("common.restartConfirm.title"),
+        message: t("common.restartConfirm.message"),
+        confirmText: t("common.restartConfirm.confirm"),
+        cancelText: t("common.restartConfirm.cancel"),
+        variant: "warning",
+      });
+      if (!discard) return;
+    }
+    window.electronUpdater.installUpdate();
+  };
 
   useEffect(() => {
     const updater = window.electronUpdater;
@@ -81,7 +102,7 @@ export default function UpdateBanner() {
         <>
           <span>Update ready — restart to apply</span>
           <button
-            onClick={() => window.electronUpdater.installUpdate()}
+            onClick={restartNow}
             className="inline-flex items-center gap-1.5 bg-white/20 hover:bg-white/30 rounded px-3 py-1 text-xs font-medium transition-colors"
           >
             <RefreshCw size={14} />
