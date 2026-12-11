@@ -63,7 +63,15 @@ Three things to set up once it is not just on your own machine:
    - **Sign out** is in the **Manage** menu. It signs out that browser only; to
      end every sign-in at once, change the password.
    - After 10 wrong passwords from one address, or 100 from all addresses
-     together, sign-in is blocked for up to 15 minutes.
+     together, sign-in is blocked for up to 15 minutes. A browser that has
+     signed in before has a limit of its own instead (10 wrong passwords), so
+     other people's failed attempts never block it.
+   - Use a long random password; the server warns at startup when it is
+     shorter than 12 characters. Anyone who can reach the server can try 100
+     passwords every 15 minutes, and the per-address limit holds only behind
+     a proxy that sets `X-Forwarded-For` (below): the app takes the address
+     from that header, which a client can make up when it reaches the
+     container directly.
    - With login on, **View** on the Export page needs the export viewer
      (below). With `EXPORT_VIEWER_PORT: "off"` exports can only be downloaded.
 
@@ -122,6 +130,7 @@ server {
         proxy_pass http://127.0.0.1:3001;
         proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 }
 
@@ -131,15 +140,24 @@ server {
     # ssl_certificate ... ;
     location / {
         proxy_pass http://127.0.0.1:3002;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 }
 ```
 
 Without `proxy_set_header Host $http_host;` nginx sends its upstream name and
 View goes to that name; without `X-Forwarded-Proto $scheme` the app takes
-the request for plain HTTP on port 80, so View goes to `http://…:81`.
+the request for plain HTTP on port 80, so View goes to `http://…:81`. The
+viewer needs `X-Forwarded-Proto` too when the login is on: without it the
+viewer's sign-in cookie isn't marked HTTPS-only. `X-Forwarded-For` gives the
+app each visitor's own address for the guess limit: without it every visitor
+shares the proxy's address, so 10 wrong passwords from anyone block every
+browser that hasn't signed in before, and a visitor's own made-up header
+would reach the app unchanged.
 
-Caddy (passes both headers by default):
+Caddy (passes all three by default):
 
 ```caddy
 builder.example.com {
@@ -167,7 +185,9 @@ There, links and assets starting with `/` break, every 404 page shows unstyled
 with dead links, a missing address answers JSON instead of the 404 page, the
 export's scripts run on the app's own address, and nothing a viewed site
 stores is cleared between views. The exported files themselves are
-unaffected; on a real host they work.
+unaffected; on a real host they work. With `AUTH_PASSWORD` set, View is
+unavailable in this mode instead, since the export's scripts would run on the
+signed-in editor's address; exports can still be downloaded.
 
 ## Useful commands
 

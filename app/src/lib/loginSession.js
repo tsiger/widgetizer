@@ -40,7 +40,8 @@ function checkSession() {
  * marks the session as ended. Only the session check itself clears the mark:
  * another reply may come from a request sent before the session ended. The
  * check runs again when the tab comes back, which is where the user returns
- * from signing in.
+ * from signing in, and its answer also says whether login is on: a first check
+ * that met an ended session could not.
  */
 export function initLoginSession() {
   const removeHooks = setRequestHooks({
@@ -53,7 +54,10 @@ export function initLoginSession() {
   checkSession().then((data) => update({ enabled: data?.enabled === true }));
 
   const recheck = () => {
-    if (state.expired && document.visibilityState === "visible") checkSession();
+    if (!state.expired || document.visibilityState !== "visible") return;
+    checkSession().then((data) => {
+      if (data) update({ enabled: data.enabled === true });
+    });
   };
   window.addEventListener("focus", recheck);
   document.addEventListener("visibilitychange", recheck);

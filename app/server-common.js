@@ -103,6 +103,12 @@ export async function startOssServer({ defaultPort, onReady, login = true } = {}
     console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
     if (app.locals.envAuth) {
       console.log("Authentication: enabled (AUTH_PASSWORD)");
+      if (app.locals.envAuth.passwordIsShort) {
+        console.warn(
+          "Authentication: AUTH_PASSWORD is shorter than 12 characters. Anyone who can reach this server " +
+            "can try 100 passwords every 15 minutes; use a long random one.",
+        );
+      }
       if (process.env.NODE_ENV !== "production") {
         // The session cookie only reaches this server from pages it serves
         // itself; the Vite dev editor on another port calls it cross-origin.

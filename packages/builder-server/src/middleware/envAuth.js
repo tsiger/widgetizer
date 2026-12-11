@@ -17,6 +17,11 @@
  * test password guesses against. Sessions are stateless, so signing out only
  * removes the cookie from that browser; a copied cookie works until it expires
  * or the credentials (or the secret) change.
+ *
+ * A browser that has signed in is "known" from then on (a signed cookie that
+ * signing out keeps). It has a guess limit of its own instead of the
+ * per-address and global ones, so a stranger who uses up the global limit
+ * cannot lock the owner out of the browsers they already use.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -38,6 +43,13 @@ const RATE_LIMIT_MAX_ATTEMPTS = 10;
 // the limit that always holds.
 const RATE_LIMIT_MAX_ATTEMPTS_GLOBAL = 100;
 const GLOBAL_KEY = "*";
+// Marks a browser that has signed in (see the header). Sent to /login only.
+const DEVICE_COOKIE_NAME = "widgetizer_device";
+const DEVICE_COOKIE_PATH = "/login";
+const DEVICE_TTL_MS = 365 * 24 * 60 * 60 * 1000; // a year, renewed by each sign-in
+// Below this the startup log warns: the global limit still lets anyone try
+// 100 passwords every 15 minutes.
+const SHORT_PASSWORD_LENGTH = 12;
 const SECRET_BYTES = 32;
 
 // eslint-disable-next-line no-control-regex
@@ -127,17 +139,22 @@ function verifyToken(token, secret, expectedPurpose, now = Date.now()) {
   return payload;
 }
 
-function parseCookies(header) {
-  const cookies = {};
-  if (typeof header !== "string" || !header) return cookies;
+/**
+ * Every value the Cookie header holds for `name`. A name can come more than
+ * once: a script on the same host (cookies ignore the port, and an exported
+ * site runs scripts) can add one on another path, and the browser's order says
+ * nothing about which cookie the server set. So the readers try each value
+ * rather than trusting the first or the last.
+ */
+function cookieValues(header, name) {
+  const values = [];
+  if (typeof header !== "string" || !header) return values;
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq <= 0) continue;
-    const name = part.slice(0, eq).trim();
-    const value = part.slice(eq + 1).trim();
-    if (name) cookies[name] = value;
+    if (part.slice(0, eq).trim() === name) values.push(part.slice(eq + 1).trim());
   }
-  return cookies;
+  return values;
 }
 
 function isSecureRequest(req) {
@@ -149,10 +166,10 @@ function isSecureRequest(req) {
   return false;
 }
 
-function formatCookie(name, value, { maxAgeSeconds, secure }) {
+function formatCookie(name, value, { maxAgeSeconds, secure, path = "/" }) {
   const parts = [
     `${name}=${value}`,
-    "Path=/",
+    `Path=${path}`,
     "HttpOnly",
     "SameSite=Lax",
     `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
@@ -430,6 +447,9 @@ export function createEnvAuth(env = process.env, { now = () => Date.now(), secre
   // Never more keys than the global limit lets through in one window, so the
   // per-client map stays small without a cap of its own.
   const globalLimiter = createRateLimiter({ maxAttempts: RATE_LIMIT_MAX_ATTEMPTS_GLOBAL });
+  // Known browsers, by the id in their cookie. Only ids this server signed get
+  // here, so the map holds no more keys than there are browsers that signed in.
+  const deviceLimiter = createRateLimiter({ maxAttempts: RATE_LIMIT_MAX_ATTEMPTS });
   // Handoff tokens handed out and not yet exchanged, by id. Kept in memory
   // only, so a restart ends them all although the signing key survives it.
   const pendingViewerTokens = new Map();
@@ -438,30 +458,45 @@ export function createEnvAuth(env = process.env, { now = () => Date.now(), secre
     return signToken({ p: "session", exp: now() + ttlMs }, secret);
   }
 
-  function createViewerToken() {
+  /** The payload of the first cookie named `name` that verifies for `purpose`, or null. */
+  function cookiePayload(req, name, purpose) {
+    for (const value of cookieValues(req.headers?.cookie, name)) {
+      const payload = verifyToken(value, secret, purpose, now());
+      if (payload) return payload;
+    }
+    return null;
+  }
+
+  function verifySessionCookie(req) {
+    return Boolean(cookiePayload(req, COOKIE_NAME, "session"));
+  }
+
+  /**
+   * A handoff token for the viewer, from the signed-in request that opens it,
+   * or null without a session. It carries the session's end (`until`), so the
+   * viewer's own cookie never outlasts the sign-in that opened it: signing out
+   * after the session ended can't reach a viewer on another host.
+   */
+  function createViewerToken(req) {
+    const session = cookiePayload(req, COOKIE_NAME, "session");
+    if (!session) return null;
     for (const [pending, exp] of pendingViewerTokens) {
       if (exp <= now()) pendingViewerTokens.delete(pending);
     }
     const id = crypto.randomBytes(16).toString("base64url");
     const exp = now() + VIEWER_TOKEN_TTL_MS;
     pendingViewerTokens.set(id, exp);
-    return signToken({ p: "viewer", id, exp }, secret);
+    return signToken({ p: "viewer", id, exp, until: session.exp }, secret);
   }
 
-  function hasValidCookie(req, name, purpose) {
-    const cookies = parseCookies(req.headers?.cookie);
-    return Boolean(verifyToken(cookies[name], secret, purpose, now()));
-  }
-
-  function verifySessionCookie(req) {
-    return hasValidCookie(req, COOKIE_NAME, "session");
-  }
-
-  /** A handoff token works once: a copy of the URL it came in opens nothing. */
+  /**
+   * The session end a handoff token carries, or null. A token works once: a
+   * copy of the URL it came in opens nothing.
+   */
   function redeemViewerToken(token) {
     const payload = verifyToken(token, secret, "viewer", now());
-    if (!payload || typeof payload.id !== "string") return false;
-    return pendingViewerTokens.delete(payload.id);
+    if (!payload || typeof payload.id !== "string" || !pendingViewerTokens.delete(payload.id)) return null;
+    return typeof payload.until === "number" && payload.until > now() ? payload.until : null;
   }
 
   function setSessionCookie(res, req) {
@@ -471,11 +506,28 @@ export function createEnvAuth(env = process.env, { now = () => Date.now(), secre
     }));
   }
 
-  function setViewerCookie(res, req) {
-    const token = signToken({ p: "viewer-session", exp: now() + ttlMs }, secret);
+  /** The viewer's own cookie, which ends with the session that opened it (`until`). */
+  function setViewerCookie(res, req, until) {
+    const exp = Math.min(now() + ttlMs, until);
+    const token = signToken({ p: "viewer-session", exp }, secret);
     res.append("Set-Cookie", formatCookie(VIEWER_COOKIE_NAME, token, {
-      maxAgeSeconds: ttlSeconds,
+      maxAgeSeconds: Math.floor((exp - now()) / 1000),
       secure: isSecureRequest(req),
+    }));
+  }
+
+  /** The id of a browser that has signed in before, or null. */
+  function knownDeviceId(req) {
+    const payload = cookiePayload(req, DEVICE_COOKIE_NAME, "device");
+    return typeof payload?.id === "string" ? payload.id : null;
+  }
+
+  function setDeviceCookie(res, req, id) {
+    const token = signToken({ p: "device", id, exp: now() + DEVICE_TTL_MS }, secret);
+    res.append("Set-Cookie", formatCookie(DEVICE_COOKIE_NAME, token, {
+      maxAgeSeconds: DEVICE_TTL_MS / 1000,
+      secure: isSecureRequest(req),
+      path: DEVICE_COOKIE_PATH,
     }));
   }
 
@@ -525,10 +577,14 @@ export function createEnvAuth(env = process.env, { now = () => Date.now(), secre
       const submittedPassword = typeof body.password === "string" ? body.password : "";
       const submittedUsername = typeof body.username === "string" ? body.username.trim() : "";
       const clientKey = req.ip || req.socket?.remoteAddress || "unknown";
+      const deviceId = knownDeviceId(req);
+      const blocked = deviceId
+        ? deviceLimiter.isBlocked(deviceId, now())
+        : clientLimiter.isBlocked(clientKey, now()) || globalLimiter.isBlocked(GLOBAL_KEY, now());
 
       res.setHeader("Cache-Control", "no-store");
 
-      if (clientLimiter.isBlocked(clientKey, now()) || globalLimiter.isBlocked(GLOBAL_KEY, now())) {
+      if (blocked) {
         return res
           .status(429)
           .type("html")
@@ -546,8 +602,12 @@ export function createEnvAuth(env = process.env, { now = () => Date.now(), secre
       const usernameMatches = hasUsername ? safeEqual(submittedUsername, username) : true;
 
       if (!passwordMatches || !usernameMatches) {
-        clientLimiter.recordFailure(clientKey, now());
-        globalLimiter.recordFailure(GLOBAL_KEY, now());
+        if (deviceId) {
+          deviceLimiter.recordFailure(deviceId, now());
+        } else {
+          clientLimiter.recordFailure(clientKey, now());
+          globalLimiter.recordFailure(GLOBAL_KEY, now());
+        }
         return res
           .status(401)
           .type("html")
@@ -561,13 +621,18 @@ export function createEnvAuth(env = process.env, { now = () => Date.now(), secre
           );
       }
 
-      clientLimiter.reset(clientKey);
+      if (deviceId) deviceLimiter.reset(deviceId);
+      else clientLimiter.reset(clientKey);
       setSessionCookie(res, req);
+      setDeviceCookie(res, req, deviceId ?? crypto.randomBytes(16).toString("base64url"));
       return res.redirect(303, next);
     });
 
     router.post("/logout", (req, res) => {
       res.setHeader("Cache-Control", "no-store");
+      // Only a signed-in browser signs out. The session cookie is SameSite=Lax,
+      // so a form another site submits here arrives without it and changes nothing.
+      if (!verifySessionCookie(req)) return res.redirect(303, "/login");
       // Both cookies: on one host the viewer's cookie is the editor's to
       // clear too (cookies ignore the port), and signing out locks the viewer as well.
       clearCookie(res, req, COOKIE_NAME);
@@ -629,13 +694,14 @@ export function createEnvAuth(env = process.env, { now = () => Date.now(), secre
 
       if (req.path === startPath) {
         res.setHeader("Referrer-Policy", "no-referrer");
-        if (typeof req.query?.auth === "string" && redeemViewerToken(req.query.auth)) {
-          setViewerCookie(res, req);
+        const until = typeof req.query?.auth === "string" ? redeemViewerToken(req.query.auth) : null;
+        if (until !== null) {
+          setViewerCookie(res, req, until);
           return next();
         }
       }
 
-      if (verifySessionCookie(req) || hasValidCookie(req, VIEWER_COOKIE_NAME, "viewer-session")) {
+      if (verifySessionCookie(req) || cookiePayload(req, VIEWER_COOKIE_NAME, "viewer-session")) {
         return next();
       }
 
@@ -647,6 +713,7 @@ export function createEnvAuth(env = process.env, { now = () => Date.now(), secre
   return {
     enabled: true,
     hasUsername,
+    passwordIsShort: password.length < SHORT_PASSWORD_LENGTH,
     cookieName: COOKIE_NAME,
     isAuthenticated: verifySessionCookie,
     createViewerToken,

@@ -139,7 +139,7 @@ function viewExport(req, res) {
     // Clear-Site-Data when it is reached through a redirect from another origin.
     // When env auth is enabled, attach a short-lived handoff token so a viewer
     // on a separate host (EXPORT_VIEWER_URL) unlocks without a second login.
-    const viewerToken = req.app?.locals?.envAuth?.createViewerToken?.();
+    const viewerToken = req.app?.locals?.envAuth?.createViewerToken?.(req);
     const authParam = viewerToken ? `&auth=${encodeURIComponent(viewerToken)}` : "";
     return sendNavigationPage(res, `${base}${START_PATH}?to=${encodeURIComponent(to)}${authParam}`);
   } catch (error) {

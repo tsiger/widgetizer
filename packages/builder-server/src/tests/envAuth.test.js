@@ -40,6 +40,12 @@ function buildMiniEditor(auth) {
   return app;
 }
 
+/** The `name=value` pair of the cookie `name` that a response sets, or "". */
+function cookieNamed(res, name) {
+  const set = res.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
+  return set ? set.split(";")[0] : "";
+}
+
 function extractCookiePair(res) {
   const raw = res.headers.get("set-cookie");
   if (!raw) return "";
@@ -63,6 +69,11 @@ describe("createEnvAuth configuration", () => {
     assert.equal(createEnvAuth({}), null);
     assert.equal(createEnvAuth({ AUTH_PASSWORD: "" }), null);
     assert.equal(createEnvAuth({ AUTH_PASSWORD: "   " }), null);
+  });
+
+  it("flags a password shorter than 12 characters, for the startup warning", () => {
+    assert.equal(createEnvAuth({ AUTH_PASSWORD: "short-pass1" }).passwordIsShort, true);
+    assert.equal(createEnvAuth({ AUTH_PASSWORD: "long-enough-1" }).passwordIsShort, false);
   });
 
   it("blocks open redirects in safeNextPath", () => {
@@ -207,6 +218,35 @@ describe("password-only login flow", () => {
     assert.equal(logoutRes.headers.get("location"), "/login");
     assert.match(logoutRes.headers.get("set-cookie") || "", /Max-Age=0/);
   });
+
+  it("ignores a sign-out without a session, such as a form another site submits", async () => {
+    const res = await fetch(`${base}/logout`, { method: "POST", redirect: "manual" });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get("location"), "/login");
+    assert.deepEqual(res.headers.getSetCookie(), []);
+  });
+
+  it("ignores a sign-out with an expired or altered session", async () => {
+    let clock = 1_700_000_000_000;
+    const auth = createEnvAuth({ AUTH_PASSWORD: "pw", AUTH_SESSION_TTL_HOURS: "1" }, { now: () => clock });
+    const own = await serve(buildMiniEditor(auth));
+    const loginRes = await fetch(`${own}/login`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "password=pw",
+      redirect: "manual",
+    });
+    const cookie = cookieNamed(loginRes, "widgetizer_session");
+    const signOut = (c) => fetch(`${own}/logout`, { method: "POST", headers: { cookie: c }, redirect: "manual" });
+
+    const altered = cookie.slice(0, -1) + (cookie.endsWith("A") ? "B" : "A");
+    assert.deepEqual((await signOut(altered)).headers.getSetCookie(), []);
+
+    clock += 61 * 60 * 1000;
+    const expired = await signOut(cookie);
+    assert.equal(expired.headers.get("location"), "/login");
+    assert.deepEqual(expired.headers.getSetCookie(), []);
+  });
 });
 
 describe("username + password login flow", () => {
@@ -287,10 +327,144 @@ describe("rate limiting, expiration, and credential rotation", () => {
     assert.equal((await attempt("10.9.9.9", "real-password")).status, 429);
   });
 
+  describe("a browser that has signed in before", () => {
+    const signIn = (base, { address, password, cookie = "" }) =>
+      fetch(`${base}/login`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "x-forwarded-for": address,
+          ...(cookie ? { cookie } : {}),
+        },
+        body: `password=${password}`,
+        redirect: "manual",
+      });
+
+    async function serveBehindTrustedProxy(auth) {
+      const app = express();
+      app.set("trust proxy", 1);
+      app.use(auth.createEditorMiddleware());
+      return serve(app);
+    }
+
+    it("is marked with a cookie sent to /login only, which signing out keeps", async () => {
+      const auth = createEnvAuth({ AUTH_PASSWORD: "real-password" });
+      const base = await serve(buildMiniEditor(auth));
+      const res = await signIn(base, { address: "10.1.0.1", password: "real-password" });
+      const device = res.headers.getSetCookie().find((c) => c.startsWith("widgetizer_device="));
+      assert.match(device, /Path=\/login;/);
+      assert.match(device, /HttpOnly/);
+      assert.match(device, /SameSite=Lax/);
+
+      const logout = await fetch(`${base}/logout`, {
+        method: "POST",
+        headers: { cookie: cookieNamed(res, "widgetizer_session") },
+        redirect: "manual",
+      });
+      assert.ok(!logout.headers.getSetCookie().some((c) => c.startsWith("widgetizer_device=")));
+    });
+
+    it("still signs in after strangers use up the global limit", async () => {
+      const auth = createEnvAuth({ AUTH_PASSWORD: "real-password" });
+      const base = await serveBehindTrustedProxy(auth);
+      const known = cookieNamed(await signIn(base, { address: "10.1.0.1", password: "real-password" }), "widgetizer_device");
+
+      for (let i = 0; i < 100; i++) {
+        assert.equal((await signIn(base, { address: `10.2.0.${i + 1}`, password: "nope" })).status, 401);
+      }
+      assert.equal((await signIn(base, { address: "10.3.0.1", password: "real-password" })).status, 429);
+      assert.equal((await signIn(base, { address: "10.3.0.1", password: "real-password", cookie: known })).status, 303);
+    });
+
+    it("has a guess limit of its own, which does not count against anyone else", async () => {
+      const auth = createEnvAuth({ AUTH_PASSWORD: "real-password" });
+      const base = await serveBehindTrustedProxy(auth);
+      const known = cookieNamed(await signIn(base, { address: "10.1.0.1", password: "real-password" }), "widgetizer_device");
+
+      for (let i = 0; i < 10; i++) {
+        assert.equal((await signIn(base, { address: "10.1.0.1", password: "nope", cookie: known })).status, 401);
+      }
+      assert.equal((await signIn(base, { address: "10.1.0.1", password: "real-password", cookie: known })).status, 429);
+      // The same address without the cookie has failed nothing.
+      assert.equal((await signIn(base, { address: "10.1.0.1", password: "real-password" })).status, 303);
+    });
+
+    async function serveLockedOut(auth) {
+      const base = await serveBehindTrustedProxy(auth);
+      for (let i = 0; i < 100; i++) {
+        await signIn(base, { address: `10.2.0.${i + 1}`, password: "nope" });
+      }
+      return base;
+    }
+
+    it("is still known when another cookie of the same name comes before or after it", async () => {
+      const auth = createEnvAuth({ AUTH_PASSWORD: "real-password" });
+      const known = cookieNamed(
+        await signIn(await serve(buildMiniEditor(auth)), { address: "10.1.0.1", password: "real-password" }),
+        "widgetizer_device",
+      );
+      const base = await serveLockedOut(auth);
+      for (const cookie of [`widgetizer_device=junk; ${known}`, `${known}; widgetizer_device=junk`]) {
+        assert.equal((await signIn(base, { address: "10.3.0.1", password: "real-password", cookie })).status, 303, cookie);
+      }
+    });
+
+    it("is a stranger again after the password changes", async () => {
+      // One AUTH_SECRET throughout, so only the password differs between the servers.
+      const env = (password) => ({ AUTH_PASSWORD: password, AUTH_SECRET: "shared-secret" });
+      const known = cookieNamed(
+        await signIn(await serve(buildMiniEditor(createEnvAuth(env("password-v1")))), {
+          address: "10.1.0.1",
+          password: "password-v1",
+        }),
+        "widgetizer_device",
+      );
+
+      const restarted = await serveLockedOut(createEnvAuth(env("password-v1")));
+      assert.equal((await signIn(restarted, { address: "10.3.0.1", password: "password-v1", cookie: known })).status, 303);
+
+      const changed = await serveLockedOut(createEnvAuth(env("password-v2")));
+      assert.equal((await signIn(changed, { address: "10.3.0.1", password: "password-v2", cookie: known })).status, 429);
+    });
+
+    it("is not recognised from a signed cookie made for something else", async () => {
+      const auth = createEnvAuth({ AUTH_PASSWORD: "real-password" });
+      const session = cookieNamed(
+        await signIn(await serve(buildMiniEditor(auth)), { address: "10.1.0.1", password: "real-password" }),
+        "widgetizer_session",
+      );
+      assert.ok(session);
+      // A session token, and a handoff token, which carries an id like a device token does.
+      const tokens = [session.slice(session.indexOf("=") + 1), auth.createViewerToken({ headers: { cookie: session } })];
+      const base = await serveLockedOut(auth);
+      for (const token of tokens) {
+        const cookie = `widgetizer_device=${token}`;
+        assert.equal((await signIn(base, { address: "10.3.0.1", password: "real-password", cookie })).status, 429);
+      }
+    });
+
+    it("does not count its wrong passwords toward the limit for everyone", async () => {
+      const auth = createEnvAuth({ AUTH_PASSWORD: "real-password" });
+      const base = await serveBehindTrustedProxy(auth);
+      // Ten known browsers, ten wrong passwords each: 100 failures, all from known browsers.
+      for (let b = 0; b < 10; b++) {
+        const known = cookieNamed(
+          await signIn(base, { address: `10.1.0.${b + 1}`, password: "real-password" }),
+          "widgetizer_device",
+        );
+        for (let i = 0; i < 10; i++) {
+          assert.equal((await signIn(base, { address: `10.1.0.${b + 1}`, password: "nope", cookie: known })).status, 401);
+        }
+      }
+      assert.equal((await signIn(base, { address: "10.3.0.1", password: "real-password" })).status, 303);
+    });
+  });
+
   it("rejects expired session cookies and sessions from a previous password", async () => {
     let clock = 1_700_000_000_000;
+    // One AUTH_SECRET throughout, so only the password differs between the servers.
     const auth1 = createEnvAuth(
-      { AUTH_PASSWORD: "password-v1", AUTH_SESSION_TTL_HOURS: "1" },
+      { AUTH_PASSWORD: "password-v1", AUTH_SECRET: "shared-secret", AUTH_SESSION_TTL_HOURS: "1" },
       { now: () => clock },
     );
     const base1 = await serve(buildMiniEditor(auth1));
@@ -306,8 +480,10 @@ describe("rate limiting, expiration, and credential rotation", () => {
     // Valid right after login
     assert.equal((await fetch(`${base1}/api/projects`, { headers: { cookie } })).status, 200);
 
-    // Changing password invalidates existing sessions
-    const auth2 = createEnvAuth({ AUTH_PASSWORD: "password-v2" }, { now: () => clock });
+    // A restart with the same password keeps it; changing the password ends it
+    const restarted = createEnvAuth({ AUTH_PASSWORD: "password-v1", AUTH_SECRET: "shared-secret" }, { now: () => clock });
+    assert.equal((await fetch(`${await serve(buildMiniEditor(restarted))}/api/projects`, { headers: { cookie } })).status, 200);
+    const auth2 = createEnvAuth({ AUTH_PASSWORD: "password-v2", AUTH_SECRET: "shared-secret" }, { now: () => clock });
     const base2 = await serve(buildMiniEditor(auth2));
     assert.equal((await fetch(`${base2}/api/projects`, { headers: { cookie } })).status, 401);
 
@@ -354,7 +530,7 @@ describe("export viewer single-login protection", () => {
   });
 
   it("exchanges a handoff token once, for a cookie that opens the viewer but not the editor", async () => {
-    const token = auth.createViewerToken();
+    const token = auth.createViewerToken({ headers: { cookie: await sessionCookie() } });
     const startUrl = `${viewerBase}${START_PATH}?to=${encodeURIComponent("/")}&auth=${encodeURIComponent(token)}`;
     const startRes = await fetch(startUrl);
     assert.equal(startRes.status, 200);
@@ -382,12 +558,33 @@ describe("export viewer single-login protection", () => {
     const restarted = await serve(
       createExportSiteApp({ getCurrent: () => ({ exportRoot: EXPORT_DIR, sitePath: "/" }), auth: afterRestart }),
     );
-    const token = before.createViewerToken();
+    const login = await fetch(`${await serve(buildMiniEditor(before))}/login`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "password=viewer-password",
+      redirect: "manual",
+    });
+    const token = before.createViewerToken({ headers: { cookie: cookieNamed(login, "widgetizer_session") } });
+    assert.ok(token);
     assert.equal((await fetch(`${restarted}${START_PATH}?to=%2F&auth=${encodeURIComponent(token)}`)).status, 401);
   });
 
+  async function sessionCookie() {
+    const loginRes = await fetch(`${editorBase}/login`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "password=viewer-password",
+      redirect: "manual",
+    });
+    return cookieNamed(loginRes, "widgetizer_session");
+  }
+
   it("signing out clears the viewer's cookie along with the session", async () => {
-    const res = await fetch(`${editorBase}/logout`, { method: "POST", redirect: "manual" });
+    const res = await fetch(`${editorBase}/logout`, {
+      method: "POST",
+      headers: { cookie: await sessionCookie() },
+      redirect: "manual",
+    });
     const cleared = res.headers.getSetCookie();
     assert.ok(cleared.some((c) => c.startsWith("widgetizer_session=;") && c.includes("Max-Age=0")));
     assert.ok(cleared.some((c) => c.startsWith("widgetizer_viewer=;") && c.includes("Max-Age=0")));
@@ -399,7 +596,11 @@ describe("export viewer single-login protection", () => {
     app.use(auth.createEditorMiddleware({ viewerBaseFor: () => "http://view.test:9" }));
     const editor = await serve(app);
 
-    const res = await fetch(`${editor}/logout`, { method: "POST", redirect: "manual" });
+    const res = await fetch(`${editor}/logout`, {
+      method: "POST",
+      headers: { cookie: await sessionCookie() },
+      redirect: "manual",
+    });
     const location = new URL(res.headers.get("location"));
     assert.equal(location.origin + location.pathname, `http://view.test:9${VIEWER_SIGN_OUT_PATH}`);
 
@@ -421,12 +622,65 @@ describe("export viewer single-login protection", () => {
     const badRes = await fetch(`${viewerBase}${START_PATH}?to=%2F&auth=not-a-valid-token`);
     assert.equal(badRes.status, 401);
 
-    const token = auth.createViewerToken();
+    const token = auth.createViewerToken({ headers: { cookie: await sessionCookie() } });
     clock += 61 * 1000; // past 60s handoff TTL
     const expiredRes = await fetch(
       `${viewerBase}${START_PATH}?to=%2F&auth=${encodeURIComponent(token)}`,
     );
     assert.equal(expiredRes.status, 401);
+  });
+
+  it("hands out no handoff token without a session", async () => {
+    assert.equal(auth.createViewerToken({ headers: {} }), null);
+    assert.equal(auth.createViewerToken({ headers: { cookie: "widgetizer_session=forged.token" } }), null);
+  });
+
+  it("ends the viewer's own cookie with the session that opened it", async () => {
+    const cookie = await sessionCookie();
+    const halfSession = 84 * 60 * 60 * 1000; // half the default 7 days
+    clock += halfSession;
+    const token = auth.createViewerToken({ headers: { cookie } });
+    const startRes = await fetch(`${viewerBase}${START_PATH}?to=%2F&auth=${encodeURIComponent(token)}`);
+    assert.equal(startRes.status, 200);
+    assert.match(startRes.headers.getSetCookie()[0], new RegExp(`Max-Age=${halfSession / 1000}(;|$)`));
+    const viewerCookie = cookieNamed(startRes, "widgetizer_viewer");
+    assert.equal((await fetch(`${viewerBase}/`, { headers: { cookie: viewerCookie } })).status, 200);
+
+    clock += halfSession;
+    assert.equal((await fetch(`${editorBase}/api/projects`, { headers: { cookie } })).status, 401);
+    assert.equal((await fetch(`${viewerBase}/`, { headers: { cookie: viewerCookie } })).status, 401);
+  });
+
+  it("refuses a handoff token once the session that asked for it has ended", async () => {
+    const shortAuth = createEnvAuth({ AUTH_PASSWORD: "pw", AUTH_SESSION_TTL_HOURS: "0.01" }, { now: () => clock });
+    const login = await fetch(`${await serve(buildMiniEditor(shortAuth))}/login`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "password=pw",
+      redirect: "manual",
+    });
+    const token = shortAuth.createViewerToken({ headers: { cookie: cookieNamed(login, "widgetizer_session") } });
+    const viewer = await serve(
+      createExportSiteApp({ getCurrent: () => ({ exportRoot: EXPORT_DIR, sitePath: "/" }), auth: shortAuth }),
+    );
+    clock += 37 * 1000; // the 36-second session has ended; the 60-second token has not
+    const res = await fetch(`${viewer}${START_PATH}?to=%2F&auth=${encodeURIComponent(token)}`);
+    assert.equal(res.status, 401);
+    assert.deepEqual(res.headers.getSetCookie(), []);
+  });
+
+  it("opens the viewer when another cookie of the same name comes before or after the real one", async () => {
+    const cookie = await sessionCookie();
+    for (const header of [`widgetizer_session=junk; ${cookie}`, `${cookie}; widgetizer_session=junk`]) {
+      assert.equal((await fetch(`${viewerBase}/`, { headers: { cookie: header } })).status, 200, header);
+      assert.equal((await fetch(`${editorBase}/api/projects`, { headers: { cookie: header } })).status, 200, header);
+    }
+
+    const token = auth.createViewerToken({ headers: { cookie } });
+    const viewerCookie = cookieNamed(await fetch(`${viewerBase}${START_PATH}?to=%2F&auth=${encodeURIComponent(token)}`), "widgetizer_viewer");
+    for (const header of [`widgetizer_viewer=junk; ${viewerCookie}`, `${viewerCookie}; widgetizer_viewer=junk`]) {
+      assert.equal((await fetch(`${viewerBase}/`, { headers: { cookie: header } })).status, 200, header);
+    }
   });
 });
 
