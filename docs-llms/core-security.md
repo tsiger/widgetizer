@@ -250,8 +250,26 @@ Prevents data from one project being shown, saved, previewed, or exported agains
 | `PORT` | Server port (default 3001) |
 | `VITE_API_URL` | Backend API base URL for the frontend |
 | `SERVER_URL` | Server's own base URL, printed at startup (defaults to `http://127.0.0.1:<port>`); preview URLs don't use it |
+| `AUTH_PASSWORD` | Turns the optional login on (see below); empty or unset means no login |
+| `AUTH_USERNAME` | Optional username for the login |
+| `AUTH_SECRET` | Optional base signing secret for login sessions |
+| `AUTH_SESSION_TTL_HOURS` | Login lifetime in hours (default 168) |
 
 Preview isolation variables are described in §13 above.
+
+### Optional Login (`AUTH_PASSWORD`)
+
+A single-user login for the self-hosted web/Docker server (`middleware/envAuth.js`, built by `createEnvAuth()` in `app/server-common.js` and passed to `createEditorApp({ auth })`). Off by default; the desktop app never enables it (`electron/server-bootstrap.js` passes `login: false`), and an embedding host brings its own authentication instead.
+
+- **Where it sits**: the first middleware after CORS and Helmet, so the API, theme assets, previews and the editor itself all need a session. `GET /health` stays open for the container health check. API requests without a session get `401` JSON; page requests are redirected to `/login?next=…`, and `next` only accepts a path on the same origin.
+- **Session**: a signed, stateless cookie (`widgetizer_session`, `HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS). The signing key mixes a base secret (`AUTH_SECRET`, else random bytes kept in `<DATA_ROOT>/auth-secret`) with the credentials, so changing the username or password ends every session and a cookie gives nothing to test password guesses against. Signing out removes the cookies from that browser only (the viewer's too; with a viewer on another host, signing out ends on the viewer's own sign-out page, `VIEWER_SIGN_OUT_PATH`, which clears its cookie).
+- **Guess limit**: 10 failed sign-ins per client address and 100 across all addresses, per 15 minutes. The per-address limit holds only behind a proxy that sets `X-Forwarded-For` (`trust proxy` reads the last address in it; the nginx example in `DOCKER.md` sets it). Without one a client can make the address up and only the second limit holds, so the startup log warns when `AUTH_PASSWORD` is shorter than 12 characters.
+- **Known browsers**: a successful sign-in also sets `widgetizer_device` (`Path=/login`, a year, renewed by each sign-in, signed with the same key, so a password change forgets every browser), which signing out keeps. A browser that sends it has a limit of its own (10 failures per 15 minutes) instead of the per-address and global ones, so strangers who use up the global limit cannot lock the owner out of the browsers they already use.
+- **Repeated cookie names**: a script on the same host (an exported site on the viewer's port) can add a cookie with one of these names on another path, so each check accepts the name when any of its values verifies, whatever the order.
+- **Signing out**: `POST /logout` acts only on a request with a valid session. The session cookie is `SameSite=Lax`, so a form another site submits arrives without it and signs nobody out.
+- **Export viewer**: the viewer accepts the session cookie (same host, other port) or its own `widgetizer_viewer` cookie, which the editor does not accept and which ends with the editor session that opened it. The view route hands a viewer on another host a 60-second, single-use token (tracked in memory, so a restart ends it; it carries the session's end) on the start page, which answers with `Referrer-Policy: no-referrer` so the exported site's scripts never see it. With login on and no usable viewer, the view route answers `503` instead of serving the export from the editor's origin.
+- **Editor**: `GET /api/auth/session` tells the OSS shell that login is on (it then shows **Sign out** in the Manage menu). A `401` from any API call shows a banner with a sign-in link that opens in a new tab, so unsaved work stays in the editor; the banner goes once the session check succeeds again (it runs when the tab regains focus).
+- **Not covered**: the Vite dev editor on another port (it calls the API cross-origin, without the cookie). Use the built editor to work with login on.
 
 ### Health Check
 

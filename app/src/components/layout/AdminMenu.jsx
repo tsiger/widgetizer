@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, FolderOpen, Palette, Pencil, Settings2 } from "lucide-react";
+import { ChevronDown, FolderOpen, LogOut, Palette, Pencil, Settings2 } from "lucide-react";
 import useThemeUpdateStore from "@widgetizer/editor-ui/stores/themeUpdateStore";
 import useProjectStore from "@widgetizer/editor-ui/stores/projectStore";
+import { getLoginSession, subscribeLoginSession, LOGOUT_URL } from "../../lib/loginSession";
 
 // Shell chrome injected into the editor's `topbarRight` slot. Reads the active
 // project from the store directly so it stays a self-sufficient slot node (no
@@ -16,6 +17,7 @@ export default function AdminMenu() {
   const activeProject = useProjectStore((state) => state.activeProject);
   const updateCount = useThemeUpdateStore((state) => state.updateCount);
   const fetchUpdateCount = useThemeUpdateStore((state) => state.fetchUpdateCount);
+  const { enabled: loginEnabled } = useSyncExternalStore(subscribeLoginSession, getLoginSession);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -122,6 +124,19 @@ export default function AdminMenu() {
             <Settings2 size={16} />
             <span>{t("navigation.appSettings")}</span>
           </Link>
+
+          {loginEnabled && (
+            <>
+              <div className="my-1 border-t border-slate-200" />
+              {/* A real form post: the server clears the cookie and moves on to the sign-in page. */}
+              <form method="post" action={LOGOUT_URL}>
+                <button type="submit" className={itemClass(false)}>
+                  <LogOut size={16} />
+                  <span>{t("navigation.signOut")}</span>
+                </button>
+              </form>
+            </>
+          )}
         </div>
       )}
     </div>

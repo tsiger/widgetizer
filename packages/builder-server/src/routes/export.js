@@ -109,13 +109,18 @@ function exportSitePath(exportRoot, projectId) {
 
 // With a ready export viewer the export is shown there, with "/" as its root;
 // otherwise (no viewer, not ready, no address) the file is served from this app.
+// Not when login is on: there the export's scripts would run on the signed-in
+// editor's own origin, so View needs the viewer.
 function viewExport(req, res) {
   try {
     const { exportDir } = req.params;
     const viewer = req.adapters?.exportViewer;
-    if (!exportDirBelongsToScope(req, exportDir) || !viewer?.isReady()) return serveExportFile(req, res);
-    const base = viewer.baseUrlFor(req);
-    if (!base) return serveExportFile(req, res);
+    if (!exportDirBelongsToScope(req, exportDir)) return serveExportFile(req, res);
+    const base = viewer?.isReady() ? viewer.baseUrlFor(req) : null;
+    if (!base) {
+      if (req.app?.locals?.envAuth) return sendViewerRequired(res);
+      return serveExportFile(req, res);
+    }
 
     const exportRoot = path.resolve(getPublishDir(), exportDir);
     const sitePath = exportSitePath(exportRoot, req.scope.projectId);
@@ -132,13 +137,29 @@ function viewExport(req, res) {
     const to = target.startsWith("//") ? `/.${target}` : target;
     // A page that navigates, not a 302: Safari ignores the start page's
     // Clear-Site-Data when it is reached through a redirect from another origin.
-    return sendNavigationPage(res, `${base}${START_PATH}?to=${encodeURIComponent(to)}`);
+    // When env auth is enabled, attach a short-lived handoff token so a viewer
+    // on a separate host (EXPORT_VIEWER_URL) unlocks without a second login.
+    const viewerToken = req.app?.locals?.envAuth?.createViewerToken?.(req);
+    const authParam = viewerToken ? `&auth=${encodeURIComponent(viewerToken)}` : "";
+    return sendNavigationPage(res, `${base}${START_PATH}?to=${encodeURIComponent(to)}${authParam}`);
   } catch (error) {
     console.error("Error opening export in the viewer:", error);
     if (!res.headersSent) {
       res.status(500).json({ error: "Failed to serve file", message: error.message });
     }
   }
+}
+
+function sendViewerRequired(res) {
+  res.setHeader("Cache-Control", "no-store");
+  res
+    .status(503)
+    .type("html")
+    .send(
+      '<!doctype html><html><head><meta charset="utf-8"><title>Export viewer unavailable</title></head>' +
+        "<body><p>The export viewer is not available. While login is on, exports open only in the viewer. " +
+        "Download the export instead, or turn the viewer on.</p></body></html>",
+    );
 }
 
 function serveExportFile(req, res) {

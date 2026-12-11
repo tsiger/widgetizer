@@ -98,6 +98,10 @@
       "archivedDiscardError": "Couldn't remove the content. Please try again."
     }
   },
+  "auth": {
+    "sessionExpired": "You have been signed out. Sign in again, then retry.",
+    "signInAgain": "Sign in (opens a new tab)"
+  },
   "navigation": {
     "admin": "Manage",
     "dashboard": "Dashboard",
@@ -113,7 +117,8 @@
     "tools": "Tools",
     "exportSite": "Export site",
     "general": "General",
-    "appSettings": "General settings"
+    "appSettings": "General settings",
+    "signOut": "Sign out"
   },
   "layout": {
     "toolbar": {

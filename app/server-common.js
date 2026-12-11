@@ -5,7 +5,8 @@
 // to import @widgetizer/adapters-local. builder-server must never depend on the
 // local adapters — that structural separation protects the OSS/hosted boundary.
 
-import { createEditorApp, createExportSiteApp, getDb, DATA_DIR } from "@widgetizer/builder-server";
+import { createEditorApp, createExportSiteApp, createEnvAuth, getDb, DATA_DIR } from "@widgetizer/builder-server";
+import path from "node:path";
 import { startViewerThenReady } from "./viewerStartup.js";
 import {
   LocalScopeResolver,
@@ -28,12 +29,16 @@ import {
  * env-derived DATA_DIR — so it is omitted rather than left as a trap. Tests
  * isolate by setting process.env.DATA_ROOT before importing.
  *
+ * @param {{ login?: boolean }} [options] - `login: false` keeps the optional
+ *   AUTH_PASSWORD login off whatever the environment says (the desktop app,
+ *   which serves one local user and must not pick the setting up by accident).
  * @returns {Promise<import('express').Express>}
  */
-export async function buildOssApp() {
+export async function buildOssApp({ login = true } = {}) {
   // getDb() opens (and migrates) the default on-disk database and returns the
   // singleton the controllers already use. The db-backed adapters share it.
   const db = getDb();
+  const auth = login ? createEnvAuth(process.env, { secretFile: path.join(DATA_DIR, "auth-secret") }) : null;
 
   const adapters = {
     scopeResolver: new LocalScopeResolver(db),
@@ -43,10 +48,12 @@ export async function buildOssApp() {
     publish: new LocalPublishAdapter({ dataRoot: DATA_DIR, db }),
     limits: new LocalLimitsAdapter(db),
     // Serves exports on their own origin; the view routes read it from here.
-    exportViewer: new LocalExportViewer({ createHandler: createExportSiteApp }),
+    exportViewer: new LocalExportViewer({
+      createHandler: (opts) => createExportSiteApp({ ...opts, auth }),
+    }),
   };
 
-  const app = await createEditorApp({ adapters });
+  const app = await createEditorApp({ adapters, auth });
   app.locals.exportViewer = adapters.exportViewer;
   return app;
 }
@@ -67,12 +74,13 @@ export async function buildOssApp() {
  *
  * @param {{
  *   defaultPort: number|string,
+ *   login?: boolean,
  *   onReady?: (port: number, viewer: { port: number, origins: string[] } | null) => void
  * }} options
  * @returns {Promise<import('http').Server>}
  */
-export async function startOssServer({ defaultPort, onReady } = {}) {
-  const app = await buildOssApp();
+export async function startOssServer({ defaultPort, onReady, login = true } = {}) {
+  const app = await buildOssApp({ login });
 
   // PORT=0 → OS assigns an ephemeral port at bind time. Otherwise use the
   // requested/default port.
@@ -93,6 +101,20 @@ export async function startOssServer({ defaultPort, onReady } = {}) {
 
     console.log(`Server is running on ${process.env.SERVER_URL}`);
     console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
+    if (app.locals.envAuth) {
+      console.log("Authentication: enabled (AUTH_PASSWORD)");
+      if (app.locals.envAuth.passwordIsShort) {
+        console.warn(
+          "Authentication: AUTH_PASSWORD is shorter than 12 characters. Anyone who can reach this server " +
+            "can try 100 passwords every 15 minutes; use a long random one.",
+        );
+      }
+      if (process.env.NODE_ENV !== "production") {
+        // The session cookie only reaches this server from pages it serves
+        // itself; the Vite dev editor on another port calls it cross-origin.
+        console.warn("Authentication: sign-in works for the built editor served here, not for the Vite dev editor.");
+      }
+    }
 
     // A viewer failure only logs and never stops the app; an onReady error is
     // fatal, as it is when thrown directly from this callback.
