@@ -3,6 +3,8 @@ import { useSortable } from "@dnd-kit/sortable";
 import { ChevronRight, ChevronDown, GripVertical, Plus, Trash2 } from "lucide-react";
 import { IconButton } from "../../ui/Button";
 import Tooltip from "../../ui/Tooltip";
+import { hrefFragment } from "@widgetizer/core/internalHref";
+import { changesOnlyFragment, linkOptionHref } from "../../../utils/linkValueResolver";
 import MenuCombobox from "./MenuCombobox";
 import { MENU_DEFAULT_LABEL_NEW_ITEM, MENU_DEFAULT_LABEL_NEW_CHILD } from "./utils/menuUtils";
 
@@ -76,6 +78,18 @@ const SortableItem = memo(function SortableItem({
     [onEdit, item],
   );
 
+  // The option a stable ref names; none when the page or item was deleted.
+  const refUuid = item.collectionItemUuid || item.pageUuid;
+  const refOption = useMemo(() => (refUuid ? pages.find((p) => p.value === refUuid) : undefined), [refUuid, pages]);
+  // Its current address, with the `#part` the stored link carries.
+  const refHref = refOption ? linkOptionHref(refOption, hrefFragment(item.link)) : "";
+
+  // What the combobox shows: the target's uuid (which it shows by name), or its address
+  // when the link goes to part of a page, as the name would hide the `#part`. With no
+  // stable ref, the link itself (a custom URL or anchor).
+  let resolvedLinkValue = item.link || "";
+  if (refUuid) resolvedLinkValue = refOption && hrefFragment(refHref) ? refHref : refOption?.value || "";
+
   const handleLinkChange = useCallback(
     (value) => {
       // Match the chosen value against a stable option (page or collection item).
@@ -94,7 +108,7 @@ const SortableItem = memo(function SortableItem({
           pageUuid: option.value,
           collectionType: undefined,
           collectionItemUuid: undefined,
-          link: `${option.slug}.html`,
+          link: linkOptionHref(option),
           label: isDefaultLabel ? option.label : item.label,
         });
       } else if (option?.isCollectionItem) {
@@ -104,9 +118,11 @@ const SortableItem = memo(function SortableItem({
           pageUuid: undefined,
           collectionType: option.collectionType,
           collectionItemUuid: option.value,
-          link: `${option.slugPrefix}/${option.slug}.html`,
+          link: linkOptionHref(option),
           label: isDefaultLabel ? option.label : item.label,
         });
+      } else if (refHref && changesOnlyFragment(value, refHref)) {
+        onEdit(item.id, { ...item, link: value });
       } else {
         // Custom URL - clear both stable refs (menu item updates are merged).
         onEdit(item.id, {
@@ -118,7 +134,7 @@ const SortableItem = memo(function SortableItem({
         });
       }
     },
-    [onEdit, item, pages],
+    [onEdit, item, pages, refHref],
   );
 
   // Get background color based on depth for visual hierarchy
@@ -147,22 +163,6 @@ const SortableItem = memo(function SortableItem({
         return "hover:bg-slate-50";
     }
   }, [depth]);
-
-  // Compute resolved value for the combobox - handles deleted pages/items
-  const resolvedLinkValue = useMemo(() => {
-    if (item.collectionItemUuid) {
-      // Stable collection-item ref - show it if the item still exists (#11).
-      const opt = pages.find((p) => p.value === item.collectionItemUuid);
-      return opt ? item.collectionItemUuid : "";
-    }
-    if (item.pageUuid) {
-      // Has pageUuid - check if page still exists
-      const page = pages.find((p) => p.value === item.pageUuid);
-      return page ? item.pageUuid : ""; // empty if the page was deleted
-    }
-    // No stable ref - use link directly (custom URL or anchor)
-    return item.link || "";
-  }, [item.pageUuid, item.collectionItemUuid, item.link, pages]);
 
   // Check if this item or any child has an open dropdown
   const hasActiveDropdown = useMemo(() => {

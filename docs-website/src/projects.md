@@ -93,7 +93,7 @@ Not sure? Leave it off. Your site works on any host with the setting off.
 
 Click a project's name on the **Projects** screen to open it. If it isn't the active project yet, it becomes the active one.
 
-To change a project's settings, open it first, then choose **Manage › Project details** at the top right. Project details always shows the active project.
+To change a project's settings, open it first, then choose **Manage › Project details** at the top right. Project details always shows the active project. On the **Projects** screen you can also open the active project's **actions menu** (⋮) and choose **Project details**.
 
 1. Choose **Manage › Project details**
 2. Update the fields you want to change, on any tab
@@ -179,6 +179,8 @@ Choose **"Download backup"** to save the project as a ZIP file, for safekeeping 
 Click **"Import Backup"** at the top of the Projects screen and select a backup ZIP file. The imported project opens straight away as the active project.
 
 A backup is checked before anything is created. One whose files are damaged is refused with a message naming the problem, and one that uses a newer backup format asks you to update Widgetizer first. Either way, no project is created and your backup file is untouched.
+
+A backup needs the theme it was made with. If that theme isn't installed, the dialog normally tells you which theme is missing as soon as you choose the file, before anything is uploaded. If it can't read the backup on your computer, the same check happens after the upload. Either way, install the theme, then import the backup again.
 
 # Theme Updates for Projects
 

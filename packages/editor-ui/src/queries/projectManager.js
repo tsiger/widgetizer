@@ -2,6 +2,10 @@ import { apiFetch, apiFetchJson, rethrowQueryError, throwApiError } from "../lib
 import { uploadFormData } from "../lib/uploadRequest";
 import { announceActiveProjectChange } from "../lib/activeProjectChannel.js";
 import { invalidateThemeLocale } from "../hooks/useThemeLocale";
+import { invalidateCollectionSchemas } from "../hooks/useCollections";
+import { invalidateLinkTargetsCache } from "../hooks/useLinkTargets";
+import useIconsStore from "../stores/iconsStore";
+import { invalidateMediaCache } from "./mediaManager";
 
 // ---------------------------------------------------------------------------
 // Lightweight cache for getAllProjects() — single entry, not project-keyed.
@@ -357,9 +361,27 @@ export async function applyThemeUpdate(projectId) {
     }, { fallbackMessage: "Failed to apply theme update" });
     // Theme updates change project metadata (themeVersion), so invalidate the list
     invalidateProjectsListCache();
-    if (result?.success) invalidateThemeLocale(projectId);
+    if (result?.success) forgetThemeDerivedData(projectId);
     return result;
   } catch (error) {
     rethrowQueryError(error, "Failed to apply theme update");
   }
+}
+
+/**
+ * Drop what the editor keeps from a project's theme, after a theme update was
+ * applied to it: the theme's labels, its collection types (mounted screens such
+ * as the sidebar read them again), the link targets (the update can add pages),
+ * its icons, and the media list, whose usage the update recounts (new pages and
+ * settings can use files). A shell that applies updates through its own request
+ * calls this on success. Theme settings are the shell's to drop, as only it
+ * knows whether the updated project is the one open.
+ * @param {string} projectId
+ */
+export function forgetThemeDerivedData(projectId) {
+  invalidateThemeLocale(projectId);
+  invalidateCollectionSchemas(projectId);
+  invalidateLinkTargetsCache(projectId);
+  useIconsStore.getState().clearCache(projectId);
+  invalidateMediaCache(projectId);
 }

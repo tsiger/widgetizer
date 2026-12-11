@@ -23,12 +23,13 @@ import { randomUUID } from "node:crypto";
 
 import { isSupportedSettingType } from "@widgetizer/core/config/settingTypes";
 import { prefixInternalHref } from "@widgetizer/core/linkPrefixer";
-import { pageHref, itemHref } from "@widgetizer/core/internalHref";
+import { pageHref, itemHref, hrefFragment } from "@widgetizer/core/internalHref";
 import { itemUrlAt } from "@widgetizer/core/publishedUrls";
 import { resolveRichtextMediaInSettings } from "@widgetizer/core/richtextMedia";
 import { resolveRichtextLinksInSettings } from "@widgetizer/core/richtextLinks";
 import { resolveMenuSettings } from "@widgetizer/render-engine";
 import { sanitizeSlug, generateUniqueSlug } from "../utils/slugHelpers.js";
+import { generateCopyName } from "../utils/namingHelpers.js";
 import {
   isReservedItemSlug,
   isReservedSlugPrefix,
@@ -1052,7 +1053,8 @@ export async function bulkDeleteCollectionItems(storage, scope, collectionType, 
 }
 
 /**
- * Duplicate an item: brand-new uuid, copy-suffixed unique slug and title, fresh
+ * Duplicate an item: brand-new uuid, numbered copy title, a unique slug built
+ * from that title (or from the source's slug, when the title gives none), fresh
  * timestamps, settings copied, inserted into `_order.json` right after the
  * source (Section 15). Returns null if the source does not exist.
  */
@@ -1064,17 +1066,23 @@ export async function duplicateCollectionItem(storage, scope, collectionType, so
   const source = await readJson(storage, scope, itemKey(collectionType, sourceSlug, lang));
   if (source == null) return null;
 
-  const newSlug = await generateUniqueSlug(
-    `${sourceSlug}-copy`,
-    (candidate) => storage.exists(scope, itemKey(collectionType, candidate, lang)),
-    { fallback: `${sourceSlug}-copy` },
-  );
-
   const settings = { ...(source.settings || {}) };
+  let slugBase = `${sourceSlug}-copy`;
   const titleSetting = (schema.settings || []).find((s) => s.usedAsTitle);
-  if (titleSetting && settings[titleSetting.id]) {
-    settings[titleSetting.id] = `${settings[titleSetting.id]} (Copy)`;
+  if (titleSetting && typeof settings[titleSetting.id] === "string" && settings[titleSetting.id]) {
+    // Numbered against this language's titles, as pages and menus are: a copy of a copy is "X (Copy 2)".
+    const loaded = await readCollectionItems(storage, scope, collectionType, lang);
+    const existingTitles = (loaded?.items ?? []).map((existing) => existing.settings?.[titleSetting.id]).filter((title) => typeof title === "string");
+    const copyTitle = generateCopyName(settings[titleSetting.id], existingTitles);
+    settings[titleSetting.id] = copyTitle;
+    // The address follows the title, unless the title is in letters a slug drops
+    // (Japanese, Hebrew): that would leave only the suffix, "copy".
+    if (!/^copy(-\d+)?$/.test(sanitizeSlug(copyTitle))) slugBase = copyTitle;
   }
+
+  const newSlug = await generateUniqueSlug(slugBase, (candidate) =>
+    storage.exists(scope, itemKey(collectionType, candidate, lang)),
+  );
 
   // A copy is a new item in its own translation group, not a translation of the source.
   const now = nowIso();
@@ -1205,7 +1213,7 @@ function resolveLink(
       return { href: "", text: "", target: "_self" }; // item deleted — clear the link
     }
     const itemOpts = { cleanUrls, outputPathPrefix, language: entry.language, defaultLanguage };
-    return { ...linkValue, href: itemHref(entry.slugPrefix, entry.slug, itemOpts) };
+    return { ...linkValue, href: itemHref(entry.slugPrefix, entry.slug, itemOpts) + hrefFragment(linkValue.href) };
   }
   if (!pageUuid) {
     // Custom URL — depth-prefix internal-looking hrefs, leave the rest as-is.
@@ -1215,10 +1223,8 @@ function resolveLink(
   if (!page) {
     return { href: "", text: "", target: "_self" }; // page deleted — clear the link
   }
-  return {
-    ...linkValue,
-    href: pageHref(page.slug, { cleanUrls, outputPathPrefix, language: page.language, defaultLanguage }),
-  };
+  const pageOpts = { cleanUrls, outputPathPrefix, language: page.language, defaultLanguage };
+  return { ...linkValue, href: pageHref(page.slug, pageOpts) + hrefFragment(linkValue.href) };
 }
 
 /**
@@ -1328,6 +1334,7 @@ export function prepareCollectionItemForRender(
       schema.settings,
       mediaBasePaths.imagePath,
       mediaBasePaths.filePath,
+      mediaBasePaths.publishedImageName,
     );
   }
   // Resolve stable internal-link refs in richtext anchors (data-page-uuid /

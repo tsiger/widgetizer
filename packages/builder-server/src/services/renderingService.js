@@ -64,7 +64,7 @@ function schemaHasLinkSetting(schema) {
  * @param {{ storage: object, scope: object, reader: { read: Function, sorted: Function } }} collectionDeps
  */
 function makeCollectionItemsLoaderFactory({ storage, scope, reader, languageContexts, defaultLanguage }) {
-  return ({ globals, imageBasePath, fileBasePath }) =>
+  return ({ globals, imageBasePath, fileBasePath, publishedImageName }) =>
     async (collectionType, options = {}) => {
       // A listing shows its own language's items (§9). The page being rendered
       // is the only thing that knows which that is, and the cache key carries it
@@ -129,6 +129,7 @@ function makeCollectionItemsLoaderFactory({ storage, scope, reader, languageCont
         const resolved = prepareCollectionItemForRender(item, schema, pagesByUuid, outputPathPrefix, menuDeps, {
           imagePath: imageBasePath,
           filePath: fileBasePath,
+          publishedImageName,
         });
         const url = schema?.hasItemPages
           ? itemHref(schema.slugPrefix, resolved.slug, {

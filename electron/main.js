@@ -5,8 +5,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isSafePreviewPath } from "./previewPath.js";
+import { openLogFile } from "./logFile.js";
 import { windowOpenTarget } from "./windowOpenPolicy.js";
 import { viewerOriginsFromEnv } from "./viewerOrigins.js";
+import { createCloseGuard } from "./closeGuard.js";
 
 // Constants
 const DEFAULT_PORT = "3001";
@@ -16,6 +18,22 @@ const DOCS_URL = "https://docs.widgetizer.org";
 // State
 let mainWindow = null;
 let previewWindow = null;
+
+// Asks before the main window closes, or the app quits, with unsaved edits.
+const closeGuard = createCloseGuard({
+  askPage: () => {
+    if (!mainWindow) return;
+    // The dialog is in the window: a minimized or hidden one would leave a quit
+    // that seems to do nothing.
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send("close-requested");
+  },
+  closeWindow: () => mainWindow?.close(),
+  quitApp: () => app.quit(),
+  log: (message) => log(message),
+});
 let serverProcess = null;
 let logFile = null;
 let serverReadyDeferred = null;
@@ -97,13 +115,7 @@ function initPaths() {
 function log(message) {
   const line = `[${new Date().toISOString()}] ${message}`;
   console.log(line);
-  if (logFile) {
-    try {
-      logFile.write(line + "\n");
-    } catch (err) {
-      console.error("Failed to write to log file:", err);
-    }
-  }
+  logFile?.write(line + "\n");
 }
 
 function getUpdaterOverrideUrl() {
@@ -140,7 +152,7 @@ function initLogging() {
   try {
     const logsPath = path.join(app.getPath("userData"), "logs");
     fs.mkdirSync(logsPath, { recursive: true });
-    logFile = fs.createWriteStream(path.join(logsPath, "widgetizer.log"), { flags: "a" });
+    logFile = openLogFile(path.join(logsPath, "widgetizer.log"));
     log("=".repeat(60));
     log(`Widgetizer starting at ${new Date().toISOString()}`);
     log(`Electron version: ${process.versions.electron}`);
@@ -357,8 +369,11 @@ function createWindow() {
 
   applyWindowOpenPolicy(mainWindow);
 
+  mainWindow.on("close", () => closeGuard.onClose());
+
   mainWindow.on("closed", () => {
     log("Main window closed");
+    closeGuard.onClosed();
     mainWindow = null;
   });
 
@@ -373,9 +388,26 @@ function createWindow() {
     log(`Page failed to load: ${errorDescription} (${errorCode}) - URL: ${validatedURL}`);
   });
 
-  // Handle unresponsive renderer — offer to wait or force-reload
-  mainWindow.on("unresponsive", () => {
+  // Handle unresponsive renderer — offer to wait or force-reload. Electron also
+  // reports a window as unresponsive a few seconds after a close the page kept
+  // open to ask about unsaved edits; a page that still runs code is not hung,
+  // and offering "Reload" there would throw the edits away.
+  mainWindow.on("unresponsive", async () => {
     log("Window became unresponsive");
+    const window = mainWindow;
+    const answers = await Promise.race([
+      window.webContents.executeJavaScript("true").then(
+        () => true,
+        () => false,
+      ),
+      new Promise((resolve) => setTimeout(() => resolve(false), 1000)),
+    ]);
+    if (answers) {
+      log("The page still answers — not offering to reload");
+      return;
+    }
+    if (!mainWindow || mainWindow !== window || window.isDestroyed()) return;
+    log("Offering to reload the unresponsive window");
     dialog
       .showMessageBox(mainWindow, {
         type: "warning",
@@ -400,6 +432,7 @@ function createWindow() {
   // Handle renderer process crash — reload or show error page
   mainWindow.webContents.on("render-process-gone", (event, details) => {
     log(`Renderer process gone: reason=${details.reason}, exitCode=${details.exitCode}`);
+    closeGuard.onPageGone();
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (details.reason === "clean-exit") return;
       showError(
@@ -411,16 +444,12 @@ function createWindow() {
     }
   });
 
-  // Don't let a stuck beforeunload handler prevent window close. Electron shows no
-  // leave-page prompt of its own, and this can't distinguish a hung page from the
-  // navigation guards' legitimate "unsaved changes" objection — so on desktop the
-  // window closes without asking and unsaved edits are discarded. The in-app
-  // guards only cover navigation inside the app. Whether the desktop app
-  // should warn on close instead is an open product question.
-  mainWindow.webContents.on("will-prevent-unload", (event) => {
-    log("Renderer attempted to prevent unload — allowing close");
-    event.preventDefault();
-  });
+  // The navigation guards object to unloading with unsaved edits. On a close or
+  // quit the page asks in the app's dialog; see closeGuard.js.
+  mainWindow.webContents.on("will-prevent-unload", (event) => closeGuard.onWillPreventUnload(event));
+  // A new document (a reload) has no dialog open; route changes inside the app
+  // are in-page navigations and do not count.
+  mainWindow.webContents.on("did-navigate", () => closeGuard.onPageGone());
 
   return mainWindow;
 }
@@ -819,6 +848,15 @@ function setupIpcHandlers() {
     }
   });
 
+  // Only the main window's page answers a close request.
+  const fromMainWindow = (event) => mainWindow && event.sender === mainWindow.webContents;
+  ipcMain.on("close-request-asking", (event) => {
+    if (fromMainWindow(event)) closeGuard.onAsking();
+  });
+  ipcMain.on("close-request-answer", (event, discard) => {
+    if (fromMainWindow(event)) closeGuard.onAnswer(discard === true);
+  });
+
   ipcMain.on("open-preview-window", (_event, previewPath) => {
     openPreviewWindow(previewPath).catch((err) => {
       log(`Failed to open preview window: ${err.message}`);
@@ -885,13 +923,18 @@ function setupAutoUpdater() {
 
   autoUpdater.on("error", (err) => {
     log(`Update error: ${err.message}`);
+    // A restart that failed leaves the app open: later closes must ask again.
+    closeGuard.revokeAllowClose();
   });
 
   ipcMain.on("download-update", () => {
     autoUpdater.downloadUpdate();
   });
 
+  // The page has already asked about unsaved edits (UpdateBanner), and the
+  // installer may close the app whatever the page answers now.
   ipcMain.on("install-update", () => {
+    closeGuard.allowClose();
     autoUpdater.quitAndInstall();
   });
 
@@ -959,6 +1002,13 @@ app.on("activate", () => {
 
 app.on("before-quit", () => {
   log("App before-quit event");
+  closeGuard.onBeforeQuit();
+});
+
+// Not before-quit: a window with unsaved edits can still cancel the quit then,
+// and the app must keep working when the user keeps editing.
+app.on("will-quit", () => {
+  log("App will-quit event");
   isQuitting = true;
   stopServer();
 });

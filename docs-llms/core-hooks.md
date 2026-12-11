@@ -95,7 +95,7 @@ App-level confirmation dialog. It is one surface per window, so the **shell** mo
 
 Use this when the asking code is not a component that renders (side-effect-only hooks like the navigation guards). Pages with a visible destructive action should keep using `useConfirmationAction`, which returns an element they render themselves.
 
-**Why it exists**: `window.confirm()` is unusable in the Electron build. On Windows the native dialog leaves the window believing it lost focus, so every input goes dead until the user alt-tabs away and back — an upstream bug reported since 2019 and still open. The canonical issue is [electron#31917](https://github.com/electron/electron/issues/31917) (the maintainers consolidated the duplicates into it in 2026-08 — [#41603](https://github.com/electron/electron/issues/41603) and [#19977](https://github.com/electron/electron/issues/19977) are closed as dupes); [#40212](https://github.com/electron/electron/issues/40212) is the formally confirmed variant. A candidate fix, [electron#50770](https://github.com/electron/electron/pull/50770), is open but unmerged and untested on Windows. Reproduced on Electron 40 / Windows 11 (not rechecked since the move to Electron 45), not on macOS. Whether or not that PR lands, never calling the native dialog is the only fix that does not depend on the user's Electron version. The guards' `beforeunload` layer is unchanged: in **web builds** it triggers the browser's own leave-page prompt on tab close/refresh (a browser dialog, not `window.confirm()`, and not affected by the Electron bug). In the **Electron build** it does nothing — Electron never shows a `beforeunload` prompt, and `electron/main.js` answers `will-prevent-unload` with `event.preventDefault()`, so the window closes without asking and unsaved changes are discarded. Whether desktop should warn on close is an open product question; today it deliberately does not.
+**Why it exists**: `window.confirm()` is unusable in the Electron build. On Windows the native dialog leaves the window believing it lost focus, so every input goes dead until the user alt-tabs away and back — an upstream bug reported since 2019 and still open. The canonical issue is [electron#31917](https://github.com/electron/electron/issues/31917) (the maintainers consolidated the duplicates into it in 2026-08 — [#41603](https://github.com/electron/electron/issues/41603) and [#19977](https://github.com/electron/electron/issues/19977) are closed as dupes); [#40212](https://github.com/electron/electron/issues/40212) is the formally confirmed variant. A candidate fix, [electron#50770](https://github.com/electron/electron/pull/50770), is open but unmerged and untested on Windows. Reproduced on Electron 40 / Windows 11 (not rechecked since the move to Electron 45), not on macOS. Whether or not that PR lands, never calling the native dialog is the only fix that does not depend on the user's Electron version. The guards' `beforeunload` layer is unchanged: in **web builds** it triggers the browser's own leave-page prompt on tab close/refresh (a browser dialog, not `window.confirm()`, and not affected by the Electron bug). In the **Electron build**, Electron shows no `beforeunload` prompt. The main process catches the objection on close or quit and has the page ask in this same in-app dialog ("Discard changes" / "Keep editing"); see `docs-llms/core-electron.md` (Error Handling).
 
 ## Navigation & Protection Hooks
 
@@ -186,7 +186,7 @@ function ProjectForm() {
 
 #### Key Features
 
-- **Layer 1 — Browser protection**: `beforeunload` handler blocks tab close / refresh / external URL changes while dirty (and `skipRef` is not set). **Web builds only** — Electron overrides it (see `useConfirm` above), so desktop closes without a prompt.
+- **Layer 1 — Browser protection**: `beforeunload` handler blocks tab close / refresh / external URL changes while dirty (and `skipRef` is not set). In the desktop app the same objection makes a close or quit ask in the in-app dialog (see `useConfirm` above).
 - **Layer 2 — Internal protection**: `useBlocker` blocks React Router navigation while dirty and the location is actually changing; awaits the app-level `useConfirm()` dialog and proceeds or resets accordingly. Because the prompt is async, the blocker simply stays `"blocked"` until the user answers.
 - **Bypass**: `skipRef.current === true` short-circuits both layers.
 
@@ -361,6 +361,12 @@ Loads the active project's collection schemas. Per-project module-level cache (1
 
 **Returns:** `{ schemas, loading, error, refetch }`. `refetch()` forces a fresh fetch, bypassing the cache.
 
+**Named export:**
+
+- `invalidateCollectionSchemas(projectId)` — drops the project's cached schemas when they changed outside the editor's own writes (a theme update replaces `collection-types/`). Every mounted `useCollections` of that project, the sidebar included, reads them again with one shared request, keeping the current schemas on screen until the answer arrives.
+
+Each hook applies only its latest read, so an older read answering late never replaces newer schemas on screen; switching projects or unmounting also stops an earlier read from updating that hook. A read that an invalidation or a manual `refetch()` superseded does not fill the cache either.
+
 ### `useCollectionItems` (`packages/editor-ui/src/hooks/useCollectionItems.js`)
 
 Loads the items of a single collection type. Unlike schemas, item lists are **not** cached across navigations — list pages mutate them frequently, so each mount fetches fresh.
@@ -431,7 +437,7 @@ The pure resolver `resolveThemeKey(str, locale)` is exported separately so it ca
 - 5-minute staleness window before re-fetching.
 - **Stale-while-revalidate**: when the cache expires, stale data keeps being served while the re-fetch runs in the background, preventing a flash of raw keys between expiry and fetch completion.
 - Single in-flight promise (tracked at module level) deduplicates concurrent fetches across instances.
-- **Refresh after a theme update**: `invalidateThemeLocale(projectId)` marks every language of that project stale and refetches wherever the hook is mounted, keeping the old labels until the new ones arrive; a per-project generation stops a fetch begun earlier from storing its older answer, and a failed reply never replaces cached labels. `projectManager.applyThemeUpdate` calls it after a successful update; an embedding app that applies updates through its own request should call it too.
+- **Refresh after a theme update**: `invalidateThemeLocale(projectId)` marks every language of that project stale and refetches wherever the hook is mounted, keeping the old labels until the new ones arrive; a per-project generation stops a fetch begun earlier from storing its older answer, and a failed reply never replaces cached labels. `projectManager.applyThemeUpdate` calls it after a successful update, through `forgetThemeDerivedData` (see [Theme Updates](theme-updates.md#what-an-update-clears)); an embedding app that applies updates through its own request calls `forgetThemeDerivedData` too.
 - **Developer-mode invalidation**: on first use the hook reads `/api/settings` once; if `developer.enabled` is true the cache is always treated as stale (`isStale()` returns true), so theme/locale edits show up without waiting out the TTL.
 - Backend endpoint: `GET /api/themes/project/:projectId/locales/:lang` (served by `themeController.js`).
 - Locale source: the project's copied `data/projects/<folder>/locales/`, merged server-side over the core widget locales in `packages/core/src/widgets/locales/` (the `themeController.js` `loadMergedLocale` / `CORE_WIDGET_LOCALES_DIR` path); requests for a missing language fall back to English.
