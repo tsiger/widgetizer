@@ -797,7 +797,7 @@ export async function listThemePresets(themeId) {
       (presetsData.presets || []).map(async (preset) => {
         let hasScreenshot = false;
         try {
-          await fs.access(path.join(sourceDir, "presets", preset.id, "screenshot.png"));
+          await fs.access(path.join(sourceDir, "presets", preset.id, "screenshot.webp"));
           hasScreenshot = true;
         } catch {
           // No preset screenshot
@@ -1363,18 +1363,18 @@ export async function uploadTheme(req, res) {
   // directories that make a theme functional in Widgetizer.
 
   const themeJsonEntryPath = `${themeFolderName}/theme.json`;
-  const screenshotEntryPath = `${themeFolderName}/screenshot.png`;
+  const screenshotEntryPath = `${themeFolderName}/screenshot.webp`;
 
   const themeJsonEntry = zip.getEntry(themeJsonEntryPath);
   const screenshotEntry = zip.getEntry(screenshotEntryPath);
 
-  // Required files: theme.json, screenshot.png, layout.liquid
+  // Required files: theme.json, screenshot.webp, layout.liquid
   if (!themeJsonEntry) {
     return res.status(400).json({ message: "Invalid theme: Missing 'theme.json' in the root directory." });
   }
 
   if (!screenshotEntry) {
-    return res.status(400).json({ message: "Invalid theme: Missing 'screenshot.png' in the root directory." });
+    return res.status(400).json({ message: "Invalid theme: Missing 'screenshot.webp' in the root directory." });
   }
 
   const layoutEntryPath = `${themeFolderName}/layout.liquid`;

@@ -25,7 +25,7 @@ Each finding names the file, severity, rule and explanation. Review findings aga
 
 What it checks:
 
-- **Package:** required files and folders, JSON object shapes, manifest fields and numeric version, PNG header/dimensions (1280 x 720 for the theme, 1024 x 1024 for presets), warnings for build tooling inside the theme. Image content and screenshot accuracy require visual inspection.
+- **Package:** required files and folders, JSON object shapes, manifest fields and numeric version, PNG header/dimensions (720 x 900 for the theme, 720 x 900 for presets), warnings for build tooling inside the theme. Image content and screenshot accuracy require visual inspection.
 - **Settings everywhere** (theme, widgets, blocks, collections): only real setting types and properties, unique ids, labels, option lists, and defaults whose shape matches the type, including font stacks and weights from the font catalog and icon names from `icons.json`.
 - **Reserved names:** settings the app reads by id (`favicon`, `date_format`, custom code, `use_bunny_fonts`) may sit in any group, but each id must appear only once across `settings.global`.
 - **Liquid:** LiquidJS parses the templates, including nested blocks and `{% liquid %}`, and rejects unknown tags/filters. Additional checks cover custom argument names, required arguments, literal snippets/assets, and foreign objects that were not assigned locally. Author-defined local variables are valid.

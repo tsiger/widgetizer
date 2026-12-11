@@ -42,7 +42,7 @@ A theme is organized as a directory with the following structure:
 /themes/my-theme/
 ├── theme.json              # Theme manifest and global settings schema
 ├── layout.liquid           # Main HTML layout template
-├── screenshot.png          # 1280x720 preview image for the theme
+├── screenshot.webp          # 720x900 preview image for the theme
 ├── widgets/                # Widget templates
 │   ├── basic-text/         # Each widget in its own folder
 │   │   ├── schema.json     # Widget configuration schema
@@ -78,7 +78,7 @@ A theme is organized as a directory with the following structure:
 │   ├── presets.json        # Preset registry (names, descriptions, default)
 │   ├── financial/
 │   │   ├── preset.json     # Settings overrides (colors, fonts, etc.)
-│   │   ├── screenshot.png  # Preset preview image (1024x1024, square)
+│   │   ├── screenshot.webp  # Preset preview image (720x900, square)
 │   │   ├── templates/      # Custom page templates
 │   │   │   ├── index.json
 │   │   │   └── global/
@@ -104,10 +104,10 @@ A theme is organized as a directory with the following structure:
 >
 > - `theme.json`: Parseable manifest with `name`, `version`, and `author`. The current version parser accepts three numeric components (`1.0.0`), not prerelease/build suffixes.
 > - `layout.liquid`: The main layout wrapper.
-> - `screenshot.png`: Present in the archive; the importer does not check its dimensions.
+> - `screenshot.webp`: Present in the archive; the importer does not check its dimensions.
 > - Entries under `widgets/`, `templates/`, and `assets/`. These prefix checks do not prove the entries contain valid widgets, pages, or assets.
 >
-> Supply a functioning widget, starter pages, referenced assets, and a real 1280x720 screenshot as the authoring baseline. Include `locales/en.json` for labels/visitor words and repository locale validation; ZIP upload itself does not require locales. Global setting groups need `global.<group>.name` locale entries for that validator, even when control labels are direct strings. Successful import is not a complete render/editor/export check.
+> Supply a functioning widget, starter pages, referenced assets, and a real 720x900 screenshot as the authoring baseline. Include `locales/en.json` for labels/visitor words and repository locale validation; ZIP upload itself does not require locales. Global setting groups need `global.<group>.name` locale entries for that validator, even when control labels are direct strings. Successful import is not a complete render/editor/export check.
 
 > **Note:** Each widget lives in its own subdirectory containing a `schema.json` (widget configuration) and `widget.liquid` (template). For comprehensive widget authoring guidance, see the [Widget Authoring Guide](theming-widgets.md).
 
@@ -2269,14 +2269,14 @@ Then add the corresponding tags in your `layout.liquid` where you want the conte
 
 Presets are named variants of a theme that can override **settings** (colors, fonts, etc.) and/or **demo content** (templates, menus, global widgets) while sharing the same theme codebase (layout, widgets, assets, snippets). Users pick a preset when creating a project; once created, the project is independent from the preset.
 
-An optional `presets/` directory at the theme root holds a `presets.json` registry plus one folder per preset. Each preset folder may contain a `preset.json` (a flat `setting_id → value` override map applied over `theme.json` defaults), an optional `screenshot.png`, optional `templates/` and `menus/` that fully replace the root ones, and optional `collections/` item data seeded into the new project. Content resolves with a per-preset → root fallback chain (`templates/`, `menus/`, `preset.json`, `screenshot.png`). Starter images ship either in `presets/<id>/media/` or in a theme-root `preset-media/<id>/` pool (images plus a `manifest.json`) and are registered in the new project's media library. The registry's `default` preset falls through to the root `templates/`/`menus/`/`theme.json` (no `presets/default/` directory needed), and themes without a `presets/` directory work unchanged.
+An optional `presets/` directory at the theme root holds a `presets.json` registry plus one folder per preset. Each preset folder may contain a `preset.json` (a flat `setting_id → value` override map applied over `theme.json` defaults), an optional `screenshot.webp`, optional `templates/` and `menus/` that fully replace the root ones, and optional `collections/` item data seeded into the new project. Content resolves with a per-preset → root fallback chain (`templates/`, `menus/`, `preset.json`, `screenshot.webp`). Starter images ship either in `presets/<id>/media/` or in a theme-root `preset-media/<id>/` pool (images plus a `manifest.json`) and are registered in the new project's media library. The registry's `default` preset falls through to the root `templates/`/`menus/`/`theme.json` (no `presets/default/` directory needed), and themes without a `presets/` directory work unchanged.
 
 ```
 presets/
   presets.json              # Registry: default + [{ id, name, description }]
   financial/
     preset.json             # Settings overrides (colors, fonts)
-    screenshot.png          # Preview shown in the preset selector (1024x1024, square)
+    screenshot.webp          # Preview shown in the preset selector (720x900, square)
     templates/              # Full custom page templates (+ global/)
     menus/                  # Custom navigation
 ```

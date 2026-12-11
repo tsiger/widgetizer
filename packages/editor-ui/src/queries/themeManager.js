@@ -119,7 +119,7 @@ export async function getAllThemes({ forceRefresh } = {}) {
  * @returns {string} The full URL to the theme screenshot
  */
 export function getThemeScreenshotUrl(themeId) {
-  return API_URL(`/themes/${themeId}/screenshot.png`);
+  return API_URL(`/themes/${themeId}/screenshot.webp`);
 }
 
 /**
@@ -380,7 +380,7 @@ export async function isThemeInstalled(themeId) {
  */
 export function getPresetScreenshotUrl(themeId, presetId, hasScreenshot) {
   if (hasScreenshot) {
-    return API_URL(`/themes/${themeId}/presets/${presetId}/screenshot.png`);
+    return API_URL(`/themes/${themeId}/presets/${presetId}/screenshot.webp`);
   }
-  return API_URL(`/themes/${themeId}/screenshot.png`);
+  return API_URL(`/themes/${themeId}/screenshot.webp`);
 }

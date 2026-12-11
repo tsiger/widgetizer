@@ -116,7 +116,7 @@ When a user applies your update, files are merged into their project as follows:
 | `snippets/` | Replaced |
 | `locales/` | Replaced (this is how new or corrected visitor words reach existing sites) |
 | `collection-types/` | Replaced (schemas/templates) |
-| `screenshot.png` | Replaced |
+| `screenshot.webp` | Replaced |
 | `theme.json` | Settings merged: user values preserved, new settings added, removed settings cleaned up |
 | `menus/` | New menus added, existing kept |
 | `templates/` | New templates become new pages; existing pages kept |
