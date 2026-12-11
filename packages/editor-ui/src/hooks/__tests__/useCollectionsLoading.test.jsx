@@ -11,13 +11,14 @@ const getCollectionSchemas = vi.fn();
 vi.mock("../../queries/collectionManager", () => ({ getCollectionSchemas: (...args) => getCollectionSchemas(...args) }));
 
 let useCollections;
+let invalidateCollectionSchemas;
 let useProjectStore;
 let pending;
 
 beforeEach(async () => {
   // The cache is module state; each test starts from a fresh module.
   vi.resetModules();
-  ({ default: useCollections } = await import("../useCollections.js"));
+  ({ default: useCollections, invalidateCollectionSchemas } = await import("../useCollections.js"));
   ({ default: useProjectStore } = await import("../../stores/projectStore"));
   pending = [];
   getCollectionSchemas.mockReset().mockImplementation(() => new Promise((resolve, reject) => pending.push({ resolve, reject })));
@@ -103,6 +104,74 @@ describe("useCollections", () => {
     act(() => useProjectStore.setState({ activeProject: null }));
     await act(async () => {});
     expect(view(result)).toEqual({ schemas: [], loading: false, error: null });
+  });
+
+  it("reads again when invalidated, keeping the current schemas on screen meanwhile", async () => {
+    const { result } = renderHook(() => useCollections());
+    await answerLast(NEWS);
+    act(() => invalidateCollectionSchemas("p1"));
+    expect(getCollectionSchemas).toHaveBeenCalledTimes(2);
+    expect(view(result)).toEqual({ schemas: NEWS, loading: false, error: null });
+    await answerLast(SERVICES);
+    expect(view(result)).toEqual({ schemas: SERVICES, loading: false, error: null });
+  });
+
+  it("makes one request for every mounted screen when invalidated", async () => {
+    const a = renderHook(() => useCollections());
+    const b = renderHook(() => useCollections());
+    await answerLast(NEWS);
+    act(() => invalidateCollectionSchemas("p1"));
+    expect(getCollectionSchemas).toHaveBeenCalledTimes(2);
+    await answerLast(SERVICES);
+    expect(a.result.current.schemas).toEqual(SERVICES);
+    expect(b.result.current.schemas).toEqual(SERVICES);
+  });
+
+  it("ignores another project's invalidation", async () => {
+    renderHook(() => useCollections());
+    await answerLast(NEWS);
+    act(() => invalidateCollectionSchemas("p2"));
+    expect(getCollectionSchemas).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets neither a read from before the invalidation win nor refill the cache", async () => {
+    const { result, unmount } = renderHook(() => useCollections());
+    act(() => invalidateCollectionSchemas("p1"));
+    const [before, after] = pending;
+    await act(async () => after.resolve(SERVICES));
+    await act(async () => before.resolve(NEWS));
+    expect(result.current.schemas).toEqual(SERVICES);
+    unmount();
+    const again = renderHook(() => useCollections());
+    await act(async () => {});
+    expect(again.result.current.schemas).toEqual(SERVICES);
+    expect(getCollectionSchemas).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let a manual read from before an invalidation replace the newer schemas", async () => {
+    const { result } = renderHook(() => useCollections());
+    await answerLast(NEWS);
+    let manual;
+    act(() => {
+      manual = result.current.refetch();
+    });
+    act(() => invalidateCollectionSchemas("p1"));
+    const [, manualRead, afterUpdate] = pending;
+    await act(async () => afterUpdate.resolve(SERVICES));
+    await act(async () => manualRead.reject(new Error("offline")));
+    await act(() => manual);
+    expect(view(result)).toEqual({ schemas: SERVICES, loading: false, error: null });
+  });
+
+  it("caches a project's schemas although another project was invalidated meanwhile", async () => {
+    const first = renderHook(() => useCollections());
+    act(() => invalidateCollectionSchemas("p2"));
+    await answerLast(NEWS);
+    first.unmount();
+    const again = renderHook(() => useCollections());
+    await act(async () => {});
+    expect(again.result.current.schemas).toEqual(NEWS);
+    expect(getCollectionSchemas).toHaveBeenCalledTimes(1);
   });
 
   it("shows a cached project's schemas again when switching back to it", async () => {

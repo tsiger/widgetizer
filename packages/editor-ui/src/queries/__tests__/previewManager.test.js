@@ -112,6 +112,22 @@ describe("updatePreview — theme settings in any group", () => {
     expect(messages.UPDATE_CUSTOM_CSS).toEqual({ constructor: "a{}" });
   });
 
+  it("previews each text value as the published page writes it", async () => {
+    const messages = await sent({
+      layout: [
+        { id: "gap", type: "text", outputAsCssVar: true, value: "16px; color: red" },
+        { id: "note", type: "text", outputAsCssVar: true, value: "hello /*" },
+        { id: "bracket", type: "text", outputAsCssVar: true, value: "calc(4px" },
+        { id: "quote", type: "text", outputAsCssVar: true, value: "it's" },
+        { id: "after", type: "text", outputAsCssVar: true, value: "calc(4px + 1px)" },
+      ],
+    });
+    expect(messages.UPDATE_CSS_VARIABLES).toEqual({
+      "--layout-gap": "16px color: red",
+      "--layout-after": "calc(4px + 1px)",
+    });
+  });
+
   it("reads style classes from any group", async () => {
     const messages = await sent({ look: [{ id: "corner_style", type: "select", value: "rounded" }] });
     expect(messages.UPDATE_STYLE_CLASSES).toEqual({ corner: "rounded" });

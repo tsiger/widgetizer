@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "fs-extra";
 import path from "node:path";
 import os from "node:os";
+import { renderPageLayout } from "@widgetizer/render-engine";
 import { applyThemeUpdateToDir } from "../services/themeUpdateService.js";
 
 async function makeFixture() {
@@ -257,6 +258,84 @@ test("applyThemeUpdateToDir: a failed swap leaves no enriched additions behind",
   assert.equal(await fs.pathExists(path.join(proj, "menus", "team.json")), false);
   assert.equal(await fs.pathExists(path.join(proj, "pages", "team.json")), false);
   assert.equal(await fs.readFile(themeJsonPath, "utf8"), original);
+});
+
+// The packaged app renders in production, where the engine keeps every snippet
+// it parsed and a publish reuses the icons it read. An update must not leave
+// either rendering the files the update replaced.
+async function makeRenderFixture() {
+  const { src, proj } = await makeFixture();
+  const layout = "{% render 'note' %}|{{ icons.star | raw }}";
+  for (const [dir, version] of [
+    [proj, "v1"],
+    [src, "v2"],
+  ]) {
+    await fs.outputFile(path.join(dir, "layout.liquid"), layout);
+    await fs.outputFile(path.join(dir, "snippets", "note.liquid"), `note ${version}`);
+    await fs.outputJson(path.join(dir, "assets", "icons.json"), { icons: { star: `star ${version}` } });
+  }
+  const root = path.dirname(proj);
+  const deps = {
+    projectId: `render-${path.basename(root)}`,
+    projectDir: proj,
+    coreWidgetsDir: path.join(root, "core-widgets"),
+    coreSnippetsDir: path.join(root, "core-snippets"),
+    getProjectData: () => null,
+    getMediaFiles: async () => ({ files: [] }),
+    listPages: async () => [],
+    sanitizeWidgetData: () => {},
+    preprocessThemeSettings: (raw) => raw,
+    buildRuntimeSiteIcons: () => ({}),
+  };
+  const publish = () => renderPageLayout(deps, { mainContent: "" }, { slug: "index" }, {}, "publish", {});
+  return { src, proj, publish };
+}
+
+async function inProduction(run) {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    await run();
+  } finally {
+    // Assigning undefined would store the string "undefined".
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+}
+
+test("applyThemeUpdateToDir: the next render uses the updated snippets and icons", async () => {
+  const { src, proj, publish } = await makeRenderFixture();
+  await inProduction(async () => {
+    assert.equal(await publish(), "note v1|star v1");
+    await applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj });
+    assert.equal(await publish(), "note v2|star v2");
+  });
+});
+
+test("applyThemeUpdateToDir: a render during a swap that is rolled back leaves nothing of the update cached", async () => {
+  const { src, proj, publish } = await makeRenderFixture();
+  // The menu addition is written after the snippets and icons are in place:
+  // render then, so the engine and icon cache hold the update's copies, and
+  // fail the write so the swap is undone.
+  const failing = path.join(proj, "menus", "footer.json");
+  const realOutputJson = fs.outputJson;
+  await inProduction(async () => {
+    let midSwap;
+    fs.outputJson = async (file, ...rest) => {
+      if (file === failing) {
+        midSwap = await publish();
+        throw new Error("disk full");
+      }
+      return realOutputJson(file, ...rest);
+    };
+    try {
+      await assert.rejects(applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj }), /left as it was/);
+    } finally {
+      fs.outputJson = realOutputJson;
+    }
+    assert.equal(midSwap, "note v2|star v2");
+    assert.equal(await publish(), "note v1|star v1");
+  });
 });
 
 test("applyThemeUpdateToDir: added globals and slug-less templates, moved and theme-supplied settings", async () => {

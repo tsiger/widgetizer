@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isSafePreviewPath } from "./previewPath.js";
+import { openLogFile } from "./logFile.js";
 import { windowOpenTarget } from "./windowOpenPolicy.js";
 import { viewerOriginsFromEnv } from "./viewerOrigins.js";
 import { createCloseGuard } from "./closeGuard.js";
@@ -114,13 +115,7 @@ function initPaths() {
 function log(message) {
   const line = `[${new Date().toISOString()}] ${message}`;
   console.log(line);
-  if (logFile) {
-    try {
-      logFile.write(line + "\n");
-    } catch (err) {
-      console.error("Failed to write to log file:", err);
-    }
-  }
+  logFile?.write(line + "\n");
 }
 
 function getUpdaterOverrideUrl() {
@@ -157,7 +152,7 @@ function initLogging() {
   try {
     const logsPath = path.join(app.getPath("userData"), "logs");
     fs.mkdirSync(logsPath, { recursive: true });
-    logFile = fs.createWriteStream(path.join(logsPath, "widgetizer.log"), { flags: "a" });
+    logFile = openLogFile(path.join(logsPath, "widgetizer.log"));
     log("=".repeat(60));
     log(`Widgetizer starting at ${new Date().toISOString()}`);
     log(`Electron version: ${process.versions.electron}`);

@@ -19,6 +19,10 @@ import { editorFetch } from "../lib/apiFetch";
  * @property {Function} clearCache - Clear cache for a specific project
  * @property {Function} clearAllCache - Clear all cached icons
  */
+// Bumped per project by clearCache. A fetch started before it may hold the old
+// icons, so it must not put them back.
+const generations = {}; // projectId -> number
+
 const useIconsStore = create((set, get) => ({
   /** @type {Object<string, IconsCache>} */
   iconsCache: {},
@@ -55,12 +59,15 @@ const useIconsStore = create((set, get) => ({
       error: { ...state.error, [projectId]: null },
     }));
 
+    const startedIn = generations[projectId] || 0;
+    const superseded = () => (generations[projectId] || 0) !== startedIn;
     try {
       const res = await editorFetch("/icons");
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = await res.json();
+      if (superseded()) return data;
 
       set((state) => ({
         iconsCache: {
@@ -73,6 +80,7 @@ const useIconsStore = create((set, get) => ({
       return data;
     } catch (err) {
       console.error(`Failed to fetch icons for project ${projectId}:`, err);
+      if (superseded()) return { icons: {} };
       set((state) => ({
         loading: { ...state.loading, [projectId]: false },
         error: { ...state.error, [projectId]: err.message },
@@ -92,14 +100,17 @@ const useIconsStore = create((set, get) => ({
   },
 
   /**
-   * Clear cached icons for a specific project.
+   * Clear cached icons for a specific project, e.g. after a theme update
+   * replaced its icon set. A fetch already running is dropped when it answers,
+   * so the next one reads the new set.
    * @param {string} projectId - The project ID to clear cache for
    */
   clearCache: (projectId) => {
+    generations[projectId] = (generations[projectId] || 0) + 1;
     set((state) => {
-       
       const { [projectId]: _, ...rest } = state.iconsCache;
-      return { iconsCache: rest };
+      const { [projectId]: __, ...stillLoading } = state.loading;
+      return { iconsCache: rest, loading: stillLoading };
     });
   },
 

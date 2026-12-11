@@ -361,6 +361,12 @@ Loads the active project's collection schemas. Per-project module-level cache (1
 
 **Returns:** `{ schemas, loading, error, refetch }`. `refetch()` forces a fresh fetch, bypassing the cache.
 
+**Named export:**
+
+- `invalidateCollectionSchemas(projectId)` — drops the project's cached schemas when they changed outside the editor's own writes (a theme update replaces `collection-types/`). Every mounted `useCollections` of that project, the sidebar included, reads them again with one shared request, keeping the current schemas on screen until the answer arrives.
+
+Each hook applies only its latest read, so an older read answering late never replaces newer schemas on screen; switching projects or unmounting also stops an earlier read from updating that hook. A read that an invalidation or a manual `refetch()` superseded does not fill the cache either.
+
 ### `useCollectionItems` (`packages/editor-ui/src/hooks/useCollectionItems.js`)
 
 Loads the items of a single collection type. Unlike schemas, item lists are **not** cached across navigations — list pages mutate them frequently, so each mount fetches fresh.
@@ -431,7 +437,7 @@ The pure resolver `resolveThemeKey(str, locale)` is exported separately so it ca
 - 5-minute staleness window before re-fetching.
 - **Stale-while-revalidate**: when the cache expires, stale data keeps being served while the re-fetch runs in the background, preventing a flash of raw keys between expiry and fetch completion.
 - Single in-flight promise (tracked at module level) deduplicates concurrent fetches across instances.
-- **Refresh after a theme update**: `invalidateThemeLocale(projectId)` marks every language of that project stale and refetches wherever the hook is mounted, keeping the old labels until the new ones arrive; a per-project generation stops a fetch begun earlier from storing its older answer, and a failed reply never replaces cached labels. `projectManager.applyThemeUpdate` calls it after a successful update; an embedding app that applies updates through its own request should call it too.
+- **Refresh after a theme update**: `invalidateThemeLocale(projectId)` marks every language of that project stale and refetches wherever the hook is mounted, keeping the old labels until the new ones arrive; a per-project generation stops a fetch begun earlier from storing its older answer, and a failed reply never replaces cached labels. `projectManager.applyThemeUpdate` calls it after a successful update, through `forgetThemeDerivedData` (see [Theme Updates](theme-updates.md#what-an-update-clears)); an embedding app that applies updates through its own request calls `forgetThemeDerivedData` too.
 - **Developer-mode invalidation**: on first use the hook reads `/api/settings` once; if `developer.enabled` is true the cache is always treated as stale (`isStale()` returns true), so theme/locale edits show up without waiting out the TTL.
 - Backend endpoint: `GET /api/themes/project/:projectId/locales/:lang` (served by `themeController.js`).
 - Locale source: the project's copied `data/projects/<folder>/locales/`, merged server-side over the core widget locales in `packages/core/src/widgets/locales/` (the `themeController.js` `loadMergedLocale` / `CORE_WIDGET_LOCALES_DIR` path); requests for a missing language fall back to English.
