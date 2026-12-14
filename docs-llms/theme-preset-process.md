@@ -178,7 +178,9 @@ npm run preset:sync -- --project <folder> --preset <preset-id> [--theme arch]  #
   runtime copy (`data/themes/<theme>/`). Without `--project` it is a one-shot
   mirror and exits — use this to publish a new preset/registry change to the
   project-creation picker. With `--project` it also mirrors shared theme files
-  (CSS, JS, widgets, fonts) into the project and keeps watching `themes/<theme>/`.
+  (CSS, JS, widgets, fonts) into the project and keeps watching the source unless
+  you pass `--once`. See [local theme sync](theming.md#local-theme-sync) for
+  `--source` and `--design-only`. These flags apply only to `theme:sync`.
   The project folder must already exist. It never writes the theme's `menus/`
   (nor `templates/`, `presets/`, `updates/`, `latest/`, `preset-media/`) into the
   project: menus are project content after creation, stamped with the uuids the

@@ -14,6 +14,21 @@ npm run validate:theme -- themes/my-theme
 
 The app-owned checker uses the runtime's LiquidJS configuration and current app definitions to check syntax, schemas, references, starter content and presets. Add `--json` for structured findings or `--strict` to fail on warnings too. It does not start the app or modify the theme. A clean result still needs editor, browser and export checks for the particular theme; see the skill's [validation reference](../skills/widgetizer-theme/references/validation.md) for coverage and limits.
 
+### Local theme sync
+
+Run from the OSS checkout. A separate theme repository can stay outside the bundled `themes/` directory.
+
+```bash
+npm run theme:sync -- --source ../my-theme
+npm run theme:sync -- --source ../my-theme --project demo --design-only --once
+```
+
+- `--source` accepts a relative or absolute theme directory containing `theme.json`. Its folder name becomes the installed theme ID unless you set `--theme <id>`. Without `--source`, the source is `themes/<id>` and the default ID is `arch`.
+- The first command installs into `data/themes/my-theme/` and exits. Use a clean theme folder for a full copy. Extra repository files may be copied too.
+- The second refreshes design files in the installed theme and existing `data/projects/demo/`. Omit `--once` to keep watching with `--project`. The initial copy overwrites matching files and leaves other files in place. The watcher also propagates deletions within its scope.
+- `--design-only` limits **both** destinations to `layout.liquid`, `assets/`, `widgets/`, `snippets/`, `locales/` and `collection-types/`. Use it after installation to preserve project settings in `theme.json`. Compile generated CSS separately.
+- A full project sync can overwrite `theme.json`. Project sync always skips starter templates, menus, pages, collections, uploads, presets, preset media, updates and latest snapshots. Apply content changes separately in the editor. Check the project's theme and local edits before syncing.
+
 ## 1. Introduction & Core Concepts
 
 ### What is a Theme?

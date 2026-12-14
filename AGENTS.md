@@ -18,7 +18,8 @@ npm run lint:all                   # Lint everything (eslint .)
 npm run electron:dev               # Full Electron dev mode
 npm run electron:build:mac         # Build Mac installer (signed)
 npm run electron:build:win         # Build Windows installer (signed, run on Windows)
-npm run theme:sync                 # Sync themes/ → project data
+npm run theme:sync                 # Install themes/arch into data/themes/arch
+npm run theme:sync -- --source ../my-theme --project demo --design-only --once  # Existing theme and project
 npm run preset:sync                # Sync theme presets
 npm run validate:theme -- themes/arch   # App-owned static theme checks (LiquidJS + Widgetizer rules)
 ```

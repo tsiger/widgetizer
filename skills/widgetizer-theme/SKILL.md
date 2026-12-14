@@ -80,6 +80,8 @@ Inside the Widgetizer repository:
 2. The author creates a project from the theme in the app.
 3. `npm run theme:sync -- --theme <theme-id> --project <project-folder>` then keeps that project in step with your edits while it runs. It leaves the project's pages and menus alone, so changes to `templates/` and `menus/` only show in a newly created project.
 
+For a separate checkout with an existing installed theme and test project, run `npm run theme:sync -- --source ../my-theme --project demo --design-only --once` from the OSS checkout. The theme ID defaults to the source folder name. Override it with `--theme <id>`. Omit `--once` to watch. Design-only sync skips the manifest, starter content and project settings. Full sync can overwrite project settings.
+
 Do not start or restart the app yourself unless the author asks; tell them what to run and what to look at. Never sync over a project that holds real content.
 
 Outside the repository, hand over the ZIP and the upload step.
