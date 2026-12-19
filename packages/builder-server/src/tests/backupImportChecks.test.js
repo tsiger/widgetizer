@@ -294,7 +294,7 @@ describe("a ZIP bomb", () => {
   it("is refused as a theme upload too, and nothing is installed", async () => {
     const zip = new AdmZip();
     zip.addFile("bomb-theme/theme.json", Buffer.from(JSON.stringify({ name: "Bomb", version: "1.0.0", author: "x" })));
-    zip.addFile("bomb-theme/screenshot.png", Buffer.from("png"));
+    zip.addFile("bomb-theme/screenshot.webp", Buffer.from("png"));
     zip.addFile("bomb-theme/layout.liquid", Buffer.from("<html></html>"));
     zip.addFile("bomb-theme/assets/padding.css", Buffer.alloc(30 * 1024 * 1024));
     zip.addFile("bomb-theme/templates/index.json", Buffer.from("{}"));

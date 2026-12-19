@@ -102,7 +102,7 @@ async function createTheme(version, opts = {}) {
     path.join(themeDir, "layout.liquid"),
     `<!DOCTYPE html><html><body>{{ main_content | raw }}</body></html>`,
   );
-  await fs.writeFile(path.join(themeDir, "screenshot.png"), "fake-screenshot");
+  await fs.writeFile(path.join(themeDir, "screenshot.webp"), "fake-screenshot");
   await fs.ensureDir(path.join(themeDir, "assets"));
   await fs.writeFile(path.join(themeDir, "assets", "base.css"), "body { margin: 0; }");
   await fs.ensureDir(path.join(themeDir, "widgets", "hero"));

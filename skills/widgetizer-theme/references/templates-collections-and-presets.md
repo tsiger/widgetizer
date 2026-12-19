@@ -169,7 +169,7 @@ Register variants in `presets/presets.json`:
 | Menus | Use the preset's entire `menus/` directory when present, otherwise root menus. No per-menu merge. |
 | Settings | Apply supplied ID overrides to matching global defaults. Missing file means no overrides; malformed JSON causes creation to fail. |
 | Collection item data | Seed optional `presets/<id>/collections/`; collection definitions remain theme-owned. |
-| Screenshot | `presets/<id>/screenshot.png` when present, otherwise the theme screenshot. A distinct preview is recommended. A square 1024 x 1024 PNG (unlike the theme's own 1280 x 720 screenshot); the app shows preset previews square and crops anything else. |
+| Screenshot | `presets/<id>/screenshot.webp` when present, otherwise the theme screenshot. A distinct preview is recommended. A square 720 x 900 PNG (unlike the theme's own 720 x 900 screenshot); the app shows preset previews square and crops anything else. |
 | Starter images | `presets/<id>/media/`, then matching seed-root `preset-media/<id>/`, then effective theme-root `preset-media/<id>/`. |
 
 Presets do not replace widgets, layout, CSS, snippets, locales, or collection definitions. Use settings and content to express variants. A full multipage preset and a particular number of variants are product choices, not package validity requirements.

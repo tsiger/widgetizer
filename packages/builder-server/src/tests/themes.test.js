@@ -148,6 +148,7 @@ function buildThemeZip(themeName, opts = {}) {
     description = "A test theme",
     name = themeName,
     includeScreenshot = true,
+    screenshotName = "screenshot.webp",
     includeLayout = true,
     includeAssets = true,
     includeTemplates = true,
@@ -163,9 +164,9 @@ function buildThemeZip(themeName, opts = {}) {
   const themeJson = themeJsonOverride || { name, version, author, description };
   zip.addFile(`${themeName}/theme.json`, Buffer.from(JSON.stringify(themeJson, null, 2)));
 
-  // screenshot.png
+  // screenshot
   if (includeScreenshot) {
-    zip.addFile(`${themeName}/screenshot.png`, Buffer.from("fake-png-data"));
+    zip.addFile(`${themeName}/${screenshotName}`, Buffer.from("fake-image-data"));
   }
 
   // layout.liquid
@@ -292,7 +293,7 @@ async function createThemeOnDisk(themeId, opts = {}) {
   await fs.outputFile(getThemeJsonPath(themeId), JSON.stringify({ name, version, author, description: "Disk theme" }));
 
   // screenshot, layout
-  await fs.writeFile(path.join(themeDir, "screenshot.png"), "png");
+  await fs.writeFile(path.join(themeDir, "screenshot.webp"), "png");
   await fs.writeFile(path.join(themeDir, "layout.liquid"), "<html></html>");
 
   // assets, templates
@@ -892,7 +893,7 @@ describe("uploadTheme validation", () => {
   it("returns 400 when theme.json is missing", async () => {
     // buildThemeZip always adds theme.json, so build manually:
     const zip = new AdmZip.default();
-    zip.addFile("my-theme/screenshot.png", Buffer.from("png"));
+    zip.addFile("my-theme/screenshot.webp", Buffer.from("png"));
     zip.addFile("my-theme/layout.liquid", Buffer.from("<html></html>"));
     zip.addFile("my-theme/assets/style.css", Buffer.from("body{}"));
     zip.addFile("my-theme/templates/home.json", Buffer.from("{}"));
@@ -905,11 +906,19 @@ describe("uploadTheme validation", () => {
     assert.ok(res._json.message.includes("theme.json"));
   });
 
-  it("returns 400 when screenshot.png is missing", async () => {
+  it("returns 400 when there is no screenshot", async () => {
     const buffer = buildThemeZip("no-screenshot", { includeScreenshot: false });
     const res = await callController(uploadTheme, { file: buffer });
     assert.equal(res._status, 400);
-    assert.ok(res._json.message.includes("screenshot.png"));
+    assert.ok(res._json.message.includes("screenshot.webp"));
+  });
+
+  it("accepts an older theme whose screenshot is a png", async () => {
+    const buffer = buildThemeZip("png-theme", { screenshotName: "screenshot.png" });
+    const res = await callController(uploadTheme, { file: buffer });
+    assert.equal(res._status, 201);
+    assert.ok(await fs.pathExists(path.join(getThemeDir("png-theme"), "screenshot.png")));
+    await fs.remove(getThemeDir("png-theme"));
   });
 
   it("returns 400 when layout.liquid is missing", async () => {
@@ -943,7 +952,7 @@ describe("uploadTheme validation", () => {
   it("returns 400 when theme.json has invalid JSON", async () => {
     const zip = new AdmZip.default();
     zip.addFile("bad-json-theme/theme.json", Buffer.from("{ broken JSON!!!"));
-    zip.addFile("bad-json-theme/screenshot.png", Buffer.from("png"));
+    zip.addFile("bad-json-theme/screenshot.webp", Buffer.from("png"));
     zip.addFile("bad-json-theme/layout.liquid", Buffer.from("<html></html>"));
     zip.addFile("bad-json-theme/assets/s.css", Buffer.from(""));
     zip.addFile("bad-json-theme/templates/h.json", Buffer.from("{}"));
@@ -1144,7 +1153,7 @@ describe("uploadTheme update validation", () => {
     const zip = new AdmZip.default();
     const n = "upd-bad-ver";
     zip.addFile(`${n}/theme.json`, Buffer.from(JSON.stringify({ name: n, version: "1.0.0", author: "a" })));
-    zip.addFile(`${n}/screenshot.png`, Buffer.from("png"));
+    zip.addFile(`${n}/screenshot.webp`, Buffer.from("png"));
     zip.addFile(`${n}/layout.liquid`, Buffer.from("<html></html>"));
     zip.addFile(`${n}/assets/s.css`, Buffer.from(""));
     zip.addFile(`${n}/templates/h.json`, Buffer.from("{}"));
@@ -1160,7 +1169,7 @@ describe("uploadTheme update validation", () => {
     const zip = new AdmZip.default();
     const n = "upd-no-json";
     zip.addFile(`${n}/theme.json`, Buffer.from(JSON.stringify({ name: n, version: "1.0.0", author: "a" })));
-    zip.addFile(`${n}/screenshot.png`, Buffer.from("png"));
+    zip.addFile(`${n}/screenshot.webp`, Buffer.from("png"));
     zip.addFile(`${n}/layout.liquid`, Buffer.from("<html></html>"));
     zip.addFile(`${n}/assets/s.css`, Buffer.from(""));
     zip.addFile(`${n}/templates/h.json`, Buffer.from("{}"));
@@ -1220,7 +1229,7 @@ describe("uploadTheme — new theme", () => {
 
     const themeDir = getThemeDir("fresh-theme");
     assert.ok(await fs.pathExists(path.join(themeDir, "theme.json")));
-    assert.ok(await fs.pathExists(path.join(themeDir, "screenshot.png")));
+    assert.ok(await fs.pathExists(path.join(themeDir, "screenshot.webp")));
     assert.ok(await fs.pathExists(path.join(themeDir, "layout.liquid")));
     assert.ok(await fs.pathExists(path.join(themeDir, "assets")));
     assert.ok(await fs.pathExists(path.join(themeDir, "templates")));
@@ -1612,13 +1621,15 @@ describe("getThemePresets", () => {
         presets: [
           { id: "default", name: "Default", description: "Base style" },
           { id: "dark", name: "Dark Mode", description: "Dark theme" },
+          { id: "old", name: "Old", description: "Its screenshot is still a png" },
         ],
       }),
     );
+    await fs.outputFile(path.join(presetsDir, "old", "screenshot.png"), "fake-png");
     // Add screenshot for dark preset
     const darkDir = path.join(presetsDir, "dark");
     await fs.ensureDir(darkDir);
-    await fs.writeFile(path.join(darkDir, "screenshot.png"), "fake-png");
+    await fs.writeFile(path.join(darkDir, "screenshot.webp"), "fake-png");
   });
 
   after(async () => {
@@ -1629,10 +1640,12 @@ describe("getThemePresets", () => {
     const res = await callController(getThemePresets, { params: { id: PRESET_EP_THEME } });
     assert.equal(res._status, 200);
     assert.equal(res._json.default, "default");
-    assert.equal(res._json.presets.length, 2);
+    assert.equal(res._json.presets.length, 3);
 
     const defaultPreset = res._json.presets.find((p) => p.id === "default");
     assert.ok(defaultPreset.isDefault);
+    assert.equal(defaultPreset.hasScreenshot, false);
+    assert.ok(res._json.presets.find((p) => p.id === "old").hasScreenshot);
 
     const darkPreset = res._json.presets.find((p) => p.id === "dark");
     assert.ok(!darkPreset.isDefault);

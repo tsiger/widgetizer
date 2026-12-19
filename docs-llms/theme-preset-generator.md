@@ -355,7 +355,7 @@ Create:
 ```text
 themes/arch/presets/{preset-id}/
   preset.json
-  screenshot.png
+  screenshot.webp
   templates/
     index.json
     about.json
@@ -754,11 +754,11 @@ Pick dimensions by **the widget that will render the image**, not by what "looks
 | `banner` full-width hero background | 1920×1080 | 16:9 | Hits the `large` variant cap; hero spans the full viewport |
 | `banner` small/medium opener | 1600×900 | 16:9 | Smaller than hero; still fullwidth |
 | `card-grid` card (aspect_ratio `4 / 3`) | 1024×768 | 4:3 | Card renders at ~300–500px wide; `small`/`medium` variant served |
-| `card-grid` card (aspect_ratio `1 / 1`) | 1024×1024 | 1:1 | Same card footprint |
+| `card-grid` card (aspect_ratio `1 / 1`) | 720×900 | 1:1 | Same card footprint |
 | `card-grid` card (aspect_ratio `16 / 9`) | 1024×576 | 16:9 |  |
 | `image-text` widget image | 1024×1280 | 4:5 | Renders at ~half-container width; portrait reads best |
 | `profile-grid` photo (aspect_ratio `3 / 4`) | 960×1280 | 3:4 | Multi-column grid; `medium` variant max |
-| `profile-grid` photo (aspect_ratio `1 / 1`) | 1024×1024 | 1:1 |  |
+| `profile-grid` photo (aspect_ratio `1 / 1`) | 720×900 | 1:1 |  |
 | `team-highlight` feature photo | 1280×1600 | 4:5 | Larger than profile-grid; single-feature layout |
 | `steps` / `resource-list` item image | 1024×768 | 4:3 | Small inline visual |
 | `gallery` / `masonry-gallery` item | 1280×960 or 1280×1600 | 4:3 or 3:4 | Gallery-led; slightly larger than cards is OK |
@@ -989,7 +989,7 @@ For every preset, deliver:
 - `docs-llms/preset-plans/{preset-id}-images.json`
 - `docs-llms/preset-plans/{preset-id}-images-usage.md`
 - `themes/arch/presets/{preset-id}/preset.json`
-- `themes/arch/presets/{preset-id}/screenshot.png`
+- `themes/arch/presets/{preset-id}/screenshot.webp`
 - `themes/arch/presets/{preset-id}/templates/...`
 - `themes/arch/presets/{preset-id}/menus/...`
 - registry update in `themes/arch/presets/presets.json`

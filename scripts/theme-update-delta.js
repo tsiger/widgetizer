@@ -20,6 +20,9 @@ const EXCLUDED_TOP_LEVEL = new Set(["updates", "latest", "preset-media"]);
 const EXCLUDED_FILES = new Set([".theme-package.json"]);
 const DELETION_DIRS = new Set(["assets", "widgets", "snippets", "locales", "collection-types"]);
 const DELETION_FILES = new Set(["layout.liquid"]);
+// The old screenshot format. Without a marker, an updated theme keeps every png
+// beside the webp that replaced it.
+const DELETION_SCREENSHOT = /^(presets\/[^/]+\/)?screenshot\.png$/;
 const COPY_STATUSES = new Set(["A", "M", "T"]);
 
 function usage() {
@@ -196,7 +199,7 @@ export function isExcludedRelPath(relPath) {
 
 export function isDeletionEligible(relPath) {
   const parts = relPath.split("/");
-  return DELETION_FILES.has(relPath) || DELETION_DIRS.has(parts[0]);
+  return DELETION_FILES.has(relPath) || DELETION_DIRS.has(parts[0]) || DELETION_SCREENSHOT.test(relPath);
 }
 
 export function parseDiffNameStatus(output, themeGitPath) {

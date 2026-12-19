@@ -197,22 +197,22 @@ npm run preset:sync -- --project <folder> --preset <preset-id> [--theme arch]  #
 
 ## Step 7: Create Screenshot
 
-Preset screenshots are **1024x1024** (square) and stored at:
+Preset screenshots are **720x900** (square) and stored at:
 
 ```
-themes/arch/presets/<preset-id>/screenshot.png
+themes/arch/presets/<preset-id>/screenshot.webp
 ```
 
-1. Capture or create the screenshot at 1024x1024.
+1. Capture or create the screenshot at 720x900.
 2. Place it in the preset folder.
 3. It is served via static file serving at
-   `/themes/arch/presets/<preset-id>/screenshot.png`.
+   `/themes/arch/presets/<preset-id>/screenshot.webp`.
 
 The UI displays these with `aspect-square object-cover` in both the Themes page
 and the project creation form, so an image of any other shape is cropped to a
-square around its centre. A theme's own root `screenshot.png` is different:
-landscape, 1280x720. Until a real preview exists, the blank theme-root
-screenshot (`themes/arch/screenshot.png`) may be used as a placeholder — see
+square around its centre. A theme's own root `screenshot.webp` is different:
+landscape, 720x900. Until a real preview exists, the blank theme-root
+screenshot (`themes/arch/screenshot.webp`) may be used as a placeholder — see
 the screenshot exception in [theme-preset-file-format.md](theme-preset-file-format.md).
 
 ---
@@ -283,6 +283,6 @@ their industries and live-demo URLs live in its `presets/presets.json` (for Arch
 [theme-preset-file-format.md](theme-preset-file-format.md).
 
 When finishing a preset, the load-bearing steps are: pack media (`npm run
-preset:media`), set the `screenshot.png`, register/update the `presets.json`
+preset:media`), set the `screenshot.webp`, register/update the `presets.json`
 entry (with `liveDemo`), sync to runtime (`npm run theme:sync` / `preset:sync`),
 and deploy the demo to `demos.widgetizer.org/<preset-id>/`.

@@ -16,7 +16,7 @@ For Arch preset generation, every non-default preset should include:
 ```
 themes/arch/presets/{preset-id}/
   preset.json                  # Theme settings overrides
-  screenshot.png               # Preset preview image, 1024x1024
+  screenshot.webp               # Preset preview image, 720x900
   templates/
     index.json                 # Homepage
     about.json                 # One file per page
@@ -74,13 +74,13 @@ If a preset has no collections, omit `collections/`. During initial generation â
 
 ### Screenshot exception
 
-During generation, agents may reuse the root blank screenshot (`themes/arch/screenshot.png`) as a temporary placeholder.
+During generation, agents may reuse the root blank screenshot (`themes/arch/screenshot.webp`) as a temporary placeholder.
 
 If no custom screenshot is being created yet:
 
-- copy `themes/arch/screenshot.png` into the preset as `screenshot.png`
+- copy `themes/arch/screenshot.webp` into the preset as `screenshot.webp`
 - do not block preset creation on final screenshot production
-- do not omit `screenshot.png`; use the blank placeholder until a real preview is created
+- do not omit `screenshot.webp`; use the blank placeholder until a real preview is created
 
 The screenshot can be replaced later with a real preset preview.
 
