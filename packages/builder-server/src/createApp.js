@@ -71,6 +71,8 @@ function mountEditorApiRoutes(app, { adapters, plugins } = {}) {
   // per request (getThemeSourceDir caches, and invalidates on update) and
   // delegate to a per-dir static handler with the theme segment stripped.
   const themeStaticByDir = new Map();
+  // A theme installed before screenshots moved to webp has a screenshot.png.
+  const screenshotUrl = /^((?:\/presets\/[^/?]+)?\/screenshot)\.webp(?=\?|$)/;
   app.use("/themes", async (req, res, next) => {
     const themeId = req.path.split("/")[1];
     // Strict allowlist: also keeps ".." out of the path we resolve.
@@ -89,10 +91,16 @@ function mountEditorApiRoutes(app, { adapters, plugins } = {}) {
     // Strip the theme segment for the per-dir handler; restore on miss so the
     // rest of the chain (root fallback, SPA catch-all) sees the original URL.
     const originalUrl = req.url;
-    req.url = req.url.slice(`/${themeId}`.length) || "/";
-    handler(req, res, (err) => {
+    const assetUrl = req.url.slice(`/${themeId}`.length) || "/";
+    const miss = (err) => {
       req.url = originalUrl;
       next(err);
+    };
+    req.url = assetUrl;
+    handler(req, res, (err) => {
+      if (err || !screenshotUrl.test(assetUrl)) return miss(err);
+      req.url = assetUrl.replace(screenshotUrl, "$1.png");
+      handler(req, res, miss);
     });
   });
   // Fallback for ids the allowlist rejects: previous root-static behavior.

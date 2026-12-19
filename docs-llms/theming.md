@@ -104,7 +104,7 @@ A theme is organized as a directory with the following structure:
 >
 > - `theme.json`: Parseable manifest with `name`, `version`, and `author`. The current version parser accepts three numeric components (`1.0.0`), not prerelease/build suffixes.
 > - `layout.liquid`: The main layout wrapper.
-> - `screenshot.webp`: Present in the archive; the importer does not check its dimensions.
+> - `screenshot.webp`: Present in the archive; the importer does not check its dimensions. A `screenshot.png` from an older theme is accepted too.
 > - Entries under `widgets/`, `templates/`, and `assets/`. These prefix checks do not prove the entries contain valid widgets, pages, or assets.
 >
 > Supply a functioning widget, starter pages, referenced assets, and a real 720x900 screenshot as the authoring baseline. Include `locales/en.json` for labels/visitor words and repository locale validation; ZIP upload itself does not require locales. Global setting groups need `global.<group>.name` locale entries for that validator, even when control labels are direct strings. Successful import is not a complete render/editor/export check.

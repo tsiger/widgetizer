@@ -149,6 +149,7 @@ function buildThemeZip(themeName, opts = {}) {
     description = "A test theme",
     name = themeName,
     includeScreenshot = true,
+    screenshotName = "screenshot.webp",
     includeLayout = true,
     includeAssets = true,
     includeTemplates = true,
@@ -164,9 +165,9 @@ function buildThemeZip(themeName, opts = {}) {
   const themeJson = themeJsonOverride || { name, version, author, description };
   zip.addFile(`${themeName}/theme.json`, Buffer.from(JSON.stringify(themeJson, null, 2)));
 
-  // screenshot.webp
+  // screenshot
   if (includeScreenshot) {
-    zip.addFile(`${themeName}/screenshot.webp`, Buffer.from("fake-png-data"));
+    zip.addFile(`${themeName}/${screenshotName}`, Buffer.from("fake-image-data"));
   }
 
   // layout.liquid
@@ -906,11 +907,19 @@ describe("uploadTheme validation", () => {
     assert.ok(res._json.message.includes("theme.json"));
   });
 
-  it("returns 400 when screenshot.webp is missing", async () => {
+  it("returns 400 when there is no screenshot", async () => {
     const buffer = buildThemeZip("no-screenshot", { includeScreenshot: false });
     const res = await callController(uploadTheme, { file: buffer });
     assert.equal(res._status, 400);
     assert.ok(res._json.message.includes("screenshot.webp"));
+  });
+
+  it("accepts an older theme whose screenshot is a png", async () => {
+    const buffer = buildThemeZip("png-theme", { screenshotName: "screenshot.png" });
+    const res = await callController(uploadTheme, { file: buffer });
+    assert.equal(res._status, 201);
+    assert.ok(await fs.pathExists(path.join(getThemeDir("png-theme"), "screenshot.png")));
+    await fs.remove(getThemeDir("png-theme"));
   });
 
   it("returns 400 when layout.liquid is missing", async () => {
@@ -1629,9 +1638,11 @@ describe("getThemePresets", () => {
         presets: [
           { id: "default", name: "Default", description: "Base style" },
           { id: "dark", name: "Dark Mode", description: "Dark theme" },
+          { id: "old", name: "Old", description: "Its screenshot is still a png" },
         ],
       }),
     );
+    await fs.outputFile(path.join(presetsDir, "old", "screenshot.png"), "fake-png");
     // Add screenshot for dark preset
     const darkDir = path.join(presetsDir, "dark");
     await fs.ensureDir(darkDir);
@@ -1646,10 +1657,12 @@ describe("getThemePresets", () => {
     const res = await callController(getThemePresets, { params: { id: PRESET_EP_THEME } });
     assert.equal(res._status, 200);
     assert.equal(res._json.default, "default");
-    assert.equal(res._json.presets.length, 2);
+    assert.equal(res._json.presets.length, 3);
 
     const defaultPreset = res._json.presets.find((p) => p.id === "default");
     assert.ok(defaultPreset.isDefault);
+    assert.equal(defaultPreset.hasScreenshot, false);
+    assert.ok(res._json.presets.find((p) => p.id === "old").hasScreenshot);
 
     const darkPreset = res._json.presets.find((p) => p.id === "dark");
     assert.ok(!darkPreset.isDefault);

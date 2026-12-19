@@ -97,7 +97,7 @@ The main HTML wrapper for every page. This is where global assets are loaded and
 
 **`screenshot.webp`**
 
-A 720x900 preview image shown in the theme picker.
+A 720x900 preview image shown in the theme picker. Themes made before 1.0.0 have a `screenshot.png`, which still works.
 
 **`widgets/`**
 

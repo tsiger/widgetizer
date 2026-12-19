@@ -153,7 +153,7 @@ The router also applies `standardJsonParser` to all theme routes, and every `/:i
 
 - `uploadTheme`: Validates and installs new theme ZIPs with comprehensive checks:
   - Validates ZIP structure and required files
-  - Ensures `theme.json`, `layout.liquid`, `screenshot.webp` exist
+  - Ensures `theme.json`, `layout.liquid`, `screenshot.webp` exist (a `screenshot.png`, the format before webp, is accepted in its place)
   - Verifies `assets/`, `templates/`, `widgets/` directories
   - Validates collection-type schemas before committing, on **both** paths: a new-theme install validates the self-contained extracted ZIP; an update-import validates the *merged effective theme* (base + installed updates + the incoming deltas, assembled off to the side via `layerThemeSnapshot`) so a `slugPrefix` collision that only appears across versions is caught too. An invalid schema (bad structure, duplicate `slugPrefix`, or a preset shipping `collection-types/`) is rejected with **400 + a per-collection `errors` array**, leaving the installed theme untouched.
   - Supports importing new update versions for an existing theme only when the ZIP's base version equals the **installed root base version**; a mismatch is a 409 naming both versions, and a ZIP that brings no new version folder is a 409 "already up to date" (rules in [Theme Updates](theme-updates.md#distributing-theme-updates))

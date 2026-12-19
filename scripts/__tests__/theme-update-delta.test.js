@@ -128,6 +128,12 @@ describe("isDeletionEligible", () => {
     expect(isDeletionEligible("collection-types/news/schema.json")).toBe(true);
   });
 
+  it("allows the old png screenshots, a theme's and a preset's", () => {
+    expect(isDeletionEligible("screenshot.png")).toBe(true);
+    expect(isDeletionEligible("presets/bedrock/screenshot.png")).toBe(true);
+    expect(isDeletionEligible("presets/bedrock/preset.json")).toBe(false);
+  });
+
   it("rejects deletions outside the eligible set", () => {
     expect(isDeletionEligible("theme.json")).toBe(false);
     expect(isDeletionEligible("config/settings.json")).toBe(false);

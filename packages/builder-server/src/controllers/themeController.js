@@ -31,6 +31,8 @@ import { readAppSettingsFile } from "./appSettingsController.js";
 
 const CORE_WIDGET_LOCALES_DIR = path.join(CORE_WIDGETS_DIR, "locales");
 const THEME_SOURCE_CACHE_TTL_MS = 5000;
+// A theme's or preset's picture: webp, or the png of a theme made before webp.
+const SCREENSHOT_FILES = ["screenshot.webp", "screenshot.png"];
 const themeSourceDirCache = new Map();
 const themeSourceMetadataCache = new Map();
 
@@ -797,11 +799,14 @@ export async function listThemePresets(themeId) {
     const enrichedPresets = await Promise.all(
       (presetsData.presets || []).map(async (preset) => {
         let hasScreenshot = false;
-        try {
-          await fs.access(path.join(sourceDir, "presets", preset.id, "screenshot.webp"));
-          hasScreenshot = true;
-        } catch {
-          // No preset screenshot
+        for (const name of SCREENSHOT_FILES) {
+          try {
+            await fs.access(path.join(sourceDir, "presets", preset.id, name));
+            hasScreenshot = true;
+            break;
+          } catch {
+            // No preset screenshot by this name
+          }
         }
         return { ...preset, isDefault: preset.id === presetsData.default, hasScreenshot };
       }),
@@ -1364,17 +1369,16 @@ export async function uploadTheme(req, res) {
   // directories that make a theme functional in Widgetizer.
 
   const themeJsonEntryPath = `${themeFolderName}/theme.json`;
-  const screenshotEntryPath = `${themeFolderName}/screenshot.webp`;
 
   const themeJsonEntry = zip.getEntry(themeJsonEntryPath);
-  const screenshotEntry = zip.getEntry(screenshotEntryPath);
+  const hasScreenshot = SCREENSHOT_FILES.some((name) => zip.getEntry(`${themeFolderName}/${name}`));
 
-  // Required files: theme.json, screenshot.webp, layout.liquid
+  // Required files: theme.json, a screenshot, layout.liquid
   if (!themeJsonEntry) {
     return res.status(400).json({ message: "Invalid theme: Missing 'theme.json' in the root directory." });
   }
 
-  if (!screenshotEntry) {
+  if (!hasScreenshot) {
     return res.status(400).json({ message: "Invalid theme: Missing 'screenshot.webp' in the root directory." });
   }
 

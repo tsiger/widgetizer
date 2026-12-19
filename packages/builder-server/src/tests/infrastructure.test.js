@@ -380,6 +380,46 @@ describe("theme assets served from the theme source dir", () => {
     }
   });
 
+  it("serves the png of a theme installed before screenshots were webp", async () => {
+    const themeDir = getThemeDir("assets-png-theme");
+    await fs.outputFile(path.join(themeDir, "screenshot.png"), "OLD-THEME");
+    await fs.outputFile(path.join(themeDir, "presets", "old", "screenshot.png"), "OLD-PRESET");
+    await fs.outputFile(path.join(themeDir, "presets", "both", "screenshot.png"), "OLD-BOTH");
+    await fs.outputFile(path.join(themeDir, "presets", "both", "screenshot.webp"), "NEW-BOTH");
+    await fs.outputFile(path.join(themeDir, "assets", "screenshot.png"), "NOT-A-SCREENSHOT");
+
+    const app = await createEditorApp({ adapters: fakeAdapters() });
+    const { server, baseUrl } = await startServer(app);
+    const get = (file) => fetch(`${baseUrl}/themes/assets-png-theme/${file}`);
+    try {
+      const themeRes = await get("screenshot.webp");
+      assert.equal(themeRes.status, 200);
+      assert.equal(themeRes.headers.get("content-type"), "image/png");
+      assert.equal(await themeRes.text(), "OLD-THEME");
+      assert.equal(await (await get("presets/old/screenshot.webp?v=1")).text(), "OLD-PRESET");
+      assert.equal(await (await get("presets/both/screenshot.webp")).text(), "NEW-BOTH");
+      assert.notEqual(await (await get("assets/screenshot.webp")).text(), "NOT-A-SCREENSHOT");
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("serves an updated theme's own png over the base's webp", async () => {
+    const themeDir = getThemeDir("assets-png-latest-theme");
+    await fs.outputFile(path.join(themeDir, "screenshot.webp"), "OLD-ROOT");
+    await fs.outputFile(path.join(themeDir, "latest", "theme.json"), JSON.stringify({ version: "9.9.9" }));
+    await fs.outputFile(path.join(themeDir, "latest", "screenshot.png"), "LATEST-PNG");
+
+    const app = await createEditorApp({ adapters: fakeAdapters() });
+    const { server, baseUrl } = await startServer(app);
+    try {
+      const res = await fetch(`${baseUrl}/themes/assets-png-latest-theme/screenshot.webp`);
+      assert.equal(await res.text(), "LATEST-PNG");
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   it("never serves files outside the themes dir for hostile ids", async () => {
     // A ".."-shaped id must fail the allowlist and never resolve as a theme.
     // (The SPA catch-all may still 200 with HTML — the assertion is that the
