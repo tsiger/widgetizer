@@ -37,34 +37,22 @@ export const getItemAtPath = (items, path) => {
   return current;
 };
 
-// Find an item by ID in the nested structure with caching
-export const findItemById = (items, id, path = [], parentItems = null, cache = null) => {
-  // Check cache first
-  if (cache) {
-    const cacheKey = id;
-    if (cache.has(cacheKey)) {
-      return cache.get(cacheKey);
-    }
-  }
-
+// Find an item by ID in the nested structure
+export const findItemById = (items, id, path = [], parentItems = null) => {
   if (!items || !Array.isArray(items)) return null;
 
   for (let i = 0; i < items.length; i++) {
     const currentPath = [...path, i];
     if (items[i].id === id) {
-      const result = {
+      return {
         item: items[i],
         path: currentPath,
         parentItems: parentItems || items,
         parentId: parentItems ? parentItems[0]?.id : null,
       };
-      if (cache) {
-        cache.set(id, result);
-      }
-      return result;
     }
     if (items[i].items && Array.isArray(items[i].items) && items[i].items.length > 0) {
-      const result = findItemById(items[i].items, id, [...currentPath, "items"], items[i].items, cache);
+      const result = findItemById(items[i].items, id, [...currentPath, "items"], items[i].items);
       if (result) {
         return result;
       }
