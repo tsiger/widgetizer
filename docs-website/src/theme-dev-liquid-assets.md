@@ -909,7 +909,7 @@ Fallback behavior:
 - If media metadata is not found, the tag still returns a path based on the filename.
 - If media metadata is found, alt/title default to the media library metadata, in the language of the page being rendered. A field with no translation inherits the default language's text (the editor never saves an empty translation, so an emptied field inherits too).
 - A non-empty `alt` or `title` you pass wins in every language, so pass only translated text (a setting value or a `t` word).
-- Raster images use the requested generated size when available.
+- Raster images use the requested generated size when available, otherwise the `large` size, otherwise the original.
 - SVG images use the original file and do not receive width/height or `srcset`.
 
 Responsive images:

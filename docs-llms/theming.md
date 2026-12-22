@@ -605,6 +605,8 @@ The tag works the same inside a `{% render %}`'d snippet; pass the image path as
 
 A path that is not in the media library still renders, as a plain `<img>` with the given `alt` (empty when none) and no size variants.
 
+**Missing sizes:** a picture may not have the size you ask for: it was turned off in the settings, it is wider than the picture, or the theme added it after the upload. The tag then uses the `large` copy, or the original when there is no `large` one, in path-only mode too.
+
 **SVG behavior:** SVGs always render from the original file (no size variants). The `size` parameter is ignored for SVGs, and `width`/`height` attributes are omitted. In path-only mode, SVGs always return the original file path.
 
 #### Basic Usage

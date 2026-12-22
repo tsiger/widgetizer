@@ -881,7 +881,7 @@ export function validateTheme(dir) {
         warn(
           file,
           "image-size",
-          `${at(tag.line)}image size "${size.literal}" is not a default size (${[...theme.imageSizes].join(", ")}); it will fall back to the original.`,
+          `${at(tag.line)}image size "${size.literal}" is not a default size (${[...theme.imageSizes].join(", ")}); a picture without that size shows its large copy, or the original when it has none.`,
         );
       }
       if (srcLiteral !== null && srcLiteral !== "" && !srcLiteral.startsWith("/uploads/images/")) {

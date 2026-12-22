@@ -2,6 +2,17 @@ import path from "node:path";
 import { Hash } from "liquidjs";
 import { renderedLanguage, resolveMediaMetadata } from "../utils/mediaMetadata.js";
 
+/**
+ * The copy of a raster image to show: the size asked for, or when the image has
+ * no such copy, the `large` one. A published site leaves the original out once
+ * there is a `large` copy (see publicImageFilename), so the original is used
+ * only when there is none.
+ */
+function imageCopy(mediaFile, size) {
+  const copy = [mediaFile.sizes?.[size], mediaFile.sizes?.large].find((candidate) => candidate?.path);
+  return copy || { path: mediaFile.path, width: mediaFile.width, height: mediaFile.height };
+}
+
 export const ImageTag = {
   parse(tagToken) {
     this.hash = new Hash(tagToken.args);
@@ -48,13 +59,7 @@ export const ImageTag = {
         return `${imageBasePath}/${path.basename(mediaFile.path)}`;
       }
 
-      const imageSize = mediaFile.sizes?.[size] || {
-        path: mediaFile.path,
-        width: mediaFile.width,
-        height: mediaFile.height,
-      };
-
-      return `${imageBasePath}/${path.basename(imageSize.path)}`;
+      return `${imageBasePath}/${path.basename(imageCopy(mediaFile, size).path)}`;
     }
 
     // Build full img tag
@@ -62,11 +67,7 @@ export const ImageTag = {
     if (isSvg) {
       imageSize = { path: mediaFile.path, width: null, height: null };
     } else {
-      imageSize = mediaFile.sizes?.[size] || {
-        path: mediaFile.path,
-        width: mediaFile.width,
-        height: mediaFile.height,
-      };
+      imageSize = imageCopy(mediaFile, size);
     }
 
     const attrs = [];
