@@ -27,7 +27,7 @@ For any preset, resolution falls back to the theme root when the preset omits a 
 - **Settings**: `presets/<id>/preset.json` overrides → `theme.json` defaults
 - **Collections**: `presets/<id>/collections/` (item data only — schemas stay theme-only) → none
 - **Media**: `presets/<id>/media/` → `preset-media/<id>/` in the app's seed theme → `preset-media/<id>/` in the runtime theme (starter image binaries + `manifest.json`; bundled Arch uses the seed `preset-media/` pool) → none
-- **Screenshot**: `presets/<id>/screenshot.webp` → root `screenshot.webp` (a preset's is 720x900 and shown square; the theme's root one is 720x900)
+- **Screenshot**: `presets/<id>/screenshot.webp` → root `screenshot.webp` (both 720x900, shown as 4:5 portrait cards)
 
 Themes with no `presets/` directory behave exactly as before — presets are fully opt-in, and the `preset` param defaults to none.
 

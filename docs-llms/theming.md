@@ -78,7 +78,7 @@ A theme is organized as a directory with the following structure:
 │   ├── presets.json        # Preset registry (names, descriptions, default)
 │   ├── financial/
 │   │   ├── preset.json     # Settings overrides (colors, fonts, etc.)
-│   │   ├── screenshot.webp  # Preset preview image (720x900, square)
+│   │   ├── screenshot.webp  # Preset preview image (720x900, 4:5 portrait)
 │   │   ├── templates/      # Custom page templates
 │   │   │   ├── index.json
 │   │   │   └── global/
@@ -2276,7 +2276,7 @@ presets/
   presets.json              # Registry: default + [{ id, name, description }]
   financial/
     preset.json             # Settings overrides (colors, fonts)
-    screenshot.webp          # Preview shown in the preset selector (720x900, square)
+    screenshot.webp          # Preview shown in the preset selector (720x900, 4:5 portrait)
     templates/              # Full custom page templates (+ global/)
     menus/                  # Custom navigation
 ```

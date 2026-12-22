@@ -97,7 +97,7 @@ The main HTML wrapper for every page. This is where global assets are loaded and
 
 **`screenshot.webp`**
 
-A 720x900 preview image shown in the theme picker. Themes made before 1.0.0 have a `screenshot.png`, which still works.
+A 720x900 preview image shown in the theme picker. Themes made before 1.0.0 have a `screenshot.png`. It still works in the app, but the theme check needs a `screenshot.webp`, so convert it before your next release.
 
 **`widgets/`**
 
@@ -124,7 +124,7 @@ JSON files named by language code (`en.json`, `el.json`). Each has two halves. K
 
 **`presets/`** (optional)
 
-A folder containing preset variants of the theme, listed in `presets/presets.json`. Each subfolder is one preset and contains its own `preset.json` (overridden theme settings), a square 720×900 `screenshot.webp` (preview card shown during project creation; the theme's own screenshot is 720×900), and optionally `menus/`, `templates/`, `collections/` and `media/` to ship preset-specific demo content. Presets are picked at project creation time; see [Themes](themes.html#theme-presets) for the user flow.
+A folder containing preset variants of the theme, listed in `presets/presets.json`. Each subfolder is one preset and contains its own `preset.json` (overridden theme settings), and optionally a 720×900 `screenshot.webp` (preview card shown during project creation; without one, the theme's own is used), `menus/`, `templates/`, `collections/` and `media/` to ship preset-specific demo content. Presets are picked at project creation time; see [Themes](themes.html#theme-presets) for the user flow.
 
 # What Widgetizer Loads
 
