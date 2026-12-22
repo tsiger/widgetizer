@@ -36,7 +36,7 @@ themes/                          # Seed directory (source, git-tracked)
   arch/
     theme.json                   # Base version (e.g., 1.0.0)
     layout.liquid
-    screenshot.png
+    screenshot.webp
     widgets/
     assets/
     locales/
@@ -158,7 +158,7 @@ These theme files can be updated in projects (the `UPDATABLE_PATHS` list in `the
 | `locales/`          | Entire folder replaced                |
 | `collection-types/` | Entire folder replaced (theme-owned)  |
 | `theme.json`        | **Merged** (see Settings Merge below) |
-| `screenshot.png`    | Replaced with new version             |
+| `screenshot.webp`    | Replaced with new version             |
 
 `collection-types/` defines the schema/layout for collections and is **theme-owned**, so it is replaced wholesale on update. The collection **item data** under `data/projects/<folder>/collections/<type>/` is user content and stays protected — it is never touched by a theme update. See [Collections](core-collections.md).
 

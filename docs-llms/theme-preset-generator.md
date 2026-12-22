@@ -355,7 +355,7 @@ Create:
 ```text
 themes/arch/presets/{preset-id}/
   preset.json
-  screenshot.png
+  screenshot.webp
   templates/
     index.json
     about.json
@@ -989,7 +989,7 @@ For every preset, deliver:
 - `docs-llms/preset-plans/{preset-id}-images.json`
 - `docs-llms/preset-plans/{preset-id}-images-usage.md`
 - `themes/arch/presets/{preset-id}/preset.json`
-- `themes/arch/presets/{preset-id}/screenshot.png`
+- `themes/arch/presets/{preset-id}/screenshot.webp`
 - `themes/arch/presets/{preset-id}/templates/...`
 - `themes/arch/presets/{preset-id}/menus/...`
 - registry update in `themes/arch/presets/presets.json`

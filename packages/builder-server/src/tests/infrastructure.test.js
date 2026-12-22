@@ -339,12 +339,12 @@ describe("createEditorApp", () => {
 describe("theme assets served from the theme source dir", () => {
   it("serves root assets when the theme has no latest/", async () => {
     const themeDir = getThemeDir("assets-root-theme");
-    await fs.outputFile(path.join(themeDir, "presets", "p1", "screenshot.png"), "ROOT-PNG");
+    await fs.outputFile(path.join(themeDir, "presets", "p1", "screenshot.webp"), "ROOT-PNG");
 
     const app = await createEditorApp({ adapters: fakeAdapters() });
     const { server, baseUrl } = await startServer(app);
     try {
-      const res = await fetch(`${baseUrl}/themes/assets-root-theme/presets/p1/screenshot.png`);
+      const res = await fetch(`${baseUrl}/themes/assets-root-theme/presets/p1/screenshot.webp`);
       assert.equal(res.status, 200);
       assert.equal(await res.text(), "ROOT-PNG");
     } finally {
@@ -357,24 +357,64 @@ describe("theme assets served from the theme source dir", () => {
     // preset, so its screenshot exists only in latest/. The stale root
     // screenshot must also lose to the latest/ one.
     const themeDir = getThemeDir("assets-latest-theme");
-    await fs.outputFile(path.join(themeDir, "screenshot.png"), "OLD-ROOT");
+    await fs.outputFile(path.join(themeDir, "screenshot.webp"), "OLD-ROOT");
     await fs.outputFile(path.join(themeDir, "latest", "theme.json"), JSON.stringify({ version: "9.9.9" }));
-    await fs.outputFile(path.join(themeDir, "latest", "screenshot.png"), "NEW-LATEST");
+    await fs.outputFile(path.join(themeDir, "latest", "screenshot.webp"), "NEW-LATEST");
     await fs.outputFile(
-      path.join(themeDir, "latest", "presets", "newpreset", "screenshot.png"),
+      path.join(themeDir, "latest", "presets", "newpreset", "screenshot.webp"),
       "NEW-PRESET",
     );
 
     const app = await createEditorApp({ adapters: fakeAdapters() });
     const { server, baseUrl } = await startServer(app);
     try {
-      const presetRes = await fetch(`${baseUrl}/themes/assets-latest-theme/presets/newpreset/screenshot.png`);
+      const presetRes = await fetch(`${baseUrl}/themes/assets-latest-theme/presets/newpreset/screenshot.webp`);
       assert.equal(presetRes.status, 200);
       assert.equal(await presetRes.text(), "NEW-PRESET");
 
-      const themeRes = await fetch(`${baseUrl}/themes/assets-latest-theme/screenshot.png`);
+      const themeRes = await fetch(`${baseUrl}/themes/assets-latest-theme/screenshot.webp`);
       assert.equal(themeRes.status, 200);
       assert.equal(await themeRes.text(), "NEW-LATEST");
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("serves the png of a theme installed before screenshots were webp", async () => {
+    const themeDir = getThemeDir("assets-png-theme");
+    await fs.outputFile(path.join(themeDir, "screenshot.png"), "OLD-THEME");
+    await fs.outputFile(path.join(themeDir, "presets", "old", "screenshot.png"), "OLD-PRESET");
+    await fs.outputFile(path.join(themeDir, "presets", "both", "screenshot.png"), "OLD-BOTH");
+    await fs.outputFile(path.join(themeDir, "presets", "both", "screenshot.webp"), "NEW-BOTH");
+    await fs.outputFile(path.join(themeDir, "assets", "screenshot.png"), "NOT-A-SCREENSHOT");
+
+    const app = await createEditorApp({ adapters: fakeAdapters() });
+    const { server, baseUrl } = await startServer(app);
+    const get = (file) => fetch(`${baseUrl}/themes/assets-png-theme/${file}`);
+    try {
+      const themeRes = await get("screenshot.webp");
+      assert.equal(themeRes.status, 200);
+      assert.equal(themeRes.headers.get("content-type"), "image/png");
+      assert.equal(await themeRes.text(), "OLD-THEME");
+      assert.equal(await (await get("presets/old/screenshot.webp?v=1")).text(), "OLD-PRESET");
+      assert.equal(await (await get("presets/both/screenshot.webp")).text(), "NEW-BOTH");
+      assert.notEqual(await (await get("assets/screenshot.webp")).text(), "NOT-A-SCREENSHOT");
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("serves an updated theme's own png over the base's webp", async () => {
+    const themeDir = getThemeDir("assets-png-latest-theme");
+    await fs.outputFile(path.join(themeDir, "screenshot.webp"), "OLD-ROOT");
+    await fs.outputFile(path.join(themeDir, "latest", "theme.json"), JSON.stringify({ version: "9.9.9" }));
+    await fs.outputFile(path.join(themeDir, "latest", "screenshot.png"), "LATEST-PNG");
+
+    const app = await createEditorApp({ adapters: fakeAdapters() });
+    const { server, baseUrl } = await startServer(app);
+    try {
+      const res = await fetch(`${baseUrl}/themes/assets-png-latest-theme/screenshot.webp`);
+      assert.equal(await res.text(), "LATEST-PNG");
     } finally {
       await stopServer(server);
     }

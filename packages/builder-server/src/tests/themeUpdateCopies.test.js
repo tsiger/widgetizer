@@ -60,4 +60,21 @@ describe("Arch newest theme update", () => {
 
     assert.deepEqual(mismatched, [], `updates/${newest} differs from the base theme in: ${mismatched.join(", ")}`);
   });
+
+  // An installed Arch is never replaced by an app upgrade, so a picture that is
+  // only in the base never reaches the people who already have it.
+  it("ships every screenshot in an update too", async () => {
+    const updatesDir = path.join(THEME_DIR, "updates");
+    const versions = await fs.readdir(updatesDir);
+    const presets = await fs.readdir(path.join(THEME_DIR, "presets"), { withFileTypes: true });
+    const folders = ["", ...presets.filter((entry) => entry.isDirectory()).map((entry) => `presets/${entry.name}`)];
+    const missing = [];
+    for (const folder of folders) {
+      const file = path.join(folder, "screenshot.webp");
+      if (!(await fs.pathExists(path.join(THEME_DIR, file)))) continue;
+      const shipped = await Promise.all(versions.map((version) => fs.pathExists(path.join(updatesDir, version, file))));
+      if (!shipped.includes(true)) missing.push(file);
+    }
+    assert.deepEqual(missing, [], `in the base theme but in no updates/ folder: ${missing.join(", ")}`);
+  });
 });

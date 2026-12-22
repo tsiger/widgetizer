@@ -169,14 +169,15 @@ function ThemeSection({ theme, onUpdate, onDelete, updatingThemeId }) {
       {/* Presets grid (collapsible) */}
       {hasPresets && isExpanded && presetsLoaded && presets.length > 0 && (
         <div className="rounded-b-lg border-t border-slate-100 bg-slate-50 px-5 py-4">
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
             {presets.map((preset) => (
               <div key={preset.id} className="min-w-0">
-                <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm">
                   <img
                     src={getPresetScreenshotUrl(theme.id, preset.id, preset.hasScreenshot)}
                     alt={`${preset.name} preset`}
-                    className="w-full aspect-square object-cover"
+                    className="w-full aspect-[4/5] object-cover object-top"
+                    loading="lazy"
                   />
                 </div>
                 <p className="mt-2 text-center text-sm font-medium text-slate-800">{preset.name}</p>
@@ -200,15 +201,15 @@ function ThemeSection({ theme, onUpdate, onDelete, updatingThemeId }) {
         </div>
       )}
 
-      {/* No presets — show theme screenshot inline */}
+      {/* No presets: show theme screenshot inline */}
       {!hasPresets && (
         <div className="rounded-b-lg border-t border-slate-100 bg-slate-50 px-5 py-4">
-          <div className="w-48 overflow-hidden rounded-md border border-slate-200">
-            <div className="aspect-video overflow-hidden bg-slate-100">
+          <div className="w-48 overflow-hidden rounded-md border border-slate-200 shadow-sm">
+            <div className="aspect-[4/5] overflow-hidden bg-slate-100">
               <img
                 src={getThemeScreenshotUrl(theme.id)}
                 alt={`${theme.name} preview`}
-                className="h-full w-full object-cover"
+                className="h-full w-full object-cover object-top"
               />
             </div>
           </div>

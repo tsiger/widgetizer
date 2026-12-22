@@ -128,6 +128,12 @@ describe("isDeletionEligible", () => {
     expect(isDeletionEligible("collection-types/news/schema.json")).toBe(true);
   });
 
+  it("allows the old png screenshots, a theme's and a preset's", () => {
+    expect(isDeletionEligible("screenshot.png")).toBe(true);
+    expect(isDeletionEligible("presets/bedrock/screenshot.png")).toBe(true);
+    expect(isDeletionEligible("presets/bedrock/preset.json")).toBe(false);
+  });
+
   it("rejects deletions outside the eligible set", () => {
     expect(isDeletionEligible("theme.json")).toBe(false);
     expect(isDeletionEligible("config/settings.json")).toBe(false);
@@ -230,7 +236,7 @@ describe("validationRefusal", () => {
   const error = (file, message = "broken") => ({ level: "error", file, rule: "template-shape", message });
 
   it("lets a theme with no errors through, warnings and all", () => {
-    expect(validationRefusal(report([{ level: "warning", file: "screenshot.png", rule: "screenshot", message: "size" }]))).toBe(null);
+    expect(validationRefusal(report([{ level: "warning", file: "screenshot.webp", rule: "screenshot", message: "size" }]))).toBe(null);
   });
 
   it("refuses a theme with errors, naming each", () => {

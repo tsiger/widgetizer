@@ -20,7 +20,7 @@ A theme must include these to be recognized and functional:
 | :-- | :-- |
 | `theme.json` | Manifest (must define `name`, `version`, `author`) |
 | `layout.liquid` | The HTML wrapper for every page |
-| `screenshot.png` | 1280×720 preview for the theme picker |
+| `screenshot.webp` | 720×900 preview for the theme picker |
 | `widgets/` | At least one widget (`schema.json` + `widget.liquid`) |
 | `templates/` | At least one page template (e.g. `index.json`) |
 | `assets/` | Theme CSS/JS (e.g. `base.css`) |
