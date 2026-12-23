@@ -13,11 +13,14 @@ import {
   getThemeVersionDir,
   getProjectDir,
 } from "../config.js";
+import { themeDisplayName } from "@widgetizer/core/themeManifest";
+import { dropNonText } from "@widgetizer/core/themeText";
 import { resolveSeedThemeDir, listSeedThemeIds } from "../utils/themeSeedRoots.js";
 import { getAllProjects, getProjectById } from "../db/repositories/projectRepository.js";
 import { handleProjectResolutionError } from "../utils/projectErrors.js";
 import { sortVersions, getLatestVersion, isValidVersion, isNewerVersion } from "../utils/semver.js";
 import { hasAvailableUpdate } from "../utils/updateStatus.js";
+import { findThemeTextProblems } from "../utils/themeTextChecks.js";
 import { isSafePathSegment } from "../utils/pathSecurity.js";
 import { readPresetSettings } from "../utils/presetSettings.js";
 import { extractZipSafely, openZip, readZipEntry, UnsafeZipError } from "../utils/zipSafety.js";
@@ -126,10 +129,11 @@ export function invalidateThemeSourceCache(themeId) {
   themeSourceMetadataCache.clear();
 }
 
+/** A theme's source folder and its theme.json, without any name or label that isn't text. */
 export async function readThemeSourceMetadata(themeId) {
   return getCachedThemeValue(themeSourceMetadataCache, themeId, async () => {
     const sourceDir = await getThemeSourceDir(themeId);
-    const theme = await fs.readJson(path.join(sourceDir, "theme.json"));
+    const theme = dropNonText("theme", await fs.readJson(path.join(sourceDir, "theme.json")));
     return { sourceDir, theme };
   });
 }
@@ -794,7 +798,7 @@ export async function listThemePresets(themeId) {
   const presetsJsonPath = path.join(sourceDir, "presets", "presets.json");
 
   try {
-    const presetsData = JSON.parse(await fs.readFile(presetsJsonPath, "utf8"));
+    const presetsData = dropNonText("presets", JSON.parse(await fs.readFile(presetsJsonPath, "utf8")));
     const enrichedPresets = await Promise.all(
       (presetsData.presets || []).map(async (preset) => {
         let hasScreenshot = false;
@@ -807,7 +811,7 @@ export async function listThemePresets(themeId) {
             // No preset screenshot by this name
           }
         }
-        return { ...preset, isDefault: preset.id === presetsData.default, hasScreenshot };
+        return { ...preset, name: preset.name || preset.id, isDefault: preset.id === presetsData.default, hasScreenshot };
       }),
     );
     return { default: presetsData.default, presets: enrichedPresets };
@@ -883,7 +887,7 @@ export async function listThemes() {
 
         return {
           id: themeId,
-          name: theme.name,
+          name: themeDisplayName(theme, themeId),
           description: theme.description,
           version: theme.version,
           versions,
@@ -955,7 +959,7 @@ export async function getThemeWidgets(req, res) {
           if (entry.isDirectory() && entry.name !== "global") {
             const schemaPath = path.join(widgetsDir, entry.name, "schema.json");
             const content = await fs.readFile(schemaPath, "utf8");
-            return JSON.parse(content);
+            return dropNonText("widget", JSON.parse(content));
           }
           return null;
         } catch {
@@ -1284,6 +1288,25 @@ export async function handleThemeUpload(req, res, next) {
 }
 
 /**
+ * The reply refusing an uploaded theme that has names or labels that aren't
+ * text, or null when it has none. The message names the first two; `errors`
+ * lists them all.
+ * @param {string} themeDir - the unpacked theme
+ * @param {string[]} versions - the update folders to check; "" is the theme itself
+ */
+function themeTextRefusal(themeDir, versions) {
+  const errors = versions.flatMap((version) => {
+    const folder = version && `updates/${version}/`;
+    return findThemeTextProblems(path.join(themeDir, folder)).map(
+      ({ file, field, message }) => `${folder}${file}: "${field}" ${message}`,
+    );
+  });
+  if (errors.length === 0) return null;
+  const more = errors.length > 2 ? [`and ${errors.length - 2} more`] : [];
+  return { message: `Invalid theme: ${[...errors.slice(0, 2), ...more].join("; ")}.`, errors };
+}
+
+/**
  * Upload a theme zip file. Supports both new themes and version updates.
  * For new themes: extracts to themes/{name}/
  * For updates: extracts to themes/{name}/updates/{version}/ and builds latest/
@@ -1594,6 +1617,15 @@ export async function uploadTheme(req, res) {
           // Ignore if doesn't exist
         }
 
+        const textRefusal = themeTextRefusal(extractedThemeDir, [
+          "",
+          ...updateVersionsInZip.filter((version) => isNewerVersion(uploadedVersion, version)),
+        ]);
+        if (textRefusal) {
+          await fs.remove(tempDir);
+          return res.status(400).json(textRefusal);
+        }
+
         // Reject an upload whose collection-type schemas are invalid (bad schema,
         // duplicate slugPrefix, or a preset shipping collection-types/) before it
         // is committed, so the theme author gets upfront per-collection errors
@@ -1644,6 +1676,17 @@ export async function uploadTheme(req, res) {
 
         const extractedThemeDir = path.join(tempDir, themeFolderName);
         const extractedUpdatesDir = path.join(extractedThemeDir, "updates");
+
+        // Only the updates being added are checked: they may be what puts an
+        // installed theme's own names right.
+        const textRefusal = themeTextRefusal(
+          extractedThemeDir,
+          newUpdateVersions.filter((version) => isNewerVersion(installedBaseVersion, version)),
+        );
+        if (textRefusal) {
+          await fs.remove(tempDir);
+          return res.status(400).json(textRefusal);
+        }
 
         // Validate update imports against the effective theme: base files plus
         // installed updates plus incoming deltas. If the merged result is invalid
@@ -1732,7 +1775,7 @@ export async function uploadTheme(req, res) {
 
     const newThemeData = {
       id: themeFolderName,
-      name: resolvedTheme.name,
+      name: themeDisplayName(resolvedTheme, themeFolderName),
       description: resolvedTheme.description,
       version: latestVersion,
       versions,
@@ -1798,7 +1841,7 @@ export async function getProjectThemeSettings(req, res) {
       // Strict: a missing theme is a 404, never a silent default.
       return res.status(404).json({ message: `Theme settings file not found for project ${scope.projectId}.` });
     }
-    res.json(JSON.parse(buf.toString("utf8")));
+    res.json(dropNonText("theme", JSON.parse(buf.toString("utf8"))));
   } catch (error) {
     if (handleProjectResolutionError(res, error)) return;
     console.error(`API Error in getProjectThemeSettings for ${req.scope?.projectId}:`, error);
@@ -1870,7 +1913,7 @@ export async function saveProjectThemeSettingChanges(req, res) {
         conflicts: outcome.conflicts,
       });
     }
-    res.json({ theme: outcome.theme, warnings: outcome.warnings });
+    res.json({ theme: dropNonText("theme", outcome.theme), warnings: outcome.warnings });
   } catch (error) {
     if (error?.code === "MEDIA_REFERENCE_MISSING") {
       return res.status(error.statusCode).json({ message: error.message, code: error.code });

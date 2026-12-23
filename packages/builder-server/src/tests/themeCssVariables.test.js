@@ -127,12 +127,38 @@ after(async () => {
   await fs.remove(TEST_ROOT);
 });
 
+describe("a range whose unit isn't text", () => {
+  it("becomes a CSS variable without a unit", async () => {
+    const theme = makeTheme();
+    theme.settings.global.layout.push(
+      { id: "radius", type: "range", label: "Radius", default: 8, unit: { en: "px" }, outputAsCssVar: true },
+      { id: "space", type: "range", label: "Space", default: 4, unit: "px", outputAsCssVar: true },
+    );
+    await writeStored(theme);
+    const lines = declarations(await previewRootRule(theme));
+    assert.ok(lines.includes("--layout-radius: 8;"), lines.join("\n"));
+    assert.ok(lines.includes("--layout-space: 4px;"), lines.join("\n"));
+  });
+});
+
 describe("saving a font or a CSS variable's text (PATCH)", () => {
   async function save(changes) {
     const res = mockRes();
     await saveProjectThemeSettingChanges(mockReq({ changes }), res);
     return res;
   }
+
+  it("answers without a label that isn't text, and leaves the project's file as its author wrote it", async () => {
+    const both = { en: "Gap", el: "Κενό" };
+    const theme = makeTheme();
+    setting(theme, "layout", "gap").label = both;
+    await writeStored(theme);
+    const res = await save([{ group: "layout", id: "gap", value: `4px; ${EXTRA_CSS}` }]);
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    assert.deepEqual(res._json.warnings, [{ code: "VALUE_CORRECTED", id: "gap", label: "gap" }]);
+    assert.equal("label" in setting(res._json.theme, "layout", "gap"), false);
+    assert.deepEqual(setting(await fs.readJson(themeFile()), "layout", "gap").label, both);
+  });
 
   it("resets a font stack that carries extra CSS, and says so", async () => {
     const res = await save([{ group: "typography", id: "heading_font", value: { stack: `Inter; ${EXTRA_CSS}`, weight: 600 } }]);

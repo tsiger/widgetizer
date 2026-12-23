@@ -62,7 +62,7 @@ export const ThemeSettingsTag = {
             let value = item.value !== undefined ? item.value : item.default;
             if (value !== undefined) {
               // For range inputs with units, append the unit to the value
-              if (item.type === "range" && item.unit && typeof value === "number") {
+              if (item.type === "range" && typeof item.unit === "string" && typeof value === "number") {
                 value = `${value}${item.unit}`;
               }
               // Construct the CSS variable name

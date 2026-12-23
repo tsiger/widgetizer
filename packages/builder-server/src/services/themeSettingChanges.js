@@ -45,7 +45,10 @@ export function mergeThemeSettingChanges(currentTheme, changes) {
     }
     const result = sanitizeThemeSettingValue(change.value, item);
     item.value = result.value;
-    if (result.corrected) warnings.push({ code: "VALUE_CORRECTED", id: item.id, label: item.label || item.id });
+    if (result.corrected) {
+      const label = (typeof item.label === "string" && item.label) || item.id;
+      warnings.push({ code: "VALUE_CORRECTED", id: item.id, label });
+    }
   }
 
   return { theme, warnings, conflicts };

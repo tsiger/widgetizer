@@ -20,7 +20,7 @@ import { Hash, TokenKind, toValueSync } from "liquidjs";
 import { createLiquidEngine } from "@widgetizer/render-engine";
 import { splitAssetRef } from "@widgetizer/core/assetUrl";
 import { isValidLanguageCode } from "@widgetizer/core/languages";
-import { readThemeImageSizes } from "@widgetizer/core/themeManifest";
+import { readThemeImageSizes, themeDisplayName } from "@widgetizer/core/themeManifest";
 import { readAreaDeclarations, areaWidgetProblem } from "@widgetizer/core/sharedAreas";
 import {
   isValidBlockId,
@@ -32,6 +32,7 @@ import {
 } from "@widgetizer/core/widgetOrder";
 import { validateCollectionSchema } from "../packages/builder-server/src/services/collectionService.js";
 import { isNewerVersion, sortVersions } from "../packages/builder-server/src/utils/semver.js";
+import { findThemeTextProblems } from "../packages/builder-server/src/utils/themeTextChecks.js";
 import { sanitizeVideoPath } from "../packages/builder-server/src/services/sanitizationService.js";
 import { buildContract } from "./build-theme-skill-contract.js";
 
@@ -224,6 +225,9 @@ export function validateTheme(dir) {
   const isDir = (target) => exists(target) && fs.statSync(target).isDirectory();
   const isFile = (target) => exists(target) && fs.statSync(target).isFile();
   const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  // A name or label that isn't there at all; checkText reports one that isn't text.
+  const isAbsent = (value) => value === undefined || value === null;
+  const isMissing = (value) => isAbsent(value) || value === "";
   const listDirs = (dir) =>
     isDir(dir)
       ? fs
@@ -535,7 +539,7 @@ export function validateTheme(dir) {
         }
       }
 
-      if (typeof setting.label !== "string" || setting.label === "") {
+      if (isMissing(setting.label)) {
         error(file, "setting-label", `${label} needs a "label".`);
       }
       if (setting.type === "header") return;
@@ -561,7 +565,7 @@ export function validateTheme(dir) {
         if (!Array.isArray(options) || options.length === 0) {
           error(file, "setting-options", `${label} needs a non-empty "options" array of { "value", "label" }.`);
         } else if (
-          options.some((option) => !isObject(option) || option.value === undefined || typeof option.label !== "string")
+          options.some((option) => !isObject(option) || option.value === undefined || isAbsent(option.label))
         ) {
           error(file, "setting-options", `${label}: every option needs a "value" and a "label".`);
         }
@@ -1344,7 +1348,7 @@ export function validateTheme(dir) {
     }
     if (folder.startsWith("core-"))
       error(file, "widget-type", 'Widget types starting with "core-" are reserved for the app\'s own widgets.');
-    if (typeof schema.displayName !== "string" || schema.displayName === "")
+    if (isMissing(schema.displayName))
       warn(file, "widget-name", 'Add a "displayName"; the editor shows it in the widget picker.');
     for (const key of Object.keys(schema)) {
       if (!WIDGET_SCHEMA_PROPERTIES.has(key))
@@ -1362,7 +1366,7 @@ export function validateTheme(dir) {
             continue;
           }
           if (blocks.has(block.type)) error(file, "blocks-shape", `Block type "${block.type}" is defined twice.`);
-          if (typeof block.displayName !== "string")
+          if (isAbsent(block.displayName))
             warn(file, "widget-name", `Block "${block.type}" should have a "displayName".`);
           if ("blocks" in block) error(file, "blocks-shape", `Block "${block.type}": blocks cannot contain blocks.`);
           blocks.set(block.type, checkSettingDefinitions(file, block.settings, `widget block "${block.type}"`));
@@ -1969,7 +1973,7 @@ export function validateTheme(dir) {
     }
     const ids = new Set();
     for (const preset of registry.presets) {
-      if (!isObject(preset) || typeof preset.id !== "string" || typeof preset.name !== "string") {
+      if (!isObject(preset) || typeof preset.id !== "string" || isAbsent(preset.name)) {
         error(file, "presets", 'Every preset needs an "id" and a "name".');
         continue;
       }
@@ -2386,6 +2390,18 @@ export function validateTheme(dir) {
     }
   }
 
+  /** The names and labels the app shows, in the theme and in the updates it would apply. */
+  function checkText() {
+    const base = String(theme.manifest?.version);
+    const updates = listDirs(path.join(themeRoot, "updates"))
+      .filter((version) => VERSION_RE.test(version) && (!VERSION_RE.test(base) || isNewerVersion(base, version)))
+      .map((version) => path.join(themeRoot, "updates", version));
+    for (const dir of [themeRoot, ...updates]) {
+      for (const { file, field, message } of findThemeTextProblems(dir))
+        error(path.join(dir, file), "theme-text", `"${field}" ${message}.`);
+    }
+  }
+
   function checkPackage() {
     for (const name of ["layout.liquid", "screenshot.webp"]) {
       if (!isFile(path.join(themeRoot, name)))
@@ -2473,13 +2489,14 @@ export function validateTheme(dir) {
     checkPresetMedia(checkPresets(menuIds));
     checkUpdates();
     checkUpdatedCollections();
+    checkText();
     checkPackage();
   }
 
   runChecks();
   return {
     theme: themeRoot,
-    name: theme.manifest?.name,
+    name: themeDisplayName(theme.manifest, path.basename(themeRoot)),
     appVersion: contract.appVersion,
     errors: findings.filter((finding) => finding.level === "error").length,
     warnings: findings.filter((finding) => finding.level === "warning").length,

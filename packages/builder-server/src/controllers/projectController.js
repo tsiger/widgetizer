@@ -26,6 +26,7 @@ import { readSiteIdentity } from "../services/siteIdentityInput.js";
 import { registerPresetMedia } from "../services/presetMedia.js";
 import { isReservedItemSlug } from "@widgetizer/core/contentAddress";
 import { themeDisplayName } from "@widgetizer/core/themeManifest";
+import { dropNonText } from "@widgetizer/core/themeText";
 import { isValidSiteUrl, siteUrlHasQueryOrFragment } from "@widgetizer/core/urlSafety";
 import {
   DEFAULT_LANGUAGE,
@@ -1060,7 +1061,7 @@ export async function getProjectWidgets(req, res) {
       try {
         const buf = await storage.read(scope, `${folderRelPath}/schema.json`);
         if (buf == null) return null;
-        const schema = JSON.parse(buf.toString("utf8"));
+        const schema = dropNonText("widget", JSON.parse(buf.toString("utf8")));
         if (await storage.exists(scope, `${folderRelPath}/preview.png`)) {
           schema.hasPreview = true;
         }

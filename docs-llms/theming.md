@@ -106,6 +106,7 @@ A theme is organized as a directory with the following structure:
 > - `layout.liquid`: The main layout wrapper.
 > - `screenshot.webp`: Present in the archive; the importer does not check its dimensions. A `screenshot.png` from an older theme is accepted too.
 > - Entries under `widgets/`, `templates/`, and `assets/`. These prefix checks do not prove the entries contain valid widgets, pages, or assets.
+> - Text for every name and label the app shows: the theme's `name`, `author` and `description`; a widget's, block's or collection's `displayName` (and `displayNamePlural`); widget `aliases`; a setting's `label`, `description` and `unit`; option and table column `label`s; a preset's `name` and `description`. For words in several languages use a `tTheme:` key, never an object such as `{ "en": "…", "el": "…" }`. The upload is refused, naming the file and the field, and `npm run validate:theme` reports each as an error (`theme-text`). In a theme that is already installed, or came with a backup, such a value counts as missing, and the app shows the folder name, id or type instead.
 >
 > Supply a functioning widget, starter pages, referenced assets, and a real 720x900 screenshot as the authoring baseline. Include `locales/en.json` for labels/visitor words and repository locale validation; ZIP upload itself does not require locales. Global setting groups need `global.<group>.name` locale entries for that validator, even when control labels are direct strings. Successful import is not a complete render/editor/export check.
 

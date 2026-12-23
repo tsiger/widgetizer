@@ -31,7 +31,7 @@ export default function RadioInput({ id, value = "", onChange, options = [] }) {
             className="h-4 w-4 text-pink-600 focus:ring-pink-500 border-slate-300"
           />
           <label htmlFor={`${id}-${option.value}`} className="ml-2 block text-sm text-slate-700">
-            {option.label}
+            {option.label || option.value}
           </label>
         </div>
       ))}

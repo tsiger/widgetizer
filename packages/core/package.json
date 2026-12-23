@@ -39,6 +39,7 @@
     "./dateFormat": "./src/utils/dateFormat.js",
     "./themeSettingChanges": "./src/utils/themeSettingChanges.js",
     "./themeManifest": "./src/utils/themeManifest.js",
+    "./themeText": "./src/utils/themeText.js",
     "./themeReads": "./src/utils/themeReads.js",
     "./themeFonts": "./src/utils/themeFonts.js",
     "./config/settingTypes": "./src/config/settingTypes.js",

@@ -154,6 +154,7 @@ function buildThemeZip(themeName, opts = {}) {
     includeTemplates = true,
     includeWidgets = true,
     themeJsonOverride = null,
+    updateName = name,
     updates = [], // Array of { version, themeJsonVersion?, files? }
     extraFiles = {},
   } = opts;
@@ -205,7 +206,7 @@ function buildThemeZip(themeName, opts = {}) {
     const uThemeVersion = update.themeJsonVersion || uVersion;
     zip.addFile(
       `${themeName}/updates/${uVersion}/theme.json`,
-      Buffer.from(JSON.stringify({ name, version: uThemeVersion, author, description })),
+      Buffer.from(JSON.stringify({ name: updateName, version: uThemeVersion, author, description })),
     );
     if (update.files) {
       for (const [filePath, content] of Object.entries(update.files)) {
@@ -1041,6 +1042,104 @@ describe("uploadTheme collection-schema validation", () => {
 });
 
 // ============================================================================
+// Names and labels that aren't text: an upload is refused, and a theme that is
+// already installed (or came with a backup) is read as if they were missing.
+// ============================================================================
+
+describe("a theme whose names or labels aren't text", () => {
+  const BOTH = { en: "Name", el: "Όνομα" };
+  const installed = [];
+  const upload = async (themeName, opts) => {
+    installed.push(themeName);
+    return callController(uploadTheme, { file: buildThemeZip(themeName, opts) });
+  };
+
+  afterEach(async () => {
+    while (installed.length) {
+      const themeName = installed.pop();
+      await fs.remove(getThemeDir(themeName));
+      invalidateThemeSourceCache(themeName);
+    }
+  });
+
+  it("is refused on upload, naming the file and the field", async () => {
+    const res = await upload("text-name", { name: BOTH });
+    assert.equal(res._status, 400);
+    assert.equal(res._json.message, 'Invalid theme: theme.json: "name" must be text.');
+    assert.equal(await fs.pathExists(getThemeDir("text-name")), false);
+  });
+
+  it("is refused for every kind of file, naming two problems and counting the rest", async () => {
+    const res = await upload("text-many", {
+      extraFiles: {
+        "widgets/card/schema.json": JSON.stringify({ type: "card", displayName: BOTH, aliases: [BOTH] }),
+        "widgets/global/header/schema.json": JSON.stringify({ type: "header", displayName: BOTH }),
+        "collection-types/news/schema.json": JSON.stringify({
+          type: "news",
+          displayNamePlural: BOTH,
+          settings: [{ id: "title", type: "text", usedAsTitle: true }],
+        }),
+        "presets/presets.json": JSON.stringify({ presets: [{ id: "one", name: "One", description: BOTH }] }),
+      },
+    });
+    assert.equal(res._status, 400);
+    assert.deepEqual([...res._json.errors].sort(), [
+      'collection-types/news/schema.json: "displayNamePlural" must be text',
+      'presets/presets.json: "presets[0].description" must be text',
+      'widgets/card/schema.json: "aliases[0]" must be text',
+      'widgets/card/schema.json: "displayName" must be text',
+      'widgets/global/header/schema.json: "displayName" must be text',
+    ]);
+    assert.match(res._json.message, /^Invalid theme: .+ must be text; .+ must be text; and 3 more\.$/);
+  });
+
+  it("is refused when only an update has the mistake, for a new theme and for an installed one", async () => {
+    const updates = [{ version: "1.1.0", files: { "widgets/hero/schema.json": JSON.stringify({ type: "hero", displayName: BOTH }) } }];
+    const message = 'Invalid theme: updates/1.1.0/widgets/hero/schema.json: "displayName" must be text.';
+
+    const asNew = await upload("text-update", { updates });
+    assert.equal(asNew._status, 400);
+    assert.equal(asNew._json.message, message);
+
+    assert.equal((await upload("text-update", {}))._status, 201);
+    const asUpdate = await upload("text-update", { updates });
+    assert.equal(asUpdate._status, 400);
+    assert.equal(asUpdate._json.message, message);
+    assert.equal(await fs.pathExists(getThemeVersionDir("text-update", "1.1.0")), false);
+  });
+
+  it("can be put right by an update", async () => {
+    assert.equal((await upload("text-fixed", {}))._status, 201);
+    await fs.writeJson(getThemeJsonPath("text-fixed"), { name: BOTH, version: "1.0.0", author: "A" });
+    invalidateThemeSourceCache("text-fixed");
+    // The ZIP's own files still have the mistake, as its author's 1.0.0 did.
+    const res = await upload("text-fixed", { name: BOTH, updateName: "Fixed", updates: [{ version: "1.1.0" }] });
+    assert.equal(res._status, 201, JSON.stringify(res._json));
+    assert.equal(res._json.theme.name, "Fixed");
+  });
+
+  it("is listed under its folder name, and its presets under their ids", async () => {
+    assert.equal((await upload("text-installed", {}))._status, 201);
+    const themeDir = getThemeDir("text-installed");
+    await fs.writeJson(path.join(themeDir, "theme.json"), { name: BOTH, author: BOTH, description: BOTH, version: "1.0.0" });
+    await fs.outputJson(path.join(themeDir, "presets", "presets.json"), { presets: [{ id: "one", name: BOTH, description: BOTH }] });
+    await fs.writeJson(path.join(themeDir, "widgets", "hero", "schema.json"), { type: "hero", displayName: BOTH });
+    invalidateThemeSourceCache("text-installed");
+
+    const listed = (await callController(getAllThemes))._json.find((theme) => theme.id === "text-installed");
+    assert.equal(listed.name, "text-installed");
+    assert.equal(listed.author, undefined);
+    assert.equal(listed.description, undefined);
+
+    const { presets } = (await callController(getThemePresets, { params: { id: "text-installed" } }))._json;
+    assert.deepEqual(presets, [{ id: "one", name: "one", isDefault: false, hasScreenshot: false }]);
+
+    const widgets = (await callController(getThemeWidgets, { params: { id: "text-installed" } }))._json;
+    assert.deepEqual(widgets, [{ type: "hero" }]);
+  });
+});
+
+// ============================================================================
 // uploadTheme — collection-schema validation for update imports. The effective
 // theme only exists after base + incoming deltas are merged, so these assert the
 // merged result is validated and the install is left untouched on rejection.
@@ -1418,6 +1517,23 @@ describe("getProjectThemeSettings", () => {
     const res = await callController(getProjectThemeSettings, { params: {} });
     assert.equal(res._status, 200);
     assert.ok(res._json.settings);
+  });
+
+  it("leaves out names and labels that aren't text", async () => {
+    const themePath = getProjectThemeJsonPath("theme-test-project");
+    const original = await fs.readFile(themePath, "utf8");
+    const both = { en: "Colour", el: "Χρώμα" };
+    await fs.writeJson(themePath, {
+      name: both,
+      version: "1.0.0",
+      settings: { global: { colors: [{ id: "bg", type: "color", label: both, description: both }] } },
+    });
+    try {
+      const res = await callController(getProjectThemeSettings, { params: {} });
+      assert.deepEqual(res._json, { version: "1.0.0", settings: { global: { colors: [{ id: "bg", type: "color" }] } } });
+    } finally {
+      await fs.outputFile(themePath, original);
+    }
   });
 
   it("returns 404 when theme.json is missing", async () => {

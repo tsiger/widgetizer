@@ -100,6 +100,25 @@ describe("validateCollectionSchema (pure)", () => {
     assert.equal(normalized.defaultSort, "manual");
   });
 
+  it("still loads a schema whose names or labels aren't text, under its type", () => {
+    const both = { en: "News", el: "Νέα" };
+    const settings = [{ ...NEWS_SCHEMA.settings[0], label: both }, ...NEWS_SCHEMA.settings.slice(1)];
+    const { valid, normalized } = svc.validateCollectionSchema(
+      { ...NEWS_SCHEMA, displayName: both, displayNamePlural: both, settings },
+      "news",
+    );
+    assert.equal(valid, true);
+    assert.equal(normalized.displayName, "news");
+    assert.equal(normalized.displayNamePlural, undefined);
+    assert.deepEqual(normalized.settings, NEWS_SCHEMA.settings);
+  });
+
+  it("names a collection that has only a plural by its plural", () => {
+    const { normalized } = svc.validateCollectionSchema({ ...NEWS_SCHEMA, displayNamePlural: "Stories" }, "news");
+    assert.equal(normalized.displayName, "Stories");
+    assert.equal(normalized.displayNamePlural, "Stories");
+  });
+
   it("rejects a type that does not match its folder name", () => {
     const { valid, errors } = svc.validateCollectionSchema(NEWS_SCHEMA, "events");
     assert.equal(valid, false);

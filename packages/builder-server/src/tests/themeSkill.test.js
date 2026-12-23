@@ -136,6 +136,73 @@ describe("a theme's image sizes", () => {
   });
 });
 
+describe("a theme's names and labels", () => {
+  it("are errors when they aren't text, in the theme and in its updates", async () => {
+    const both = { en: "Name", el: "Όνομα" };
+    const findings = await findingsAfter("non-text", async (dir) => {
+      await editJson(path.join(dir, "theme.json"), (manifest) => {
+        manifest.name = both;
+        manifest.author = both;
+      });
+      await fs.outputJson(path.join(dir, "widgets", "odd", "schema.json"), {
+        type: "odd",
+        displayName: both,
+        aliases: [both],
+        settings: [
+          { id: "a", type: "text", label: both, description: both },
+          { id: "b", type: "range", label: "B", min: 0, max: 9, unit: both },
+          { id: "c", type: "select", label: "C", options: [{ value: "x", label: both }] },
+          { id: "d", type: "table", label: "D", columns: [{ id: "day", type: "text", label: both }] },
+        ],
+        blocks: [{ type: "row", displayName: both, settings: [] }],
+      });
+      await fs.outputJson(path.join(dir, "collection-types", "odd", "schema.json"), {
+        type: "odd",
+        displayName: both,
+        displayNamePlural: both,
+        settings: [{ id: "title", type: "text", label: "Title", usedAsTitle: true }],
+      });
+      await fs.outputJson(path.join(dir, "presets", "presets.json"), { presets: [{ id: "one", name: both, description: both }] });
+      await fs.outputJson(path.join(dir, "updates", "99.0.0", "theme.json"), { name: both, version: "99.0.0", author: "A" });
+    });
+    assert.equal(validate(path.join(TEST_ROOT, "mutations", "non-text")).name, "non-text");
+    const reported = findings.filter((finding) => finding.rule === "theme-text");
+    assert.ok(reported.every((finding) => finding.level === "error"));
+    assert.deepEqual(reported.map((finding) => `${finding.file} ${finding.message}`).sort(), [
+      'collection-types/odd/schema.json "displayName" must be text.',
+      'collection-types/odd/schema.json "displayNamePlural" must be text.',
+      'presets/presets.json "presets[0].description" must be text.',
+      'presets/presets.json "presets[0].name" must be text.',
+      'theme.json "author" must be text.',
+      'theme.json "name" must be text.',
+      'updates/99.0.0/theme.json "name" must be text.',
+      'widgets/odd/schema.json "aliases[0]" must be text.',
+      'widgets/odd/schema.json "blocks[0].displayName" must be text.',
+      'widgets/odd/schema.json "displayName" must be text.',
+      'widgets/odd/schema.json "settings[0].description" must be text.',
+      'widgets/odd/schema.json "settings[0].label" must be text.',
+      'widgets/odd/schema.json "settings[2].options[0].label" must be text.',
+      'widgets/odd/schema.json "settings[3].columns[0].label" must be text.',
+      'widgets/odd/schema.json "settings[1].unit" must be text.',
+    ].sort());
+    // Each is reported once: not also as missing.
+    const repeats = findings.filter((finding) => ["widget-name", "setting-label", "setting-options", "presets"].includes(finding.rule) && /label|name/i.test(finding.message));
+    assert.deepEqual(repeats.filter((finding) => finding.file.includes("odd") || finding.message.startsWith("Every preset")), []);
+  });
+});
+
+describe("an empty preset or block name", () => {
+  it("is text, so it is not reported", async () => {
+    const findings = await findingsAfter("empty-names", async (dir) => {
+      await fs.outputJson(path.join(dir, "presets", "presets.json"), { default: "one", presets: [{ id: "one", name: "" }] });
+      await editJson(path.join(dir, "widgets", "accordion", "schema.json"), (schema) => {
+        schema.blocks[0].displayName = "";
+      });
+    });
+    assert.deepEqual(findings, []);
+  });
+});
+
 describe("theme skill contract", () => {
   it("contract.json matches the app source", async () => {
     const committed = (await fs.readFile(CONTRACT_PATH, "utf8")).replace(/\r\n/g, "\n").split("\n");

@@ -22,6 +22,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { isSupportedSettingType } from "@widgetizer/core/config/settingTypes";
+import { dropNonText } from "@widgetizer/core/themeText";
 import { prefixInternalHref } from "@widgetizer/core/linkPrefixer";
 import { pageHref, itemHref, hrefFragment } from "@widgetizer/core/internalHref";
 import { itemUrlAt } from "@widgetizer/core/publishedUrls";
@@ -229,8 +230,12 @@ export function validateCollectionSchema(schema, folderName) {
     return { valid: false, errors, normalized: null };
   }
 
+  // Names and labels that aren't text count as missing rather than as errors: an
+  // invalid schema is skipped, which would hide the collection and its items.
+  const readable = dropNonText("collection", schema);
   const normalized = {
-    ...schema,
+    ...readable,
+    displayName: readable.displayName || readable.displayNamePlural || schema.type,
     slugPrefix,
     defaultSort: schema.defaultSort ?? "manual",
   };
