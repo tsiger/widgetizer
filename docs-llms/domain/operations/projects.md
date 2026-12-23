@@ -112,7 +112,7 @@ The library is read before the response starts streaming: once the ZIP is being 
 
 ## Import an editable-project backup
 
-1. Validate upload size, ZIP safety, nonempty archive, one media-metadata entry, manifest shape, restorable languages, and installed theme availability.
+1. Validate upload size, ZIP safety, nonempty archive, one media-metadata entry, manifest shape, and restorable languages. The theme need not be installed: the backup holds the project's own copy, and only theme updates need the installed one.
 2. Allocate a new project name/folder/UUID and extract into a temporary directory.
 3. Recover theme version from the manifest or copied theme metadata.
 4. Validate content JSON, media paths and translations, and collection item slugs before creating the destination directory.

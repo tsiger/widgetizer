@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * The import dialog asks whether a chosen backup's theme is installed
- * before uploading: a missing theme is named and nothing is sent, and when the
- * check can't tell, the import goes ahead and the server decides.
+ * The import dialog asks whether a chosen backup's theme is installed before
+ * uploading: a missing theme is named in a note, and the import goes ahead
+ * whatever the answer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -53,17 +53,37 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the import dialog's theme check", () => {
-  it("names a theme that isn't installed and uploads nothing", async () => {
+  it("names a theme that isn't installed and still imports", async () => {
     readBackupTheme.mockResolvedValue("meridian");
     await chooseBackup();
     expect(screen.getByText("projects.importModal.themeNotInstalled:meridian")).toBeTruthy();
-    expect(screen.queryByText("backup.zip")).toBeNull();
-    expect(importButton().disabled).toBe(true);
-    expect(importProject).not.toHaveBeenCalled();
+    expect(screen.getByText("backup.zip")).toBeTruthy();
+    await act(async () => fireEvent.click(importButton()));
+    expect(importProject).toHaveBeenCalledTimes(1);
   });
 
-  it("imports a backup whose theme is installed", async () => {
+  it("drops the note when another backup is chosen or the dialog closes", async () => {
+    const note = () => screen.queryByText("projects.importModal.themeNotInstalled:meridian");
+    readBackupTheme.mockResolvedValueOnce("meridian");
     await chooseBackup();
+    expect(note()).toBeTruthy();
+    // Gone as soon as the other file is chosen, not once its check answers.
+    let answer;
+    readBackupTheme.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await chooseBackup();
+    expect(note()).toBeNull();
+    await act(async () => answer("arch"));
+    expect(note()).toBeNull();
+
+    readBackupTheme.mockResolvedValueOnce("meridian");
+    await chooseBackup();
+    await act(async () => fireEvent.click(screen.getByText("common.cancel")));
+    expect(note()).toBeNull();
+  });
+
+  it("says nothing about a theme that is installed", async () => {
+    await chooseBackup();
+    expect(screen.queryByText(/themeNotInstalled/)).toBeNull();
     expect(screen.getByText("backup.zip")).toBeTruthy();
     await act(async () => fireEvent.click(importButton()));
     expect(importProject).toHaveBeenCalledTimes(1);

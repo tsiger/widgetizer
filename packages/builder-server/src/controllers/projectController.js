@@ -10,7 +10,7 @@ import {
   APP_ROOT,
   getProjectDir,
   getProjectImagesDir,
-  getThemeDir,
+  getProjectThemeJsonPath,
 } from "../config.js";
 import { randomUUID } from "node:crypto";
 import { ZIP_MIME_TYPES } from "../utils/mimeTypes.js";
@@ -25,6 +25,7 @@ import { stripHtmlToText } from "../services/sanitizationService.js";
 import { readSiteIdentity } from "../services/siteIdentityInput.js";
 import { registerPresetMedia } from "../services/presetMedia.js";
 import { isReservedItemSlug } from "@widgetizer/core/contentAddress";
+import { themeDisplayName } from "@widgetizer/core/themeManifest";
 import { isValidSiteUrl, siteUrlHasQueryOrFragment } from "@widgetizer/core/urlSafety";
 import {
   DEFAULT_LANGUAGE,
@@ -349,23 +350,22 @@ export async function getAllProjects(req, res) {
       return themeMetadataById.get(themeId);
     };
 
-    // Enrich projects with hasThemeUpdate flag and theme display name
+    // Enrich projects with hasThemeUpdate flag and theme display name. The name
+    // comes from the project's own copy of the theme, which may be the only one:
+    // a project can be here without its theme being installed.
     const enrichedProjects = await Promise.all(
       projects.map(async (project) => {
         let hasThemeUpdate = false;
-        let themeName = project.theme; // Fallback to folder ID
+        const projectTheme = await fs.readJson(getProjectThemeJsonPath(project.folderName)).catch(() => null);
+        const themeName = themeDisplayName(projectTheme, project.theme);
 
-        if (project.theme) {
+        // Only flag updates if the project has opted in via receiveThemeUpdates
+        if (project.theme && project.receiveThemeUpdates) {
           try {
-            const { theme: themeData } = await getThemeMetadata(project.theme);
-            themeName = themeData.name || project.theme;
-
-            // Only flag updates if the project has opted in via receiveThemeUpdates
-            if (project.receiveThemeUpdates) {
-              hasThemeUpdate = hasAvailableUpdate(project.themeVersion, themeData.version);
-            }
+            const { theme: installedTheme } = await getThemeMetadata(project.theme);
+            hasThemeUpdate = hasAvailableUpdate(project.themeVersion, installedTheme.version);
           } catch {
-            // If theme doesn't exist or can't be read, use folder ID as fallback
+            // The theme isn't installed here, so there is nothing to update from.
           }
         }
 
@@ -1427,7 +1427,9 @@ async function backupContentProblem(dir, languages) {
 
 /**
  * Imports a project from an uploaded ZIP archive.
- * Validates the archive structure and theme compatibility before import.
+ * Validates the archive structure and content before import. The theme need not
+ * be installed: the backup holds the project's own copy, and only theme updates
+ * need the installed one.
  * @param {import('express').Request} req - Express request object with ZIP file in req.file
  * @param {import('express').Response} res - Express response object
  * @returns {Promise<void>}
@@ -1524,14 +1526,6 @@ export async function importProject(req, res) {
     // writes. The theme and preset name folders; the rest becomes the project row.
     const manifestProblem = importManifestProblem(manifest.project);
     if (manifestProblem) return res.status(400).json({ error: refusedBackupMessage(manifestProblem) });
-
-    // Check if theme exists
-    const themeDir = getThemeDir(manifest.project.theme);
-    if (!(await fs.pathExists(themeDir))) {
-      return res.status(400).json({
-        error: `Theme "${manifest.project.theme}" not found in this installation. Please install the theme first.`,
-      });
-    }
 
     // Resolve a unique name + folder pair using the same scheme as createProject.
     // If a project with the same name already exists, the imported one becomes

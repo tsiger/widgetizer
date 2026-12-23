@@ -122,6 +122,20 @@ after(async () => {
   await fs.remove(TEST_ROOT);
 });
 
+describe("a theme's image sizes", () => {
+  it("are warned about when the app would skip them", async () => {
+    const findings = await findingsAfter("image-sizes", (dir) =>
+      editJson(path.join(dir, "theme.json"), (manifest) => {
+        manifest.settings.imageSizes = { small: { width: 480 }, large: { enabled: false }, wide: { width: 20000 } };
+      }),
+    );
+    const warnings = findings.filter((finding) => finding.rule === "image-sizes");
+    assert.equal(warnings.length, 1, JSON.stringify(warnings));
+    assert.equal(warnings[0].level, "warning");
+    assert.match(warnings[0].message, /"wide" is ignored/);
+  });
+});
+
 describe("theme skill contract", () => {
   it("contract.json matches the app source", async () => {
     const committed = (await fs.readFile(CONTRACT_PATH, "utf8")).replace(/\r\n/g, "\n").split("\n");

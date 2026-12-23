@@ -52,7 +52,9 @@ File-type acceptance is enforced by the parser's `fileFilter` (`mediaUploadFileF
 
 Resizing is configured through **App Settings** (`media.imageProcessing.quality`, `media.imageProcessing.sizes`) — see [App Settings](core-appSettings.md) for the full config UI and defaults. Default sizes: `thumb` 150px, `small` 480px, `medium` 1024px, `large` 1920px; a single quality value (1–100) applies to all sizes unless a size overrides it.
 
-Themes can override the app-level sizes by defining `settings.imageSizes` in `theme.json`. When present, the theme sizes **replace** app settings for that project, except `thumb` which is **always generated** (the media UI needs it). Each size may carry its own `quality`, falling back to the global quality. Sizes are disabled with `enabled: false`.
+Themes can override the app-level sizes by defining `settings.imageSizes` in `theme.json`. The sizes come from the **project's own copy** of `theme.json`, never the installed theme: they belong with the CSS beside them, and the project may be here without its theme installed. When present, the theme sizes **replace** app settings for that project, except `thumb` which is **always generated** (the media UI needs it). Each size may carry its own `quality`, falling back to the global quality. Sizes are disabled with `enabled: false`, which needs no width. A theme update replaces the project's sizes with the new theme's (`mergeThemeSettings`).
+
+`readThemeImageSizes` (`packages/core/src/utils/themeManifest.js`) decides which sizes are usable, for uploads, the App Settings note and `validate:theme` alike. A size name can hold only letters, numbers, dashes and underscores; it cannot differ only in capitals from an earlier size or from `thumb`, since on Mac and Windows their files would be the same one; `width` is a whole number from 1 to 10,000; `quality` a whole number from 1 to 100; a theme can define at most 20 sizes. A size with an unusable name or width is skipped and the rest are kept; an unusable quality alone falls back to the global one. When none are usable, the app-level sizes apply.
 
 ```json
 {
@@ -67,7 +69,7 @@ Themes can override the app-level sizes by defining `settings.imageSizes` in `th
 }
 ```
 
-When the active project's theme defines `imageSizes`, the Image Sizes controls in App Settings are hidden behind an explanatory notice; file-size limit and quality remain editable. Resolution lives in `getImageProcessingSettings(projectId)` in `packages/builder-server/src/controllers/mediaController.js`.
+The Image Sizes controls in App Settings always stay editable; a note under their heading says whether the active project uses them or its theme's (see [App Settings](core-appSettings.md#theme-override-behavior)). Resolution lives in `getImageProcessingSettings(storage, scope)` in `packages/builder-server/src/controllers/mediaController.js`.
 
 ### Metadata Storage
 

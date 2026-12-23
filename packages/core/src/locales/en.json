@@ -593,7 +593,7 @@
       "fileTooLarge": "File size ({{size}}MB) exceeds the maximum allowed size of {{max}}MB. Please reduce the project size or increase the limit in Settings.",
       "importButton": "Import Backup",
       "importError": "Failed to import backup",
-      "themeNotInstalled": "This backup needs the theme \"{{theme}}\", which is not installed. Nothing was uploaded. Install the theme first, then import the backup again."
+      "themeNotInstalled": "The theme \"{{theme}}\" isn't installed here. You can still import this backup and work on the site, but it can't get theme updates until you install the theme."
     },
     "toasts": {
       "deleteSuccess": "Project \"{{name}}\" was deleted successfully",
@@ -1190,8 +1190,8 @@
       }
     },
     "messages": {
-      "imageSizesManagedByTheme": "Image sizes are managed by the selected theme ({{themeName}}). App settings are ignored. Thumbnails are still generated for the media library.",
-      "imageSizesManagedByThemeGeneric": "Image sizes are managed by the selected theme. App settings are ignored. Thumbnails are still generated for the media library.",
+      "imageSizesScope": "These sizes apply to all projects, except those whose theme defines its own image sizes.",
+      "imageSizesFromTheme": "This project uses the theme's ({{themeName}}) image sizes. Changes here will only apply to your other projects.",
       "noSettings": "No settings available"
     }
   }

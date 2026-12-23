@@ -1,8 +1,8 @@
 // Reads the theme a project backup was made with, in the browser, without
 // loading the backup: only the ZIP's directory and its small manifest entry are
-// read from the file. The import dialog uses it to refuse a backup whose theme
-// isn't installed before a long upload, so every failure here answers `null`
-// ("can't tell") and leaves the decision to the server, which checks again.
+// read from the file. The import dialog uses it to say when that theme
+// isn't installed. The backup imports either way, so every failure here answers
+// `null` ("can't tell") and the dialog says nothing.
 
 const MANIFEST_ENTRY = "project-export.json";
 

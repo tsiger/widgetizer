@@ -20,6 +20,7 @@ import { Hash, TokenKind, toValueSync } from "liquidjs";
 import { createLiquidEngine } from "@widgetizer/render-engine";
 import { splitAssetRef } from "@widgetizer/core/assetUrl";
 import { isValidLanguageCode } from "@widgetizer/core/languages";
+import { readThemeImageSizes } from "@widgetizer/core/themeManifest";
 import { readAreaDeclarations, areaWidgetProblem } from "@widgetizer/core/sharedAreas";
 import {
   isValidBlockId,
@@ -1137,9 +1138,9 @@ export function validateTheme(dir) {
       }
     }
 
-    if (isObject(settings?.imageSizes)) {
-      theme.imageSizes = new Set(["thumb", ...Object.keys(settings.imageSizes)]);
-    }
+    const imageSizes = readThemeImageSizes(manifest);
+    for (const problem of imageSizes.problems) warn(file, "image-sizes", problem);
+    if (imageSizes.sizes) theme.imageSizes = new Set(["thumb", ...Object.keys(imageSizes.sizes)]);
     const declarations = readAreaDeclarations(manifest);
     for (const problem of declarations.problems) error(file, "shared-areas", problem);
     theme.areas = new Set(declarations.areas.map((area) => area.id));

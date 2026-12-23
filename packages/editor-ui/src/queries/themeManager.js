@@ -123,21 +123,6 @@ export function getThemeScreenshotUrl(themeId) {
 }
 
 /**
- * Fetch a specific theme by its ID.
- * @param {string} themeId - The ID of the theme to retrieve
- * @returns {Promise<Theme>} The theme object with full details
- * @throws {Error} If the theme is not found or request fails
- */
-export async function getTheme(themeId) {
-  try {
-    return await apiFetchJson(`/api/themes/${themeId}`, {}, { expect: "object", fallbackMessage: "Failed to get theme" });
-  } catch (error) {
-    console.error("Error getting theme:", error);
-    rethrowQueryError(error, "Failed to get theme");
-  }
-}
-
-/**
  * Fetch available widgets for a theme.
  * Widgets are the building blocks for page content.
  * @param {string} [themeId] - The theme ID (uses active project's theme if not provided)
@@ -354,8 +339,7 @@ export async function getThemePresets(themeId) {
 }
 
 /**
- * Whether a theme's folder is installed, by the same test a project import
- * applies. Asks the presets route because it answers 404 only for a missing
+ * Whether a theme's folder is installed. Asks the presets route because it answers 404 only for a missing
  * folder: the themes list also leaves out a theme whose `theme.json` can't be
  * read, and is cached.
  * @param {string} themeId - The ID of the theme

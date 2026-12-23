@@ -256,6 +256,9 @@ The Folder Name field is currently hidden. Mark PROJ-012, PROJ-013, PROJ-015 and
 - [ ] PROJ-046 - Import a valid Widgetizer project backup ZIP.
   Expected: The import succeeds and the imported project opens as a new separate project.
 
+- [ ] PROJ-046B - Import a backup whose theme is not installed.
+  Expected: An amber note names the theme as soon as the file is chosen, and the import still succeeds. The project opens, edits, previews and exports.
+
 - [ ] PROJ-047 - Import a file that is not a ZIP.
   Expected: The import is rejected with a clear message and no project is created.
 
@@ -1381,11 +1384,11 @@ SITESET-011 to SITESET-016 use the Site Address field in Project details > Site.
 - [ ] APPSET-007 - Set image quality above 100 or blank.
   Expected: Invalid values are rejected.
 
-- [ ] APPSET-008 - Edit image size settings when the active theme does not own image sizes.
-  Expected: Controls are editable and save.
+- [ ] APPSET-008 - Edit image size settings when the active project's theme does not define image sizes.
+  Expected: Controls are editable and save. A grey text says the sizes apply to all projects, except those whose theme defines its own.
 
-- [ ] APPSET-009 - Open General settings when the active theme owns image sizes.
-  Expected: App image-size controls are hidden or disabled with an explanatory notice.
+- [ ] APPSET-009 - Edit image size settings when the active project's theme defines image sizes.
+  Expected: Controls are editable and save. An amber note names the theme and says changes only apply to the other projects.
 
 - [ ] APPSET-010 - Set Export versions to keep to a valid value.
   Expected: Value saves.

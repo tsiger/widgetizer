@@ -4,11 +4,11 @@ import SettingsRenderer from "@widgetizer/editor-ui/components/settings/Settings
 
 /**
  * AppSettingsPanel component
- * Renders app settings using JSON schema format with vertical tabs
+ * Renders app settings using JSON schema format with vertical tabs.
+ * `groupNotes` maps a group to what to show under its heading.
  */
-export default function AppSettingsPanel({ schema, settings, onChange, hiddenGroups = [], groupMessages = {} }) {
+export default function AppSettingsPanel({ schema, settings, onChange, groupNotes = {} }) {
   const { t } = useTranslation();
-  const hiddenGroupsSet = new Set(hiddenGroups);
 
   // Group settings by tab from the schema
   const settingsByTab = {};
@@ -41,30 +41,10 @@ export default function AppSettingsPanel({ schema, settings, onChange, hiddenGro
   const renderTabSettings = () => {
     const tabSettings = settingsByTab[activeTab] || [];
     let currentGroup = null;
-    const renderedHiddenGroups = new Set();
 
     return tabSettings
       .map(({ key, config }) => {
         const elements = [];
-
-        if (config.group && hiddenGroupsSet.has(config.group)) {
-          if (!renderedHiddenGroups.has(config.group)) {
-            const message = groupMessages[config.group];
-            if (message) {
-              elements.push(
-                <div
-                  key={`message_${config.group}`}
-                  className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
-                >
-                  {message}
-                </div>,
-              );
-            }
-            renderedHiddenGroups.add(config.group);
-          }
-
-          return elements;
-        }
 
         // Add group header if this is a new group
         if (config.group && config.group !== currentGroup && config.group !== "general") {
@@ -73,6 +53,7 @@ export default function AppSettingsPanel({ schema, settings, onChange, hiddenGro
           elements.push(
             <div key={`header_${config.group}`} className="border-t border-slate-300/70 pt-2">
               <h2 className="text-base font-semibold leading-7 text-slate-800">{translatedGroup}</h2>
+              {groupNotes[config.group]}
             </div>,
           );
         }

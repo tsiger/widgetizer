@@ -1,6 +1,6 @@
 import { useRef, useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { X, Upload, AlertCircle } from "lucide-react";
+import { X, Upload, AlertCircle, Info } from "lucide-react";
 import FileUploader from "@widgetizer/editor-ui/components/ui/FileUploader.jsx";
 import Button from "@widgetizer/editor-ui/components/ui/Button.jsx";
 import { importProject } from "@widgetizer/editor-ui/queries/projectManager";
@@ -11,9 +11,9 @@ import { showRejectedFiles } from "@widgetizer/editor-ui/utils/uploadFeedback";
 import { ZIP_ACCEPT, mapDropzoneRejections, validateZipFiles } from "@widgetizer/editor-ui/utils/uploadValidation";
 import { readBackupTheme } from "../../lib/backupManifest";
 
-// The theme a backup needs, when this installation doesn't have it. `null`
-// covers both "installed" and "can't tell" (an unreadable file, a failed
-// request): the server makes the same check and stays the authority.
+// The theme a backup was made with, when this installation doesn't have it.
+// `null` covers both "installed" and "can't tell" (an unreadable file, a failed
+// request).
 async function findMissingTheme(file) {
   const theme = await readBackupTheme(file);
   if (!theme) return null;
@@ -29,6 +29,7 @@ export default function ProjectImportModal({ isOpen, onClose, onSuccess }) {
   const [uploadProgress, setUploadProgress] = useState({});
   const [error, setError] = useState(null);
   const [checkingTheme, setCheckingTheme] = useState(false);
+  const [missingTheme, setMissingTheme] = useState(null);
   const abortControllerRef = useRef(null);
   // The file whose theme check is in flight; a newer choice or a close replaces
   // it, so a late answer for an older file is dropped.
@@ -44,6 +45,7 @@ export default function ProjectImportModal({ isOpen, onClose, onSuccess }) {
 
     themeCheckRef.current = null;
     setCheckingTheme(false);
+    setMissingTheme(null);
     setSelectedFile(null);
     setError(null);
     setUploading(false);
@@ -69,6 +71,7 @@ export default function ProjectImportModal({ isOpen, onClose, onSuccess }) {
     if (rejected.length > 0) {
       themeCheckRef.current = null;
       setCheckingTheme(false);
+      setMissingTheme(null);
       setError(rejected[0].reason);
       setSelectedFile(null);
       showRejectedFiles(showToast, rejected);
@@ -81,17 +84,16 @@ export default function ProjectImportModal({ isOpen, onClose, onSuccess }) {
     setSelectedFile(file);
     setError(null);
 
-    // Refuse a backup whose theme isn't installed now, before its upload.
+    // A backup imports without its theme installed, but the user should know
+    // before the upload what the project will go without.
+    setMissingTheme(null);
     themeCheckRef.current = file;
     setCheckingTheme(true);
-    const missingTheme = await findMissingTheme(file);
+    const missing = await findMissingTheme(file);
     if (themeCheckRef.current !== file) return;
     themeCheckRef.current = null;
     setCheckingTheme(false);
-    if (missingTheme) {
-      setSelectedFile(null);
-      setError(t("projects.importModal.themeNotInstalled", { theme: missingTheme }));
-    }
+    setMissingTheme(missing);
   };
 
   const handleImport = async () => {
@@ -144,6 +146,7 @@ export default function ProjectImportModal({ isOpen, onClose, onSuccess }) {
 
     themeCheckRef.current = null;
     setCheckingTheme(false);
+    setMissingTheme(null);
     setSelectedFile(null);
     setError(null);
     setUploading(false);
@@ -157,6 +160,7 @@ export default function ProjectImportModal({ isOpen, onClose, onSuccess }) {
     if (rejected.length > 0) {
       themeCheckRef.current = null;
       setCheckingTheme(false);
+      setMissingTheme(null);
       setSelectedFile(null);
       setError(rejected[0].reason);
       showRejectedFiles(showToast, rejected);
@@ -216,6 +220,15 @@ export default function ProjectImportModal({ isOpen, onClose, onSuccess }) {
                   <span className="text-sm font-medium text-slate-700">{selectedFile.name}</span>
                   <span className="text-xs text-slate-500">({(selectedFile.size / 1024 / 1024).toFixed(2)} MB)</span>
                 </div>
+              </div>
+            )}
+
+            {missingTheme && (
+              <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-sm flex items-start gap-2">
+                <Info size={20} className="text-amber-600 shrink-0 mt-0.5" />
+                <p className="text-sm text-amber-900">
+                  {t("projects.importModal.themeNotInstalled", { theme: missingTheme })}
+                </p>
               </div>
             )}
 

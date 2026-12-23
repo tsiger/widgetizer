@@ -10,7 +10,7 @@ App Settings lives in the admin shell at `/app-settings`, separate from the site
 
 - `/app-settings` is rendered inside the admin shell (`ProjectPickerLayout`).
 - The page is available even when there is no active project.
-- When an active project exists, `AppSettings.jsx` also loads the current theme with `getTheme(activeProject.theme)` so the UI can react to theme-defined image sizes (see [Theme Override Behavior](#theme-override-behavior)).
+- When an active project exists, `AppSettings.jsx` also loads the project's own copy of `theme.json` with `getThemeSettings(activeProject.id)` so the UI can say when the theme defines the image sizes (see [Theme Override Behavior](#theme-override-behavior)).
 
 ## Current Settings
 
@@ -31,7 +31,12 @@ Image-size generation, theme overrides, and the Sharp pipeline are documented in
 
 #### Theme Override Behavior
 
-When the active project's theme defines its own `imageSizes` in `theme.json`, the Image Sizes group is hidden in the App Settings UI and a notice is shown explaining that image sizes are managed by the theme. This logic is driven by a theme lookup in `AppSettings.jsx` (it passes `hiddenGroups`/`groupMessages` to `AppSettingsPanel`), not by the settings hook. If no active project exists, the global Image Sizes controls remain visible. See [core-media.md](core-media.md) for the full theme-override contract.
+The Image Sizes controls are always shown and editable, because they are app-wide. One text sits under their heading:
+
+- **The active project's theme has its own image sizes**: an amber note naming the theme, saying that changes here only apply to the other projects (`appSettings.messages.imageSizesFromTheme`).
+- **It has none, or no project is open**: a grey description saying that the sizes apply to all projects except those whose theme defines its own (`appSettings.messages.imageSizesScope`).
+
+`AppSettings.jsx` reads the project's own copy of `theme.json` through the same `readThemeImageSizes` rule an upload uses, so the note and the sizes an upload makes agree, and passes the text to `AppSettingsPanel` as `groupNotes`. See [core-media.md](core-media.md) for the full theme-override contract.
 
 ### Export Management Settings
 
@@ -57,7 +62,7 @@ The main page component acts as an orchestrator:
 - **Layout** — uses `PageLayout` for consistent page structure.
 - **Loading / Error States** — renders a loading spinner and an error state from the hook.
 - **Hook Integration** — uses the `useAppSettings` hook for all data management.
-- **Theme Awareness** — optionally loads the active project's theme so it can hide app-level image-size controls when the theme owns that configuration.
+- **Theme Awareness** — loads the active project's theme so it can say when the theme, not App Settings, decides that project's image sizes.
 - **Save / Cancel Actions** — provides save, reset, and cancel buttons with change tracking.
 - **Navigation Guard** — calls `useGuardedFormPage(hasChanges)` to block accidental navigation away from unsaved changes and to render the pink dirty-dot in the page title via `getDirtyTitle`. App Settings is a stay-in-place page (no navigation after save), so it ignores the hook's `navigateSafely`. See [core-hooks.md](core-hooks.md).
 - **Localization** — fully localized with `react-i18next`.
@@ -68,7 +73,7 @@ A dedicated component for rendering app settings:
 
 - **Schema-Driven Rendering** — works directly with the JSON schema format (no conversion logic).
 - **Tab Management** — automatic tab generation from schema configuration (`general`, `media`, `export`, `developer`).
-- **Group Organization** — supports setting groups (e.g. `appSettings.groups.imageSizes`) with visual separators, and accepts `hiddenGroups` / `groupMessages` for the theme-override notice.
+- **Group Organization** — supports setting groups (e.g. `appSettings.groups.imageSizes`) with visual separators, and accepts `groupNotes`, what to show under a group's heading, for the theme-override text.
 - **Localization** — tab labels, section titles, and all text are translated via translation keys.
 
 #### `useAppSettings.js` Hook (`packages/editor-ui/src/hooks/useAppSettings.js`)
@@ -108,7 +113,7 @@ Uploads go to the **active-project-scoped** route `POST /api/media/` (mounted vi
 
 ### Image Processing Configuration
 
-When processing an upload, the media controller calls `getImageProcessingSettings(projectId)` to load the current quality and enabled sizes (with theme overrides applied), then generates only the enabled sizes at their configured widths. Changes take effect on the next upload with no restart. The Sharp pipeline, size-generation fallbacks, and theme-override resolution live in [core-media.md](core-media.md).
+When processing an upload, the media controller calls `getImageProcessingSettings(storage, scope)` to load the current quality and enabled sizes (with theme overrides applied), then generates only the enabled sizes at their configured widths. Changes take effect on the next upload with no restart. The Sharp pipeline, size-generation fallbacks, and theme-override resolution live in [core-media.md](core-media.md).
 
 ## Security Considerations
 

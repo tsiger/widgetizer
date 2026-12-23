@@ -25,8 +25,8 @@ process.env.NODE_ENV = "test";
 
 const { DATA_DIR, getThemeDir, getProjectDir } = await import("../config.js");
 const { LocalAssetStorageAdapter, LocalStorageAdapter } = await import("@widgetizer/adapters-local");
-const { createProject, exportProject, importProject } = await import("../controllers/projectController.js");
-const { uploadTheme } = await import("../controllers/themeController.js");
+const { createProject, exportProject, getAllProjects, importProject } = await import("../controllers/projectController.js");
+const { invalidateThemeSourceCache, uploadTheme } = await import("../controllers/themeController.js");
 const { extractZipSafely } = await import("../utils/zipSafety.js");
 const { closeDb } = await import("../db/index.js");
 const projectRepo = await import("../db/repositories/projectRepository.js");
@@ -185,6 +185,27 @@ describe("a backup made by the app", () => {
     const [file] = mediaRepo.getMediaFiles(res._json.id).files;
     assert.equal(file.path, "/uploads/images/photo.jpg");
     assert.equal(file.translations?.el?.alt, "Fotografia");
+  });
+
+  it("imports with its theme not installed, and lists under the theme name it carries", async () => {
+    const themeDir = getThemeDir(THEME);
+    const away = path.join(TEST_ROOT, "theme-moved-away");
+    await fs.move(themeDir, away);
+    invalidateThemeSourceCache(THEME);
+    try {
+      const res = await importBuffer(sourceBackup);
+      assert.equal(res._status, 201, JSON.stringify(res._json));
+      assert.equal(await fs.pathExists(path.join(getProjectDir(res._json.folderName), "layout.liquid")), true);
+
+      const list = mockRes();
+      await getAllProjects(mockReq(), list);
+      const listed = list._json.find((project) => project.id === res._json.id);
+      assert.equal(listed.themeName, "Backup Checks");
+      assert.equal(listed.hasThemeUpdate, false);
+    } finally {
+      await fs.move(away, themeDir);
+      invalidateThemeSourceCache(THEME);
+    }
   });
 
   it("imports a text-only project that compresses well", async () => {

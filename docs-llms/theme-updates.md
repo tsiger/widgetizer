@@ -205,6 +205,7 @@ The update builds the new `theme.json` in three steps while it is prepared (`app
    - a setting the update **moved** to another group keeps the owner's `value` too (`carryMovedSettingValues`)
    - a **new** setting keeps the new definition as it is, including its preset-adjusted default and any `value` the theme itself supplies
    - a setting the theme **removed** is dropped, with its `value`
+   - `settings.imageSizes` comes whole from the new theme, or is absent when it has none: the sizes are the theme's design, not an owner's choice. Images already uploaded keep the copies they have
 
 Link defaults and values the new `theme.json` brings, the preset's included, are enriched with page references between steps 2 and 3, so an owner's carried-over value is left exactly as it was.
 

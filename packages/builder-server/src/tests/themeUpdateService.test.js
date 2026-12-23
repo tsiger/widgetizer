@@ -752,6 +752,16 @@ describe("mergeThemeSettings", () => {
     assert.equal(accent.value, "#green", "New setting should use default");
   });
 
+  it("takes the new theme's image sizes, whole", () => {
+    const theme = (imageSizes) => ({ settings: { global: {}, ...(imageSizes && { imageSizes }) } });
+    const old = theme({ card: { width: 500, enabled: false, quality: 60 }, gone: { width: 300 } });
+    const sizesAfter = (from, to) => mergeThemeSettings(from, to).settings.imageSizes;
+
+    assert.deepEqual(sizesAfter(old, theme({ card: { width: 1000, enabled: true } })), { card: { width: 1000, enabled: true } });
+    assert.deepEqual(sizesAfter(theme(), theme({ card: { width: 1000 } })), { card: { width: 1000 } });
+    assert.equal(sizesAfter(old, theme()), undefined);
+  });
+
   it("keeps the owner's value for a setting the update moved to another group", () => {
     const userTheme = {
       version: "1.0.0",

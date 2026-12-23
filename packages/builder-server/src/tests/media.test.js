@@ -13,7 +13,7 @@
  * Run with: node --test server/tests/media.test.js
  */
 
-import { describe, it, before, after, beforeEach, mock } from "node:test";
+import { describe, it, before, after, afterEach, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
 import path from "node:path";
@@ -45,6 +45,7 @@ const {
   getProjectDir,
   getProjectPagesDir,
   getProjectImagesDir,
+  getThemeDir,
 } = await import("../config.js");
 
 const projectRepo = await import("../db/repositories/projectRepository.js");
@@ -66,12 +67,13 @@ const {
 } = await import("../controllers/mediaController.js");
 const { closeDb } = await import("../db/index.js");
 const { metadataValidators } = await import("../routes/media.js");
-const { LocalAssetStorageAdapter } = await import("@widgetizer/adapters-local");
+const { LocalAssetStorageAdapter, LocalStorageAdapter } = await import("@widgetizer/adapters-local");
 
 // Real local asset adapter, rooted at the test data dir — so the byte-I/O the
 // controllers now do through req.adapters.assetStorage lands at the same on-disk
 // location the suite asserts against (DATA_DIR/projects/<folder>/uploads/...).
 const testAssetStorage = new LocalAssetStorageAdapter({ dataRoot: TEST_DATA_DIR });
+const testStorage = new LocalStorageAdapter({ dataRoot: TEST_DATA_DIR });
 
 // ============================================================================
 // Test constants
@@ -112,12 +114,10 @@ function mockReq({ params = {}, body = {}, files = null, file = null, scope, que
     // asset adapter needs to resolve the on-disk uploads dir.
     scope: scope ?? { projectId: params.projectId, folderName: PROJECT_FOLDER },
     // setupBuilderServer attaches req.adapters per-router in real routes; inject the
-    // real local asset adapter here so byte-I/O hits the test data dir, plus a storage
-    // stub exposing getProjectBase (the refreshMediaUsage handler resolves the working
-    // dir through it; mirrors LocalStorageAdapter).
+    // real local adapters here so byte-I/O hits the test data dir.
     adapters: {
       assetStorage: testAssetStorage,
-      storage: { getProjectBase: (s) => getProjectDir(s.folderName) },
+      storage: testStorage,
     },
     app: { locals: {} },
     [Symbol.for("express-validator#contexts")]: [],
@@ -1137,6 +1137,81 @@ describe("uploadProjectMedia", () => {
 // ============================================================================
 // updateMediaMetadata
 // ============================================================================
+
+describe("the image sizes an upload makes", () => {
+  const INSTALLED_THEME_JSON = path.join(getThemeDir("__media_test_theme__"), "theme.json");
+  const PROJECT_THEME_JSON = path.join(getProjectDir(PROJECT_FOLDER), "theme.json");
+
+  afterEach(async () => {
+    await fs.remove(path.dirname(INSTALLED_THEME_JSON));
+    await fs.remove(PROJECT_THEME_JSON);
+  });
+
+  /** Uploads a 1200px JPEG under the given project theme; name -> width of the copies made. */
+  async function uploadedSizes(projectTheme) {
+    if (projectTheme !== undefined) {
+      await fs.outputFile(
+        PROJECT_THEME_JSON,
+        typeof projectTheme === "string" ? projectTheme : JSON.stringify({ settings: { imageSizes: projectTheme } }),
+      );
+    }
+    await writeMediaFile(PROJECT_ID, { files: [] });
+    await fs.emptyDir(getProjectImagesDir(PROJECT_FOLDER));
+    const buffer = await createTestJpeg(1200, 800);
+    const res = await callController(uploadProjectMedia, {
+      params: { projectId: PROJECT_ID },
+      files: [
+        {
+          originalname: "sized.jpg",
+          filename: "sized.jpg",
+          mimetype: "image/jpeg",
+          size: buffer.length,
+          path: await stage("sized.jpg", buffer),
+        },
+      ],
+    });
+    assert.equal(res._status, 201, JSON.stringify(res._json));
+    assert.deepEqual(res._json.rejectedFiles, []);
+    const { sizes } = res._json.processedFiles[0];
+    return Object.fromEntries(Object.entries(sizes).map(([name, size]) => [name, size.width]));
+  }
+
+  const APP_SIZES = { thumb: 150, small: 480, medium: 1024 };
+
+  it("come from the project's own theme, not the installed one", async () => {
+    await fs.outputJson(INSTALLED_THEME_JSON, { settings: { imageSizes: { card: { width: 1000 } } } });
+    assert.deepEqual(await uploadedSizes({ card: { width: 500 } }), { thumb: 150, card: 500 });
+  });
+
+  it("come from the project's own theme when that theme isn't installed", async () => {
+    assert.deepEqual(await uploadedSizes({ card: { width: 500 } }), { thumb: 150, card: 500 });
+  });
+
+  it("are the app's when the project's theme has none, whatever the installed one has", async () => {
+    await fs.outputJson(INSTALLED_THEME_JSON, { settings: { imageSizes: { card: { width: 1000 } } } });
+    assert.deepEqual(await uploadedSizes('{ "settings": {} }'), APP_SIZES);
+  });
+
+  it("leave out only the sizes the app can't use", async () => {
+    const sizes = {
+      nothing: null,
+      "../../escape": { width: 300 },
+      wide: { width: 20000 },
+      off: { enabled: false },
+      card: { width: 500, quality: 400 },
+    };
+    assert.deepEqual(await uploadedSizes(sizes), { thumb: 150, card: 500 });
+  });
+
+  it("are the app's when none of the theme's can be used, or its file can't be read", async () => {
+    assert.deepEqual(await uploadedSizes({ wide: { width: 20000 } }), APP_SIZES);
+    assert.deepEqual(await uploadedSizes("{ not json"), APP_SIZES);
+  });
+
+  it("always include a thumbnail", async () => {
+    assert.deepEqual(await uploadedSizes({ thumb: { width: 200, enabled: false } }), { thumb: 200 });
+  });
+});
 
 describe("updateMediaMetadata", () => {
   before(async () => {

@@ -6,14 +6,14 @@ import { pipeline } from "node:stream";
 import { v4 as uuidv4 } from "uuid";
 import sharp from "sharp";
 import { normalizeUploadName } from "../utils/uploadFileName.js";
-import { getThemeJsonPath } from "../config.js";
+import { readThemeImageSizes } from "@widgetizer/core/themeManifest";
 import { ALLOWED_MIME_TYPES, ALLOWED_UPLOAD_EXTENSIONS, getContentType, getMediaCategory } from "../utils/mimeTypes.js";
 import { getSetting } from "./appSettingsController.js";
 import { parseMediaUpload } from "../middleware/parseMediaUpload.js";
 import { getMaxUploadBytes, MAX_SVG_UPLOAD_BYTES } from "../utils/uploadLimits.js";
 import { getMediaUsage, refreshAllMediaUsageFromDir, ensureUsageSourceFormat } from "../services/mediaUsageService.js";
 import { withContentWriteLock, verifyFileUnused, recordDeletedMediaPaths } from "../services/contentCoordination.js";
-import { getProjectFolderName, getProjectDetails } from "../utils/projectHelpers.js";
+import { getProjectFolderName } from "../utils/projectHelpers.js";
 import { handleProjectResolutionError } from "../utils/projectErrors.js";
 import { requestLanguage } from "../utils/contentLanguage.js";
 import * as mediaRepo from "../db/repositories/mediaRepository.js";
@@ -24,48 +24,34 @@ import { stripHtmlToText, sanitizeSvg } from "../services/sanitizationService.js
 import { readMediaFile } from "../services/mediaService.js";
 
 
-// Get image processing settings from app settings
-async function getImageProcessingSettings(projectId) {
+/**
+ * The image sizes an upload to this project makes, as name -> { width, quality }.
+ * Sizes in the project's own copy of the theme replace the app's: they belong
+ * with the CSS beside them, which the installed theme may have moved on from.
+ */
+async function getImageProcessingSettings(storage, scope) {
   const quality = (await getSetting("media.imageProcessing.quality")) || 85;
-  const defaultSizesConfig = (await getSetting("media.imageProcessing.sizes")) || {
+  const appSizes = (await getSetting("media.imageProcessing.sizes")) || {
     thumb: { width: 150, enabled: true },
     small: { width: 480, enabled: true },
     medium: { width: 1024, enabled: true },
     large: { width: 1920, enabled: true },
   };
-  let sizesConfig = defaultSizesConfig;
+  let sizesConfig = appSizes;
 
-  // If projectId is provided, try to load theme-specific overrides
-  if (projectId) {
-    try {
-      const project = await getProjectDetails(projectId);
-      if (project && project.theme) {
-        const themeJsonPath = getThemeJsonPath(project.theme);
-        if (await fs.pathExists(themeJsonPath)) {
-          const themeConfig = await fs.readJson(themeJsonPath);
-          if (themeConfig.settings?.imageSizes) {
-            // When a theme defines image sizes, use them instead of app settings.
-            // Always ensure thumbnails are generated for the media library.
-            sizesConfig = {
-              ...themeConfig.settings.imageSizes,
-            };
-
-            const defaultThumb = defaultSizesConfig.thumb || { width: 150, enabled: true };
-            sizesConfig.thumb = {
-              ...defaultThumb,
-              ...(themeConfig.settings.imageSizes.thumb || {}),
-              enabled: true,
-            };
-          }
-        }
-      }
-    } catch (error) {
-      console.warn(
-        `[getImageProcessingSettings] Failed to load theme settings for project ${projectId}:`,
-        error.message,
-      );
-      // Fallback to global settings on error
+  try {
+    const themeJson = await storage.read(scope, "theme.json");
+    const { sizes: themeSizes } = readThemeImageSizes(themeJson && JSON.parse(themeJson.toString("utf8")));
+    if (themeSizes) {
+      // The media library needs a thumbnail, whatever the theme says.
+      const defaultThumb = appSizes.thumb || { width: 150 };
+      sizesConfig = { ...themeSizes, thumb: { ...defaultThumb, ...themeSizes.thumb, enabled: true } };
     }
+  } catch (error) {
+    console.warn(
+      `[getImageProcessingSettings] Could not read the theme of project ${scope.projectId}, using the app's image sizes:`,
+      error.message,
+    );
   }
 
   // Filter out disabled sizes and format for processing
@@ -79,6 +65,7 @@ async function getImageProcessingSettings(projectId) {
 
   return enabledSizes;
 }
+
 // Decode filenames supplied by upload clients without failing the whole request.
 function decodeFileName(filename) {
   try {
@@ -499,8 +486,7 @@ export async function uploadProjectMedia(req, res) {
     }
 
     const maxUploadBytes = await getMaxUploadBytes(req.adapters, scope);
-    // Pass projectId to allow theme overrides
-    const imageSizes = await getImageProcessingSettings(projectId);
+    const imageSizes = await getImageProcessingSettings(req.adapters.storage, scope);
 
     // Validate project ownership
     await getProjectFolderName(projectId);

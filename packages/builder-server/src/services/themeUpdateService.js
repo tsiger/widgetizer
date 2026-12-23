@@ -81,6 +81,8 @@ export async function checkForUpdates(projectId) {
  * Uses the new schema as source of truth for structure while preserving
  * user values for settings that exist in both versions.
  * Settings removed by theme author are dropped; new settings use defaults.
+ * Image sizes are the theme's design, not the owner's choice: the new theme's
+ * replace the old ones, to match the CSS the update brings.
  * @param {object} userThemeJson - User's current theme.json with customized values
  * @param {object} newThemeJson - New theme.json from the theme update
  * @returns {object} Merged theme.json with new structure and preserved user values
@@ -91,7 +93,9 @@ export function mergeThemeSettings(userThemeJson, newThemeJson) {
 
   // Merge settings values
   if (userThemeJson.settings && newThemeJson.settings) {
-    merged.settings = mergeSettingsObject(userThemeJson.settings, newThemeJson.settings);
+    const { imageSizes, ...newSettings } = newThemeJson.settings;
+    merged.settings = mergeSettingsObject(userThemeJson.settings, newSettings);
+    if (imageSizes !== undefined) merged.settings.imageSizes = imageSizes;
     carryMovedSettingValues(merged, userThemeJson);
   }
 

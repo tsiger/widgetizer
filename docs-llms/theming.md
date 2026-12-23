@@ -149,16 +149,20 @@ Themes can define custom image sizes that override the app-level settings. This 
 
 **Properties for each size:**
 
-- `width` (number): Maximum width in pixels
+- `width` (number): Maximum width in pixels, a whole number from 1 to 10,000. A size with `enabled: false` needs none
 - `enabled` (boolean): Whether to generate this size (default: `true`)
-- `quality` (number, optional): JPEG/WebP quality 1-100 (falls back to app setting)
+- `quality` (number, optional): JPEG/WebP quality, a whole number from 1 to 100 (falls back to app setting)
+
+A size name can hold only letters, numbers, dashes and underscores, two names (or a name and `thumb`) cannot differ only in capitals, and a theme can define at most 20 sizes. The app skips a size that breaks these rules and keeps the rest; an unusable `quality` alone falls back to the app setting. `npm run validate:theme` warns about both.
 
 **Key behaviors:**
 
 - When defined, theme sizes **replace** app settings entirely (not merged)
 - The `thumb` size is **always generated** for the media library, even if not defined
 - Users can reference these sizes in templates via the `image` tag: `{% image src: image, size: 'hero' %}`
-- The App Settings UI hides the Image Sizes controls when a theme defines them
+- An upload reads them from the project's own copy of `theme.json`, so an installed theme's newer sizes reach a project when it applies the theme update
+- A theme update replaces a project's sizes with the new theme's (they are not owner settings); images already uploaded keep the copies they have
+- App Settings keeps its Image Sizes controls editable for the other projects, with a note that this project uses the theme's
 
 ### Global Settings Schema
 

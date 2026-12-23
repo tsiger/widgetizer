@@ -863,6 +863,20 @@ describe("getAllProjects / getActiveProject", () => {
     assert.equal(res._json[0].themeName, "Test Theme");
   });
 
+  it("getAllProjects names the theme from the project's own copy, or by its folder when the name isn't text", async () => {
+    const created = await createTestProject("Own Copy");
+    const themeJson = path.join(getProjectDir(created.folderName), "theme.json");
+    const themeNameWith = async (name) => {
+      await fs.writeJson(themeJson, { name, version: "1.0.0" });
+      return (await callController(getAllProjects))._json[0].themeName;
+    };
+
+    assert.equal(await themeNameWith("Renamed Theme"), "Renamed Theme");
+    assert.equal(await themeNameWith({ en: "Theme" }), created.theme);
+    await fs.remove(themeJson);
+    assert.equal((await callController(getAllProjects))._json[0].themeName, created.theme);
+  });
+
   it("getActiveProject returns the active project", async () => {
     const created = await createTestProject("Active One");
 
@@ -1954,21 +1968,6 @@ describe("importProject", () => {
     assert.ok(res._json.error.includes("incomplete manifest"));
   });
 
-  it("rejects ZIP referencing a non-existent theme", async () => {
-    const manifest = {
-      ...baseManifest,
-      project: { ...baseManifest.project, theme: "non-existent-theme-xyz" },
-    };
-    const zipFile = buildImportZip(manifest);
-
-    const res = await callController(importProject, {
-      file: zipFile,
-    });
-
-    assert.equal(res._status, 400);
-    assert.ok(res._json.error.includes("not found"));
-  });
-
   it("rejects when no file is uploaded", async () => {
     const res = await callController(importProject, { file: null });
 
@@ -1977,16 +1976,11 @@ describe("importProject", () => {
   });
 
   it("cleans up on failure (no leftover project in DB)", async () => {
-    // Use a theme that doesn't exist to trigger failure after extraction
-    const manifest = {
-      ...baseManifest,
-      project: { ...baseManifest.project, theme: "ghost-theme-404" },
-    };
-    const zipFile = buildImportZip(manifest);
-
-    await callController(importProject, {
-      file: zipFile,
+    // A backup with nothing but its manifest fails after extraction.
+    const res = await callController(importProject, {
+      file: buildImportZip(baseManifest),
     });
+    assert.equal(res._status, 500);
 
     // Verify no project was left behind
     const data = await projectRepo.readProjectsData();

@@ -38,6 +38,7 @@
     "./structuredData": "./src/structuredData/index.js",
     "./dateFormat": "./src/utils/dateFormat.js",
     "./themeSettingChanges": "./src/utils/themeSettingChanges.js",
+    "./themeManifest": "./src/utils/themeManifest.js",
     "./themeReads": "./src/utils/themeReads.js",
     "./themeFonts": "./src/utils/themeFonts.js",
     "./config/settingTypes": "./src/config/settingTypes.js",

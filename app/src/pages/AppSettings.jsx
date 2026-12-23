@@ -7,39 +7,37 @@ import useGuardedFormPage from "@widgetizer/editor-ui/hooks/useGuardedFormPage";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { getTheme } from "@widgetizer/editor-ui/queries/themeManager";
+import { readThemeImageSizes, themeDisplayName } from "@widgetizer/core/themeManifest";
+import { getThemeSettings } from "@widgetizer/editor-ui/queries/themeManager";
 import useProjectStore from "@widgetizer/editor-ui/stores/projectStore";
 
 export default function AppSettings() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const activeProject = useProjectStore((state) => state.activeProject);
-  const [themeConfig, setThemeConfig] = useState(null);
+  const projectLoading = useProjectStore((state) => state.loading);
+  const [projectTheme, setProjectTheme] = useState(undefined);
   const { settings, loading, isSaving, hasChanges, schema, handleInputChange, handleSave, handleCancel } =
     useAppSettings();
 
   const { getDirtyTitle } = useGuardedFormPage(hasChanges);
 
+  // The project's own copy of the theme, because that is what its uploads use.
+  // Undefined while it loads, null when there is no project or no readable copy.
   useEffect(() => {
     let isCancelled = false;
 
     const loadTheme = async () => {
-      if (!activeProject?.theme) {
-        setThemeConfig(null);
-        return;
-      }
-
-      try {
-        const themeData = await getTheme(activeProject.theme);
-        if (!isCancelled) {
-          setThemeConfig(themeData);
-        }
-      } catch (error) {
-        console.error("Failed to load theme config for app settings:", error);
-        if (!isCancelled) {
-          setThemeConfig(null);
+      setProjectTheme(undefined);
+      let theme = null;
+      if (activeProject?.id) {
+        try {
+          theme = await getThemeSettings(activeProject.id);
+        } catch (error) {
+          console.error("Failed to load the project's theme for app settings:", error);
         }
       }
+      if (!isCancelled) setProjectTheme(theme);
     };
 
     loadTheme();
@@ -47,23 +45,21 @@ export default function AppSettings() {
     return () => {
       isCancelled = true;
     };
-  }, [activeProject?.theme]);
+  }, [activeProject?.id]);
 
-  const themeImageSizes = themeConfig?.settings?.imageSizes;
-  const hasThemeImageSizes = themeImageSizes && Object.keys(themeImageSizes).length > 0;
-  const themeName = themeConfig?.name || activeProject?.theme;
-  const imageSizesMessage = hasThemeImageSizes
-    ? themeName
-      ? t("appSettings.messages.imageSizesManagedByTheme", {
-          themeName,
-          defaultValue:
-            "Image sizes are managed by the selected theme ({{themeName}}). App settings are ignored. Thumbnails are still generated for the media library.",
-        })
-      : t("appSettings.messages.imageSizesManagedByThemeGeneric", {
-          defaultValue:
-            "Image sizes are managed by the selected theme. App settings are ignored. Thumbnails are still generated for the media library.",
-        })
-    : null;
+  // Nothing until it is known whose sizes the open project uses.
+  let imageSizesNote = null;
+  if (projectTheme !== undefined && (activeProject || !projectLoading)) {
+    imageSizesNote = readThemeImageSizes(projectTheme).sizes ? (
+      <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        {t("appSettings.messages.imageSizesFromTheme", {
+          themeName: themeDisplayName(projectTheme, activeProject?.theme),
+        })}
+      </p>
+    ) : (
+      <p className="form-description mt-1">{t("appSettings.messages.imageSizesScope")}</p>
+    );
+  }
 
   if (loading) {
     return (
@@ -94,14 +90,7 @@ export default function AppSettings() {
             schema={schema}
             settings={settings}
             onChange={handleInputChange}
-            hiddenGroups={hasThemeImageSizes ? ["appSettings.groups.imageSizes"] : []}
-            groupMessages={
-              hasThemeImageSizes
-                ? {
-                    "appSettings.groups.imageSizes": imageSizesMessage,
-                  }
-                : {}
-            }
+            groupNotes={{ "appSettings.groups.imageSizes": imageSizesNote }}
           />
         </div>
 
