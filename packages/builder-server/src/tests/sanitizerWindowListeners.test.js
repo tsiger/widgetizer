@@ -62,6 +62,12 @@ function listenersAddedBy(fn) {
   return windowListeners - start;
 }
 
+async function listenersAddedByAsync(fn) {
+  const start = windowListeners;
+  await fn();
+  return windowListeners - start;
+}
+
 const RICH = '<h2>Title</h2><p>Hello <strong>bold</strong> <a href="https://example.com" target="_blank">link</a></p><img src="/uploads/images/a.png" alt="x"><ul><li>one</li></ul>';
 
 describe("sanitizers leave the shared jsdom window without listeners", () => {
@@ -101,14 +107,14 @@ describe("sanitizers leave the shared jsdom window without listeners", () => {
     assert.equal(added, 0);
   });
 
-  it("sanitizeWidgetData on richtext settings and blocks adds none", () => {
+  it("sanitizeWidgetData on richtext settings and blocks adds none", async () => {
     const schema = {
       settings: [{ id: "body", type: "richtext" }],
       blocks: [{ type: "item", settings: [{ id: "text", type: "richtext" }] }],
     };
-    const added = listenersAddedBy(() => {
+    const added = await listenersAddedByAsync(async () => {
       for (let i = 0; i < 50; i++) {
-        sanitizeWidgetData(
+        await sanitizeWidgetData(
           { settings: { body: RICH }, blocks: { b1: { type: "item", settings: { text: RICH } } } },
           schema,
         );

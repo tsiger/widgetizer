@@ -13,6 +13,24 @@ const MAX_STRIP_PASSES = 5;
 const MAX_PLAIN_TEXT_LENGTH = 20_000;
 const MAX_RICH_TEXT_LENGTH = 200_000;
 
+// Rich text characters cleaned between two pauses: about a tenth of a second of work for
+// ordinary text. The largest texts each get a pause of their own.
+const CHARACTERS_BETWEEN_PAUSES = 50_000;
+let charactersSincePause = 0;
+
+/**
+ * Let other requests run once enough rich text has been cleaned. Every loop that cleans
+ * many values awaits this after each one: cleaning blocks the thread, and jsdom frees a
+ * page's memory only when the event loop turns, so without a pause large values add up
+ * until the process runs out. The count is shared by all renders, as the thread is.
+ */
+async function pauseIfDue() {
+  if (charactersSincePause < CHARACTERS_BETWEEN_PAUSES) return;
+  charactersSincePause = 0;
+  // A turn of the event loop: awaiting a settled promise would carry straight on.
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
 function stripHtmlOnce(value) {
   // Escaping `&` first is what keeps this faithful: the parser decodes entities, so
   // without it `?a=1&copy=2` would come back as `?a=1©=2` and a typed `&lt;b&gt;`
@@ -119,6 +137,7 @@ function richTextAsPlainText(value) {
  */
 export function sanitizeRichText(value, { allowImages = false, allowHeadings = false } = {}) {
   if (typeof value !== "string") return value;
+  charactersSincePause += value.length;
   const tags = [...RICHTEXT_BASE_TAGS];
   if (allowHeadings) tags.push(...RICHTEXT_HEADING_TAGS);
   if (allowImages) tags.push("img");
@@ -535,7 +554,14 @@ export function sanitizeThemeSettingValue(value, schema) {
 // Widget Data Sanitization
 // ============================================================================
 
-export function sanitizeWidgetData(resolvedWidgetData, schema) {
+/**
+ * Sanitize a widget's settings and blocks in place, by their schema types. Callers must
+ * await it before using the data: values are cleaned one by one, with pauses in between.
+ * @param {object} resolvedWidgetData - A clone the caller owns
+ * @param {object} schema - The widget's schema
+ * @returns {Promise<void>}
+ */
+export async function sanitizeWidgetData(resolvedWidgetData, schema) {
   // Sanitize top-level widget settings
   const settingsMap = buildSettingMap(schema.settings);
 
@@ -544,6 +570,7 @@ export function sanitizeWidgetData(resolvedWidgetData, schema) {
       const setting = settingsMap.get(key);
       if (setting) {
         resolvedWidgetData.settings[key] = sanitizeSettingValue(value, setting);
+        await pauseIfDue();
       }
     }
   }
@@ -566,6 +593,7 @@ export function sanitizeWidgetData(resolvedWidgetData, schema) {
         const setting = settingMap.get(key);
         if (setting) {
           block.settings[key] = sanitizeSettingValue(value, setting);
+          await pauseIfDue();
         }
       }
     }
@@ -595,8 +623,9 @@ export function sanitizeWidgetData(resolvedWidgetData, schema) {
  *
  * @param {object} item - Collection item with a .settings object
  * @param {object} schema - Collection-type schema with a .settings array
+ * @returns {Promise<void>} Await it before using the item, as with sanitizeWidgetData
  */
-export function sanitizeCollectionItemData(item, schema) {
+export async function sanitizeCollectionItemData(item, schema) {
   if (!item || !item.settings || !schema) return;
 
   // id -> setting (not just type): a `table` needs its column defs to sanitize cells per column.
@@ -613,6 +642,7 @@ export function sanitizeCollectionItemData(item, schema) {
       item.settings[key] = sanitizeTableValue(value, setting.columns);
     } else {
       item.settings[key] = sanitizeSettingValue(value, setting);
+      await pauseIfDue();
     }
   }
 }

@@ -11,6 +11,7 @@
 ### Text and SVG Limits
 
 - **Rich text:** one text can hold up to 200,000 characters, HTML tags included. A longer one, or one with extremely nested or repetitive HTML, is shown as plain text without its formatting. The text editor never creates HTML like that
+- **Large pages:** other work continues while a page with a lot of text is previewed or exported, and such a page no longer runs out of memory
 - **SVG uploads:** an SVG with too many shapes, or with groups nested too deeply, is refused with a message that says why
 
 ## [0.9.10] - 2026-10-22

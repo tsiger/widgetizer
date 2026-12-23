@@ -1292,9 +1292,9 @@ export function resolveCollectionItemLinks(
  *   `menu`-type settings into menu objects, and to pick the href shape of every
  *   uuid-resolved link. When omitted, menu settings pass through unresolved
  *   (back-compat) and links keep `.html`.
- * @returns {object} resolved + sanitized clone
+ * @returns {Promise<object>} resolved + sanitized clone
  */
-export function prepareCollectionItemForRender(
+export async function prepareCollectionItemForRender(
   item,
   schema,
   pagesByUuid,
@@ -1329,7 +1329,7 @@ export function prepareCollectionItemForRender(
       language: menuDeps.language || "",
     });
   }
-  sanitizeCollectionItemData(resolved, schema);
+  await sanitizeCollectionItemData(resolved, schema);
   // Resolve embedded media paths in richtext fields to the render mode's served base
   // (preview → live media URL, publish → assets/), so an inserted <img> loads without
   // the theme author wiring anything in the template. Runs after sanitize, on the clone.
