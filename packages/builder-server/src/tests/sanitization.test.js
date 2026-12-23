@@ -25,6 +25,7 @@ import {
   sanitizeImageSettingValue,
   sanitizeVideoPath,
 } from "../services/sanitizationService.js";
+import * as sanitizers from "../services/sanitizationService.js";
 import { cssVariableValue, hasCssValueBreaker, isCssVariableName } from "@widgetizer/core/cssVariables";
 
 // The per-setting check applied to every setting of a theme that has a value,
@@ -1395,6 +1396,144 @@ describe("stripHtmlToText", () => {
     assert.equal(stripHtmlToText("Tom & Jerry <script>x</script>"), "Tom & Jerry ");
     assert.equal(stripHtmlToText("5 > 3 & 2 < 4"), "5 > 3 & 2 < 4");
     assert.equal(stripHtmlToText('Sales & Support <em>"today"</em>'), 'Sales & Support "today"');
+  });
+});
+
+// ============================================================================
+// Markup that would take the parser seconds or minutes
+// ============================================================================
+
+describe("markup too complex to clean", () => {
+  const { sanitizeSvg, MarkupTooComplexError } = sanitizers;
+  const boldTags = (count) => Array.from({ length: count }, (_, i) => `<b a${i}>`).join("");
+  // Each is a few KB, or a shape whose cost grows much faster than its size.
+  const COSTLY = {
+    "formatting reopened in every paragraph": `<p>${boldTags(150)}${"<p>x".repeat(150)}`,
+    "few formatting tags, many paragraphs": `<p>${boldTags(40)}${"<p>x".repeat(3000)}`,
+    "deep nesting": "<div>x".repeat(700),
+    "deep nesting inside a template": `<template>${"<div>x".repeat(700)}</template>`,
+    "deep nesting inside noscript": `<body><noscript>${"<div>x".repeat(700)}</noscript>`,
+    "formatting left open by tables": Array.from({ length: 200 }, (_, i) => `<b a${i}><table><td></b></table>x`).join(""),
+    "thousands of table rows": `<table>${"<tr>x".repeat(6000)}</table>`,
+    "thousands of slots": "<slot>x</slot>".repeat(4000),
+    "many tags with hundreds of attributes": `<p ${Array.from({ length: 900 }, (_, i) => `a${i}`).join(" ")}>x</p>`.repeat(300),
+    // Removing a tag that holds very many children takes time that grows with their square.
+    "a removed tag with thousands of children": `<main>${"x<br>".repeat(12000)}</main>`,
+    "a removed tag with thousands of comments": `<main>x${"<!--c-->".repeat(12000)}</main>`,
+    "removed tags with thousands of children each": `<main>${"x<br>".repeat(1500)}</main>`.repeat(12),
+    "one tag with thousands of attributes": `<p ${Array.from({ length: 12000 }, (_, i) => `a${i}`).join(" ")}>x</p>`,
+  };
+  // Far above what a refusal takes, far below what cleaning these takes.
+  const LIMIT_MS = 400;
+  const timed = (run) => {
+    const start = performance.now();
+    const result = run();
+    const ms = performance.now() - start;
+    assert.ok(ms < LIMIT_MS, `took ${Math.round(ms)}ms`);
+    return result;
+  };
+
+  for (const [name, markup] of Object.entries(COSTLY)) {
+    it(`plain text: ${name}`, () => {
+      const text = timed(() => stripHtmlToText(markup));
+      assert.ok(!/[<>]/.test(text), "no tag may survive");
+      assert.equal(stripHtmlToText(text), text, "a second pass changes nothing");
+    });
+
+    it(`rich text: ${name}`, () => {
+      const html = timed(() => sanitizeRichText(markup));
+      assert.ok(!/[<>]/.test(html), "shown as plain text");
+      assert.match(html, /x/, "the words are kept");
+    });
+
+    it(`SVG: ${name}`, () => {
+      timed(() => assert.throws(() => sanitizeSvg(markup), MarkupTooComplexError));
+    });
+  }
+
+  it("plain text: a second pass changes nothing, whatever the characters", () => {
+    for (const words of ["a\r\nb", "a\rb", "a\0b", "\n  a", "  a  ", "a\fb", "&lt;b&gt; & c", "\0\fa", "\t\0\fa"]) {
+      for (const markup of ["<div>".repeat(60) + words, words + "<div>".repeat(5000)]) {
+        const once = stripHtmlToText(markup);
+        assert.equal(stripHtmlToText(once), once, `not stable for ${JSON.stringify(words)}`);
+      }
+    }
+  });
+
+  it("rich text shown as plain text cannot carry markup", () => {
+    const deep = "<div>".repeat(700);
+    const html = sanitizeRichText(
+      `${deep}Fish &amp; chips <<b>img src=x onerror=alert(1)</b>> <img src=x onerror="a>b"> &lt;script&gt;`,
+    );
+    assert.ok(!/[<>"]/.test(html));
+    assert.match(html, /Fish &amp; chips/, "an entity still shows as the character it stands for");
+    assert.match(html, /&lt;script&gt;/);
+  });
+
+  it("rich text shown as plain text keeps words of separate paragraphs apart", () => {
+    const html = sanitizeRichText(`<p>One</p><p>two<br>three <strong>fo</strong>ur</p>${"<div>".repeat(700)}`);
+    assert.equal(html.trim(), "One two three four");
+  });
+
+  it("shows rich text of any size quickly once it is over the limit", () => {
+    timed(() => sanitizeRichText("<".repeat(2_000_000)));
+    timed(() => sanitizeRichText(`<p>${"word ".repeat(400_000)}</p>`));
+  });
+
+  it("formats rich text up to 200,000 characters and shows longer text as plain words", () => {
+    const wrap = (length) => `<p>${"a".repeat(length - 7)}</p>`;
+    assert.equal(sanitizeRichText(wrap(200_000)), wrap(200_000));
+    assert.equal(sanitizeRichText(wrap(200_001)).trim(), "a".repeat(199_994));
+  });
+
+  it("keeps a paragraph with thousands of line breaks", () => {
+    const poem = `<p>${"line<br>".repeat(5000)}</p>`;
+    assert.equal(sanitizeRichText(poem), poem);
+  });
+
+  it("keeps the text formatting of imported content with many unusual tags", () => {
+    const imported = "<p><strong>a</strong> <s>b</s> <code>c</code> x<sup>2</sup></p><blockquote><p>d</p></blockquote><hr>".repeat(400);
+    assert.equal((sanitizeRichText(`<div>${imported}</div>`).match(/<strong>/g) || []).length, 400);
+  });
+
+  it("keeps a drawing with thousands of shapes in one group", () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg"><g>${'<path d="M0 0L1 1"></path>'.repeat(20000)}</g></svg>`;
+    assert.equal((sanitizeSvg(svg).match(/<path/g) || []).length, 20000);
+  });
+
+  // Inside <svg>, <html> is an unknown drawing tag, not the page's own.
+  it("refuses an SVG that hides thousands of children in an <html> tag", () => {
+    const svg = `<svg><html>${"<path/>".repeat(10000)}</html></svg>`;
+    timed(() => assert.throws(() => sanitizeSvg(svg), MarkupTooComplexError));
+  });
+
+  it("keeps thousands of shapes inside a link, a switch or a marker", () => {
+    for (const tag of ["a", "switch", "marker"]) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg"><${tag}>${"<path></path>".repeat(10000)}</${tag}></svg>`;
+      assert.equal((sanitizeSvg(svg).match(/<path/g) || []).length, 10000, tag);
+    }
+  });
+
+  it("strips a value whose only content is a frameset", () => {
+    assert.equal(stripHtmlToText("<frameset>"), "");
+    assert.equal(stripHtmlToText("<frameset><frame></frameset>x"), "");
+  });
+
+  it("keeps the formatting of a very long ordinary article", () => {
+    const article = '<h2>Title</h2><p>Some <strong>bold</strong> and <a href="/about">link</a> text</p><ul><li><p>One</p></li></ul>'.repeat(1500);
+    assert.ok(article.length > 150_000 && article.length < 200_000);
+    assert.equal(sanitizeRichText(article, { allowHeadings: true }), article);
+  });
+
+  it("keeps lists nested ten levels deep", () => {
+    const list = `${"<ul><li><p>Item</p>".repeat(10)}${"</li></ul>".repeat(10)}`;
+    assert.equal(sanitizeRichText(list), list);
+  });
+
+  it("keeps a large, layered drawing", () => {
+    const shape = '<path d="M0 0L10 10" fill="#123456" stroke="#000000" stroke-width="2"></path>';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg">${"<g>".repeat(25)}${"</g>".repeat(25)}${`<g>${shape}</g>`.repeat(8000)}</svg>`;
+    assert.equal((sanitizeSvg(svg).match(/<path/g) || []).length, 8000);
   });
 });
 

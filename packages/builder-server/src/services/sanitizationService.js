@@ -1,18 +1,41 @@
 import DOMPurify from "isomorphic-dompurify";
 import { sanitizeHref } from "@widgetizer/core/urlSafety";
 import { hasCssValueBreaker } from "@widgetizer/core/cssVariables";
+import { isMarkupTooComplex } from "../utils/markupLimits.js";
 import fontDefinitions from "@widgetizer/core/config/fonts.json" with { type: "json" };
 
 // Two passes settle every case seen so far; the cap only bounds crafted input.
 const MAX_STRIP_PASSES = 5;
+
+// Characters, tags included: well above any name, description or label, and any article
+// (200,000 is about 30,000 words). Past these a value is handled as text, without
+// building a page from it.
+const MAX_PLAIN_TEXT_LENGTH = 20_000;
+const MAX_RICH_TEXT_LENGTH = 200_000;
 
 function stripHtmlOnce(value) {
   // Escaping `&` first is what keeps this faithful: the parser decodes entities, so
   // without it `?a=1&copy=2` would come back as `?a=1©=2` and a typed `&lt;b&gt;`
   // would turn into a real `<b>`. Escaped first, entities in the input survive as the
   // literal text they were, while actual tags are still parsed and stripped.
-  return DOMPurify.sanitize(value.replaceAll("&", "&amp;"), { ALLOWED_TAGS: [], RETURN_DOM_FRAGMENT: true })
-    .textContent;
+  const fragment = DOMPurify.sanitize(value.replaceAll("&", "&amp;"), {
+    ALLOWED_TAGS: [],
+    RETURN_DOM_FRAGMENT: true,
+  });
+  // A <frameset> takes the place of the page's body, and leaves nothing to return.
+  return fragment?.textContent ?? "";
+}
+
+/** Strip until another pass changes nothing, or give up (`settled` is false). */
+function stripToFixedPoint(value) {
+  let text = value;
+  for (let pass = 0; pass < MAX_STRIP_PASSES; pass++) {
+    if (isMarkupTooComplex(text, { maxLength: MAX_PLAIN_TEXT_LENGTH })) break;
+    const next = stripHtmlOnce(text);
+    if (next === text) return { text, settled: true };
+    text = next;
+  }
+  return { text, settled: false };
 }
 
 /**
@@ -20,6 +43,9 @@ function stripHtmlOnce(value) {
  * Every plain-text field (names, descriptions, SEO text, menu labels, canonical URLs) goes
  * through this, on the route validator and again in the controller — so the result must be
  * one that sanitizing again cannot change.
+ *
+ * Text whose markup is too complex to clean only loses its angle brackets, so what was
+ * inside its tags stays as words.
  * @param {string} value - The input string
  * @returns {string} Plain text with all HTML tags removed, stable under repeated passes
  */
@@ -28,14 +54,13 @@ export function stripHtmlToText(value) {
   // Sanitize to a fixed point. Removing a tag can splice its neighbours into NEW markup
   // (`Use <<b>name</b>> here` -> `Use <name> here`), so one pass is not stable — and every
   // field here is sanitized twice (route validator, then controller) and again on each save.
-  let text = value;
-  for (let pass = 0; pass < MAX_STRIP_PASSES; pass++) {
-    const next = stripHtmlOnce(text);
-    if (next === text) return text;
-    text = next;
-  }
-  // Pathological input that never settles: drop the angle brackets so no tag can form.
-  return text.replaceAll("<", "").replaceAll(">", "");
+  const { text, settled } = stripToFixedPoint(value);
+  if (settled) return text;
+  // Too complex to clean, or pathological input that never settles: drop the angle brackets so no tag can form.
+  const words = text.replaceAll("<", "").replaceAll(">", "");
+  // The parser also rewrites line endings and drops null characters and leading spaces,
+  // so words short enough to be parsed on the next call settle now.
+  return stripToFixedPoint(words).text;
 }
 
 // Safe inline formatting tags/attrs produced by the Tiptap editor. Headings and `<img>`
@@ -64,12 +89,29 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   }
 });
 
+const TAG_RE = /<[^<>]*>/g;
+const INLINE_TAG_RE = /^<\/?(?:a|b|em|i|span|strong|u)\b/i;
+const HTML_ESCAPES = { "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+
+/**
+ * Rich text as unformatted words, for markup too complex to clean. The result is output
+ * with | raw like any rich text, so what is left after removing the tags is escaped.
+ * `&` stays: rich text is HTML, where `&amp;` already stands for a typed ampersand.
+ */
+function richTextAsPlainText(value) {
+  return value
+    .replace(TAG_RE, (tag) => (INLINE_TAG_RE.test(tag) ? "" : " "))
+    .replace(/ {2,}/g, " ")
+    .replace(/[<>"]/g, (character) => HTML_ESCAPES[character]);
+}
+
 /**
  * Sanitize richtext HTML, allowing only safe formatting tags. Headings (`h2`–`h4`) and
  * `<img>` are included only when the field opts in via `allow_headings` / `allow_images`,
  * so those capabilities are real per-field contracts enforced here (the render security
  * boundary) — not just hidden in the editor UI. Used for richtext fields before they are
- * output with | raw in templates.
+ * output with | raw in templates. Markup too complex to clean, or longer than
+ * MAX_RICH_TEXT_LENGTH, comes back as plain text.
  * @param {string} value - The raw HTML from the richtext editor.
  * @param {{allowImages?: boolean, allowHeadings?: boolean}} [options] - Field capabilities
  *   (default: neither headings nor images).
@@ -80,6 +122,9 @@ export function sanitizeRichText(value, { allowImages = false, allowHeadings = f
   const tags = [...RICHTEXT_BASE_TAGS];
   if (allowHeadings) tags.push(...RICHTEXT_HEADING_TAGS);
   if (allowImages) tags.push("img");
+  if (isMarkupTooComplex(value, { maxLength: MAX_RICH_TEXT_LENGTH, keptTags: new Set(tags) })) {
+    return richTextAsPlainText(value);
+  }
   return DOMPurify.sanitize(value, {
     ALLOWED_TAGS: tags,
     ALLOWED_ATTR: allowImages ? [...RICHTEXT_BASE_ATTR, "src", "alt"] : RICHTEXT_BASE_ATTR,
@@ -87,13 +132,28 @@ export function sanitizeRichText(value, { allowImages = false, allowHeadings = f
   });
 }
 
+// The SVG tags that hold a drawing's shapes, all kept by DOMPurify's SVG profile.
+const SVG_CONTAINER_TAGS = new Set(
+  "svg g defs symbol clipPath mask pattern marker switch a font text".split(" "),
+);
+
+/** An SVG nested too deeply, or with too many elements, to clean safely. */
+export class MarkupTooComplexError extends Error {
+  constructor() {
+    super("This SVG is too complex to process.");
+    this.name = "MarkupTooComplexError";
+  }
+}
+
 /**
  * Sanitize an uploaded SVG file's markup: DOMPurify's SVG profile, which drops
  * scripts, event-handler attributes and javascript: URLs.
  * @param {string} markup - The SVG file's text.
  * @returns {string} Sanitized SVG markup.
+ * @throws {MarkupTooComplexError}
  */
 export function sanitizeSvg(markup) {
+  if (isMarkupTooComplex(markup, { keptTags: SVG_CONTAINER_TAGS })) throw new MarkupTooComplexError();
   return DOMPurify.sanitize(markup, { USE_PROFILES: { svg: true } });
 }
 

@@ -15,6 +15,7 @@ All incoming data is validated and sanitized before reaching controllers.
 - `express-validator` rules on every API route that accepts input
 - `validateRequest` middleware (`packages/builder-server/src/middleware/validateRequest.js`) centralizes the validation-result check (one place, all routes)
 - Plain-text fields (project/page/menu names, descriptions, SEO text, menu labels and canonical URLs) use `stripHtmlToText()` (`packages/builder-server/src/services/sanitizationService.js`) — DOMPurify with `RETURN_DOM_FRAGMENT` + `textContent`, so all HTML is stripped and `&`, `<`, `>`, `"`, `'` are kept exactly as typed. Sanitizing to a string instead re-serialises, which stored `&amp;` whenever the value also contained a tag (fixed 2026-09-16). Sanitizing runs to a fixed point, so a value survives the route validator, the controller and every later save unchanged — which also means rows saved BEFORE the fix keep their `&amp;` as literal text: re-saving cannot tell old encoding apart from an ampersand entity the user typed, so only retyping the text clears it
+- Every value cleaned with DOMPurify is checked first, so a small crafted one can't hold up the process — see §5
 - Widget/block settings and collection-item settings use schema-aware sanitization via `sanitizationService.js` (DOMPurify for richtext, protocol blocking for links, allowlists for image/gallery/table) — see §2
 - Text/textarea fields rely on LiquidJS autoescape (`outputEscape: "escape"`) at render time
 
@@ -64,7 +65,17 @@ The image-path allowlists are strict allowlists (not blocklists) because the val
 
 - Local origins only (`applySharedMiddleware` in `createApp.js`): `cors` is given an origin predicate that allows `http:`/`https:` origins on `localhost`, `127.0.0.1` and `[::1]` (any port), plus requests with no `Origin` header. That keeps the dev split-origin flow (Vite :3000 → API :3001) working; same-origin consumers (Electron, the packaged web build serving the SPA) need no CORS at all. Allowed origins may also read `Content-Disposition` (`exposedHeaders`), so the dev editor saves a backup under the server's timestamped file name. Any other origin gets no `Access-Control-Allow-Origin` header, so a foreign website open in the same browser cannot read the unauthenticated local API cross-origin. A configurable, environment-specific allowlist for embedding hosts is still [pending](#cors--csp-hardening).
 
-### 5. Multi-layered SVG Sanitization
+### 5. Markup Too Complex to Clean, and SVG Sanitization
+
+**The check before DOMPurify.** DOMPurify on jsdom builds the whole page before cleaning it, synchronously, and a few KB of crafted markup can take it seconds: the HTML rules reopen unclosed formatting tags in every later paragraph, and removing a tag copies everything inside it. `isMarkupTooComplex` (`packages/builder-server/src/utils/markupLimits.js`) runs the same parser (`parse5`) into a plain tree first and stops it at the first limit passed: 50 levels of nesting, 200 attributes on a tag, 500 HTML tags other than ordinary text tags (table tags count towards these; SVG tags don't), or a total amount of work relative to the size of the value, with a fixed ceiling. The children of a tag that will be removed count for more the more there are, because moving them out takes time that grows with their square; each sanitizer names the tags it keeps. The three sanitizers in `sanitizationService.js` call it themselves, so stored content, imports and backups are covered as well as saves:
+
+- `stripHtmlToText` drops the angle brackets of such a value, or of one over 20,000 characters, and keeps every word, including those that were inside a tag.
+- `sanitizeRichText` returns such a value, or one over **200,000 characters** (tags included; about 30,000 words), as unformatted words with everything left escaped, since the result is output with `| raw`. Page and collection rich text is cleaned when it is rendered, so the stored value isn't changed. Theme-setting rich text is cleaned when it is saved, so there the plain words are what is stored, and the save reports the setting as corrected.
+- `sanitizeSvg` throws `MarkupTooComplexError`; the upload refuses that file with the code `SVG_TOO_COMPLEX` and stores the rest of the batch.
+
+The check bounds one value: about a second for text, and a few seconds for an SVG of several MB that is mostly text. It doesn't bound what many large values add up to in one request or page. New code that cleans author-supplied markup with DOMPurify must go through the same check. Formatting and validating exported pages (`utils/htmlProcessor.js`) parses the whole page without it, so a page with very large custom code can be slow to export; an embedding app can turn formatting off with `generateSite`'s `formatPages`.
+
+**SVG uploads.**
 
 All uploaded SVG files are sanitized twice:
 
