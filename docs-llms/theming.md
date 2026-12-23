@@ -137,7 +137,6 @@ Themes can define custom image sizes that override the app-level settings. This 
 {
   "settings": {
     "imageSizes": {
-      "thumb": { "width": 150, "enabled": true },
       "small": { "width": 480, "enabled": true },
       "medium": { "width": 1024, "enabled": true },
       "hero": { "width": 1600, "enabled": true, "quality": 90 },
@@ -158,7 +157,7 @@ A size name can hold only letters, numbers, dashes and underscores, two names (o
 **Key behaviors:**
 
 - When defined, theme sizes **replace** app settings entirely (not merged)
-- The `thumb` size is **always generated** for the media library, even if not defined
+- The app makes its own `thumb` size for the media library, whatever the theme defines. It is not for themes: never use it in a template, and leave it out of `imageSizes`
 - Users can reference these sizes in templates via the `image` tag: `{% image src: image, size: 'hero' %}`
 - An upload reads them from the project's own copy of `theme.json`, so an installed theme's newer sizes reach a project when it applies the theme update
 - A theme update replaces a project's sizes with the new theme's (they are not owner settings); images already uploaded keep the copies they have
@@ -655,7 +654,7 @@ For cases where you need just the image URL (e.g., CSS background images), use t
 
 | Parameter | Type    | Default      | Description                                             |
 | :-------- | :------ | :----------- | :------------------------------------------------------ |
-| `size`    | String  | `'medium'`   | Image size: `'thumb'`, `'small'`, `'medium'`, `'large'` |
+| `size`    | String  | `'medium'`   | Image size: `'small'`, `'medium'`, `'large'`, or a size the theme defines. Never `'thumb'` (see below) |
 | `class`   | String  | `''`         | CSS class to add to the `<img>` tag                     |
 | `lazy`    | Boolean | `true`       | Whether to add `loading="lazy"` attribute               |
 | `alt`     | String  | (from media) | Override alt text from media library                    |
@@ -668,12 +667,14 @@ For cases where you need just the image URL (e.g., CSS background images), use t
 
 **For path-only output:** use `output: 'path'` or `output: 'url'`. Optional: `size` (default `'medium'`). `srcset` and `sizes` are ignored in path-only mode.
 
+**Never use `size: 'thumb'`.** It is only for the media library's previews and an export leaves it out, so the picture shows in the editor and is missing from the published site. Use `'small'` for avatars, logos and other small pictures. `npm run validate:theme` reports it as an error.
+
 #### Usage Examples
 
 ```liquid
 <!-- Different sizes -->
 {% image src: widget.settings.heroImage, size: 'large' %}
-{% image src: widget.settings.thumbnail, size: 'thumb' %}
+{% image src: widget.settings.avatar, size: 'small' %}
 
 <!-- With CSS class -->
 {% image src: widget.settings.productImage, size: 'medium', class: 'product-photo' %}

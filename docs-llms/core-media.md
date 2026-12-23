@@ -50,7 +50,7 @@ File-type acceptance is enforced by the parser's `fileFilter` (`mediaUploadFileF
 
 ### Image Sizes (App Settings + Theme Overrides)
 
-Resizing is configured through **App Settings** (`media.imageProcessing.quality`, `media.imageProcessing.sizes`) — see [App Settings](core-appSettings.md) for the full config UI and defaults. Default sizes: `thumb` 150px, `small` 480px, `medium` 1024px, `large` 1920px; a single quality value (1–100) applies to all sizes unless a size overrides it.
+Resizing is configured through **App Settings** (`media.imageProcessing.quality`, `media.imageProcessing.sizes`) — see [App Settings](core-appSettings.md) for the full config UI and defaults. Default sizes: `thumb` 150px (only for the media library; never used by a widget, and left out of exports), `small` 480px, `medium` 1024px, `large` 1920px; a single quality value (1–100) applies to all sizes unless a size overrides it.
 
 Themes can override the app-level sizes by defining `settings.imageSizes` in `theme.json`. The sizes come from the **project's own copy** of `theme.json`, never the installed theme: they belong with the CSS beside them, and the project may be here without its theme installed. When present, the theme sizes **replace** app settings for that project, except `thumb` which is **always generated** (the media UI needs it). Each size may carry its own `quality`, falling back to the global quality. Sizes are disabled with `enabled: false`, which needs no width. A theme update replaces the project's sizes with the new theme's (`mergeThemeSettings`).
 
@@ -60,7 +60,6 @@ Themes can override the app-level sizes by defining `settings.imageSizes` in `th
 {
   "settings": {
     "imageSizes": {
-      "thumb": { "width": 150, "enabled": true },
       "small": { "width": 480, "enabled": true },
       "hero": { "width": 1600, "enabled": true, "quality": 90 },
       "large": { "enabled": false }
