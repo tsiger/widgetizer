@@ -63,7 +63,7 @@ export const PROFILE_NETWORKS = Object.freeze([
 
 export const WEEKDAYS = Object.freeze(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
 
-const MAX_LOCATIONS = 20;
+export const MAX_LOCATIONS = 20;
 const MAX_RANGES_PER_DAY = 4;
 const LIMITS = Object.freeze({
   name: 200,

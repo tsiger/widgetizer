@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { stripHtmlToText } from "../services/sanitizationService.js";
+import { pauseIfDue, stripHtmlToText } from "../services/sanitizationService.js";
 import { LIMIT_KEYS, MAX_MENU_ITEMS, MAX_MENU_DEPTH } from "@widgetizer/core/adapters";
 import { generateUniqueSlug } from "../utils/slugHelpers.js";
 import { generateCopyName } from "../utils/namingHelpers.js";
@@ -75,16 +75,19 @@ async function resolveMaxMenuItems(req) {
  * is depth/count-bounded by validateMenuTree before this runs, so the recursion
  * is safe (depth <= MAX_MENU_DEPTH).
  * @param {Array} items - Array of menu item objects
- * @returns {Array} Sanitized items
+ * @returns {Promise<Array>} Sanitized items
  */
-function sanitizeMenuItems(items) {
+async function sanitizeMenuItems(items) {
   if (!Array.isArray(items)) return [];
-  return items.map((item) => ({
-    ...item,
-    label: typeof item.label === "string" ? stripHtmlToText(item.label) : "",
-    link: typeof item.link === "string" ? stripHtmlToText(item.link) : "",
-    items: sanitizeMenuItems(item.items),
-  }));
+  const sanitized = [];
+  for (const item of items) {
+    const label = typeof item.label === "string" ? stripHtmlToText(item.label) : "";
+    await pauseIfDue();
+    const link = typeof item.link === "string" ? stripHtmlToText(item.link) : "";
+    await pauseIfDue();
+    sanitized.push({ ...item, label, link, items: await sanitizeMenuItems(item.items) });
+  }
+  return sanitized;
 }
 
 /**
@@ -328,7 +331,7 @@ export async function updateMenu(req, res) {
         return res.status(422).json({ error: msg });
       }
 
-      menuData.items = sanitizeMenuItems(menuData.items);
+      menuData.items = await sanitizeMenuItems(menuData.items);
 
       // Validate: every item must have a label
       if (!allItemsHaveLabels(menuData.items)) {

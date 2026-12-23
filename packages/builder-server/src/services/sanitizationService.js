@@ -13,18 +13,18 @@ const MAX_STRIP_PASSES = 5;
 const MAX_PLAIN_TEXT_LENGTH = 20_000;
 const MAX_RICH_TEXT_LENGTH = 200_000;
 
-// Rich text characters cleaned between two pauses: about a tenth of a second of work for
+// Characters cleaned between two pauses: about a tenth of a second of work for
 // ordinary text. The largest texts each get a pause of their own.
 const CHARACTERS_BETWEEN_PAUSES = 50_000;
 let charactersSincePause = 0;
 
 /**
- * Let other requests run once enough rich text has been cleaned. Every loop that cleans
- * many values awaits this after each one: cleaning blocks the thread, and jsdom frees a
+ * Let other requests run once enough text has been cleaned. Every loop that cleans many
+ * values, rich or plain, awaits this after each one: cleaning blocks the thread, and jsdom frees a
  * page's memory only when the event loop turns, so without a pause large values add up
  * until the process runs out. The count is shared by all renders, as the thread is.
  */
-async function pauseIfDue() {
+export async function pauseIfDue() {
   if (charactersSincePause < CHARACTERS_BETWEEN_PAUSES) return;
   charactersSincePause = 0;
   // A turn of the event loop: awaiting a settled promise would carry straight on.
@@ -69,6 +69,7 @@ function stripToFixedPoint(value) {
  */
 export function stripHtmlToText(value) {
   if (typeof value !== "string") return value;
+  charactersSincePause += value.length;
   // Sanitize to a fixed point. Removing a tag can splice its neighbours into NEW markup
   // (`Use <<b>name</b>> here` -> `Use <name> here`), so one pass is not stable — and every
   // field here is sanitized twice (route validator, then controller) and again on each save.
