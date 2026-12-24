@@ -1241,9 +1241,14 @@ export async function exportProject(req, res) {
     // restored library. Excluded even when the live library is empty, so
     // "this project has no media" restores as no media.
     const MEDIA_METADATA_ENTRY = "uploads/media.json";
+    // The manifest too: a theme made from an unpacked backup can carry one, and
+    // copies it into every project created from it. In any letter case, as an
+    // import refuses two names that differ only in that.
+    const MANIFEST_ENTRY = "project-export.json";
     const shouldExclude = (filePath) => {
       const relativePath = path.relative(projectDir, filePath);
-      if (relativePath.split(path.sep).join("/") === MEDIA_METADATA_ENTRY) return true;
+      const entryName = relativePath.split(path.sep).join("/").toLowerCase();
+      if (entryName === MEDIA_METADATA_ENTRY || entryName === MANIFEST_ENTRY) return true;
       return excludePatterns.some((pattern) => pattern.test(relativePath));
     };
 
@@ -1265,7 +1270,7 @@ export async function exportProject(req, res) {
     }
 
     async function* backupEntries() {
-      yield { name: "project-export.json", content: JSON.stringify(manifest, null, 2) };
+      yield { name: MANIFEST_ENTRY, content: JSON.stringify(manifest, null, 2) };
       yield* projectFiles(projectDir);
       // Serialize media metadata from SQLite into the ZIP. Written even when the
       // library is empty: the entry's presence is what tells a restore that this

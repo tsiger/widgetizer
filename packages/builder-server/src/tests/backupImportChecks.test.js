@@ -188,6 +188,20 @@ describe("a backup made by the app", () => {
     assert.equal(file.translations?.el?.alt, "Fotografia");
   });
 
+  for (const name of ["project-export.json", "Project-Export.json"]) {
+    it(`holds one manifest, its own, when the project folder has a ${name} left in it`, async () => {
+      const stray = path.join(getProjectDir(source.folderName), name);
+      await fs.writeJson(stray, { project: { name: "Someone else's", theme: "other" } });
+      try {
+        const res = await importBuffer(await backupOf(source.id));
+        assert.equal(res._status, 201, JSON.stringify(res._json));
+        assert.equal(res._json.theme, THEME);
+      } finally {
+        await fs.remove(stray);
+      }
+    });
+  }
+
   it("imports with its theme not installed, and lists under the theme name it carries", async () => {
     const themeDir = getThemeDir(THEME);
     const away = path.join(TEST_ROOT, "theme-moved-away");
