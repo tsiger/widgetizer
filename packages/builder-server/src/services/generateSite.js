@@ -8,6 +8,8 @@ import {
   renderSharedAreas,
   widgetSupportsTransparentHeader,
   planPagination,
+  createRenderResources,
+  attachRenderResources,
 } from "@widgetizer/render-engine";
 import { LIMIT_KEYS } from "@widgetizer/core/adapters";
 import { splitAssetRef } from "@widgetizer/core/assetUrl";
@@ -467,34 +469,51 @@ export async function* generateSite(deps, options) {
     for (const src of globals.enqueuedScripts.keys()) enqueuedAssetFiles.add(path.basename(splitAssetRef(src).path));
   };
 
-  const baseGlobals = () => ({
-    projectId,
-    apiUrl: "",
-    renderMode: "publish",
-    themeSettingsRaw: rawThemeSettings,
-    siteIcons,
-    enqueuedStyles: new Map(),
-    enqueuedScripts: new Map(),
-    assetVersion,
-    pagesByUuid,
-    collectionItemsByUuid,
-    cleanUrls,
-    // The renderer answers error markup for a layout or widget that fails and
-    // records it here; a page with any is refused, not written.
-    renderErrors: [],
-  });
-
-  // Read once for the whole site, like the renderer's own copy: which images
-  // have a `large` size decides the file a stored path is published as. A read
-  // that fails leaves every path naming its original. The export copies with the
-  // same read, and when it fails there too it copies every upload, originals
-  // included, so those paths still find their file.
+  // Read once for the whole site, shared between storage-path rewriting and the
+  // render engine: which images have a `large` size decides the file a stored
+  // path is published as. A read that fails leaves every path naming its
+  // original. The export copies with the same read, and when it fails there too
+  // it copies every upload, originals included, so those paths still find their
+  // file.
+  let mediaData = null;
   let publishedImageName = (name) => name;
   try {
-    publishedImageName = createPublishedImageNamer((await deps.getMediaFiles?.())?.files);
+    mediaData = (await deps.getMediaFiles?.()) ?? null;
+    publishedImageName = createPublishedImageNamer(mediaData?.files);
   } catch (error) {
     console.warn(`Could not read the media list for project ${projectId}: ${error.message}`);
   }
+
+  // Export-scoped cache shared across every page and collection item's fresh
+  // globals bag so media metadata, icons, preprocessed theme settings, menus,
+  // site strings and listing indexes are built once per export.
+  const renderResources = createRenderResources({
+    projectId,
+    projectDir,
+    mediaData,
+    publishedImageName,
+  });
+
+  const baseGlobals = () =>
+    attachRenderResources(
+      {
+        projectId,
+        apiUrl: "",
+        renderMode: "publish",
+        themeSettingsRaw: rawThemeSettings,
+        siteIcons,
+        enqueuedStyles: new Map(),
+        enqueuedScripts: new Map(),
+        assetVersion,
+        pagesByUuid,
+        collectionItemsByUuid,
+        cleanUrls,
+        // The renderer answers error markup for a layout or widget that fails and
+        // records it here; a page with any is refused, not written.
+        renderErrors: [],
+      },
+      renderResources,
+    );
 
   // Pages that could not be built, each once (a listing split into pages fails
   // on every one). Rendering goes on without writing them, so the refusal names

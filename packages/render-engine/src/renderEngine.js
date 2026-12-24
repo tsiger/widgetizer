@@ -76,6 +76,73 @@ const engineCache = new Map();
 // projectDir -> number, bumped by forgetProjectRenderCaches so an icon read
 // that was running then does not cache what it read.
 const iconGenerations = new Map();
+// Private symbol holding a pass/export-scoped cache on `sharedGlobals`, so
+// Liquid templates can never enumerate or observe internal cache state.
+const RENDER_RESOURCES = Symbol("widgetizerRenderResources");
+
+function buildMediaFilesMap(mediaData) {
+  const mediaFiles = {};
+  if (mediaData && Array.isArray(mediaData.files)) {
+    for (const file of mediaData.files) {
+      if (file.filename) {
+        mediaFiles[file.filename] = file;
+      }
+    }
+  }
+  return mediaFiles;
+}
+
+/**
+ * Create a pass-scoped cache for invariant render inputs (media metadata,
+ * flattened icons, preprocessed/resolved theme settings, menus, site strings,
+ * listing index). Callers that render many pages with fresh `sharedGlobals`
+ * (like `generateSite`) create one per export and attach it via
+ * `attachRenderResources`; single-page previews get one attached lazily on
+ * their `sharedGlobals`.
+ *
+ * Nothing here expires, so one set of resources is one render pass: a caller
+ * makes new `sharedGlobals` (or new resources) for each preview or export, and
+ * doesn't change the theme object or the page and item maps during it. A copy of
+ * `sharedGlobals` made by spread keeps the same resources. `mediaData` counts
+ * only with both `projectId` and `projectDir`: `null` then means the read failed
+ * and isn't tried again. Leave it out to have the engine read the list itself.
+ */
+function createRenderResources({ projectId, projectDir, mediaData, publishedImageName } = {}) {
+  const resources = {
+    mediaByScope: new Map(),
+    iconsByScope: new Map(),
+    preprocessedTheme: new WeakMap(),
+    resolvedTheme: new WeakMap(),
+    themeMeta: new WeakMap(),
+    runtimeSiteIcons: new Map(),
+    menuMapsByDir: new Map(),
+    siteStringsByScope: new Map(),
+    languageSettingsByProject: new Map(),
+    listingPagesByKey: new WeakMap(),
+  };
+  if (projectId && projectDir && mediaData !== undefined) {
+    resources.mediaByScope.set(`${projectId}\0${projectDir}`, {
+      mediaFiles: buildMediaFilesMap(mediaData),
+      publishedImageName: publishedImageName || null,
+    });
+  }
+  return resources;
+}
+
+function attachRenderResources(sharedGlobals, resources) {
+  if (sharedGlobals && resources) {
+    sharedGlobals[RENDER_RESOURCES] = resources;
+  }
+  return sharedGlobals;
+}
+
+function getRenderResources(sharedGlobals) {
+  if (!sharedGlobals || typeof sharedGlobals !== "object") return null;
+  if (!sharedGlobals[RENDER_RESOURCES]) {
+    sharedGlobals[RENDER_RESOURCES] = createRenderResources();
+  }
+  return sharedGlobals[RENDER_RESOURCES];
+}
 
 // One engine per project folder, kept with the project it was made for. A
 // folder freed by a deletion or rename can be given to another project, and in
@@ -434,8 +501,15 @@ async function loadPagesByUuid(deps) {
 async function ensureSiteStrings(deps, globals) {
   if (!globals) return null;
   if (globals.siteStrings === undefined) {
-    globals.siteStrings =
-      typeof deps.loadSiteStrings === "function" ? await deps.loadSiteStrings() : { en: coreSiteStringsEn.site };
+    const resources = getRenderResources(globals);
+    const hasLoader = typeof deps.loadSiteStrings === "function";
+    const scopeKey = `${deps.projectId}\0${deps.projectDir}\0${hasLoader ? 1 : 0}`;
+    if (resources?.siteStringsByScope.has(scopeKey)) {
+      globals.siteStrings = resources.siteStringsByScope.get(scopeKey);
+    } else {
+      globals.siteStrings = hasLoader ? await deps.loadSiteStrings() : { en: coreSiteStringsEn.site };
+      if (resources) resources.siteStringsByScope.set(scopeKey, globals.siteStrings);
+    }
   }
   if (globals.defaultLanguage === undefined) {
     globals.defaultLanguage = (await languageSettings(deps, globals)).defaultLanguage;
@@ -459,19 +533,63 @@ function settingDefault(setting, strings, language, defaultLanguage) {
 
 async function languageSettings(deps, sharedGlobals) {
   if (sharedGlobals?.languageSettings) return sharedGlobals.languageSettings;
+  const resources = getRenderResources(sharedGlobals);
+  if (resources?.languageSettingsByProject.has(deps.projectId)) {
+    const cached = resources.languageSettingsByProject.get(deps.projectId);
+    if (sharedGlobals) sharedGlobals.languageSettings = cached;
+    return cached;
+  }
   const projectData = await getProjectData(deps);
   const settings = {
     defaultLanguage: resolveLanguage("", projectData?.defaultLanguage),
     languages: Array.isArray(projectData?.languages) ? projectData.languages : [],
   };
+  if (resources) resources.languageSettingsByProject.set(deps.projectId, settings);
   if (sharedGlobals) sharedGlobals.languageSettings = settings;
   return settings;
+}
+
+async function ensureMenuMaps(deps, sharedGlobals) {
+  if (sharedGlobals?.menuMaps) return sharedGlobals.menuMaps;
+  const resources = getRenderResources(sharedGlobals);
+  if (resources?.menuMapsByDir.has(deps.projectDir)) {
+    const cached = resources.menuMapsByDir.get(deps.projectDir);
+    if (sharedGlobals) sharedGlobals.menuMaps = cached;
+    return cached;
+  }
+  const loaded = await loadMenuMaps(deps);
+  if (resources) resources.menuMapsByDir.set(deps.projectDir, loaded);
+  if (sharedGlobals) sharedGlobals.menuMaps = loaded;
+  return loaded;
+}
+
+async function ensureListingPages(deps, sharedGlobals, pagesByUuid) {
+  if (sharedGlobals?.listingPages) return sharedGlobals.listingPages;
+  const resources = getRenderResources(sharedGlobals);
+  const byDir = pagesByUuid && resources?.listingPagesByKey.get(pagesByUuid);
+  if (byDir?.has(deps.projectDir)) {
+    const cached = byDir.get(deps.projectDir);
+    if (sharedGlobals) sharedGlobals.listingPages = cached;
+    return cached;
+  }
+  const loaded = await loadListingIndex(deps, pagesByUuid);
+  if (resources && pagesByUuid) {
+    let map = resources.listingPagesByKey.get(pagesByUuid);
+    if (!map) {
+      map = new Map();
+      resources.listingPagesByKey.set(pagesByUuid, map);
+    }
+    map.set(deps.projectDir, loaded);
+  }
+  if (sharedGlobals) sharedGlobals.listingPages = loaded;
+  return loaded;
 }
 
 /**
  * Index which pages list each collection, for collection-item breadcrumbs. Only
  * the widget types actually placed on a page are read, so a project pays for its
- * own widgets rather than the theme's whole catalogue. Cached per render.
+ * own widgets rather than the theme's whole catalogue. Cached per render, or
+ * per export when its pages share render resources.
  * @param {RenderDeps} deps
  * @param {Map} pagesByUuid
  */
@@ -571,7 +689,7 @@ async function ensureBreadcrumbs(deps, sharedGlobals) {
 
   const resolved = await resolveItemFromPath(deps, target, itemLanguage);
   if (!sharedGlobals.listingPages) {
-    sharedGlobals.listingPages = await loadListingIndex(deps, pagesByUuid);
+    sharedGlobals.listingPages = await ensureListingPages(deps, sharedGlobals, pagesByUuid);
   }
   sharedGlobals.breadcrumbs = resolved
     ? buildBreadcrumbs({
@@ -793,6 +911,25 @@ async function loadMenuMaps(deps) {
   return { byUuid, bySlug };
 }
 
+function inspectThemeReferences(rawThemeSettings) {
+  const groups = rawThemeSettings?.settings?.global;
+  if (!groups) {
+    return { groupEntries: [], hasMenu: false, hasLink: false, hasRichtext: false, hasAny: false };
+  }
+  const groupEntries = Object.entries(groups).filter(([, items]) => Array.isArray(items));
+  let hasMenu = false;
+  let hasLink = false;
+  let hasRichtext = false;
+  for (const [, items] of groupEntries) {
+    for (const item of items) {
+      if (item?.type === "menu") hasMenu = true;
+      else if (item?.type === "link") hasLink = true;
+      else if (item?.type === "richtext") hasRichtext = true;
+    }
+  }
+  return { groupEntries, hasMenu, hasLink, hasRichtext, hasAny: hasMenu || hasLink || hasRichtext };
+}
+
 /**
  * Resolve the `link` and `menu` selections a theme declares in its site-wide
  * settings, exactly as widget settings are resolved.
@@ -810,18 +947,12 @@ async function loadMenuMaps(deps) {
  * @param {object} rawThemeSettings theme.json, whose settings.global holds the schema
  */
 export async function resolveThemeSettingReferences(processed, rawThemeSettings, deps, sharedGlobals, context) {
-  const groups = rawThemeSettings?.settings?.global;
-  if (!groups || !processed) return;
-
-  const groupEntries = Object.entries(groups).filter(([, items]) => Array.isArray(items));
-  const declares = (type) => groupEntries.some(([, items]) => items.some((item) => item?.type === type));
-  const hasMenu = declares("menu");
-  const hasLink = declares("link");
+  if (!processed) return;
   // Richtext too: seeding stamps stable refs into a theme's richtext anchors, and a
   // reference that is never resolved is worse than none — the anchor keeps the
   // address the theme shipped and silently stops following renames.
-  const hasRichtext = declares("richtext");
-  if (!hasMenu && !hasLink && !hasRichtext) return;
+  const { groupEntries, hasMenu, hasLink, hasRichtext, hasAny } = inspectThemeReferences(rawThemeSettings);
+  if (!hasAny) return;
 
   const globals = sharedGlobals || {};
   if (!globals.pagesByUuid) globals.pagesByUuid = await loadPagesByUuid(deps);
@@ -866,7 +997,7 @@ export async function resolveThemeSettingReferences(processed, rawThemeSettings,
     ctx.defaultLanguage ?? (await languageSettings(deps, sharedGlobals)).defaultLanguage ?? "";
 
   if (hasMenu) {
-    if (!globals.menuMaps) globals.menuMaps = await loadMenuMaps(deps);
+    if (!globals.menuMaps) globals.menuMaps = await ensureMenuMaps(deps, sharedGlobals);
     const menuDeps = {
       menuMaps: globals.menuMaps,
       pagesByUuid,
@@ -916,78 +1047,177 @@ export async function resolveThemeSettingReferences(processed, rawThemeSettings,
   }
 }
 
-/**
- * Creates base render context with common properties
- * @param {RenderDeps} deps
- * @param {object} rawThemeSettings
- * @param {string} renderMode
- * @param {object} sharedGlobals - Optional shared globals object to preserve enqueued assets
- */
-async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "preview", sharedGlobals = null) {
-  const { projectId } = deps;
+function flattenProjectIcons(projectIcons) {
+  if (projectIcons?.icons && typeof projectIcons.icons === "object") {
+    return projectIcons.icons;
+  }
+  const flatIcons = {};
+  if (projectIcons?.groups && typeof projectIcons.groups === "object") {
+    Object.values(projectIcons.groups).forEach((groupIcons) => {
+      Object.assign(flatIcons, groupIcons);
+    });
+  }
+  return flatIcons;
+}
 
-  // Validate project ID
-  if (!projectId) {
-    throw new Error("projectId must be provided to create render context");
+function getThemeMeta(rawThemeSettings, resources) {
+  const cacheable = rawThemeSettings && typeof rawThemeSettings === "object";
+  if (cacheable && resources?.themeMeta.has(rawThemeSettings)) {
+    return resources.themeMeta.get(rawThemeSettings);
+  }
+  const foundDateFormat = findThemeSetting(rawThemeSettings, { group: "general", id: "date_format" });
+  const meta = {
+    siteIconSrc: readThemeSetting(rawThemeSettings, { group: "general", id: "favicon" }) || "",
+    dateFormat: readThemeSetting(rawThemeSettings, { group: "general", id: "date_format" }),
+    dateFormatSetting: foundDateFormat?.group ? `${foundDateFormat.group}.date_format` : "general.date_format",
+  };
+  if (cacheable && resources) resources.themeMeta.set(rawThemeSettings, meta);
+  return meta;
+}
+
+async function resolveProcessedThemeSettings(
+  deps,
+  rawThemeSettings,
+  renderMode,
+  sharedGlobals,
+  resources,
+  { outputPathPrefix, language },
+) {
+  if (!rawThemeSettings || !rawThemeSettings.settings || !rawThemeSettings.settings.global) {
+    return {};
   }
 
-  // Process theme settings
-  const processedThemeSettings =
-    rawThemeSettings && rawThemeSettings.settings && rawThemeSettings.settings.global
-      ? deps.preprocessThemeSettings(rawThemeSettings)
-      : {};
+  let preprocessed = resources?.preprocessedTheme.get(rawThemeSettings);
+  if (!preprocessed) {
+    const refs = inspectThemeReferences(rawThemeSettings);
+    preprocessed = {
+      hasRefs: refs.hasAny,
+      hasMenu: refs.hasMenu,
+      base: deps.preprocessThemeSettings(rawThemeSettings),
+    };
+    if (resources) resources.preprocessedTheme.set(rawThemeSettings, preprocessed);
+  }
 
-  // The base of the preview's media, site-icon and form URLs. The shell may pass an
-  // absolute base in `sharedGlobals.apiUrl` (e.g. one that carries a path the
-  // serving origin authorises by); OSS passes "", so its preview URLs stay
-  // origin-relative and resolve against the render document's own origin.
-  // Publish output never uses it.
-  const apiUrl = (sharedGlobals && sharedGlobals.apiUrl) || "";
+  // Without menu/link/richtext global settings, resolveThemeSettingReferences is
+  // a no-op so the preprocessed object is invariant across depths and languages.
+  if (!preprocessed.hasRefs) {
+    return preprocessed.base;
+  }
 
-  // Depth-aware output prefix for static export. Collection item pages render one
-  // directory deep ({slugPrefix}/{slug}.html), so their asset/link hrefs need an
-  // `outputPathPrefix` (e.g. "../") to resolve from the nested location. Root pages
-  // (and all preview rendering) use "" — behaviour is unchanged for them. The caller
-  // passes it in via sharedGlobals; default empty.
-  const outputPathPrefix = (sharedGlobals && sharedGlobals.outputPathPrefix) || "";
+  // Resolve reference-bearing settings per (mode, depth, language, cleanUrls,
+  // defaultLanguage) AND reference-map identities onto a fresh clone so base
+  // settings stay untouched and different depths, languages, or caller-supplied
+  // page/item/menu maps sharing one resources bag never see stale resolutions.
+  let cleanUrls;
+  if (sharedGlobals?.cleanUrls !== undefined) {
+    cleanUrls = sharedGlobals.cleanUrls === true;
+  } else {
+    const projectData = await getProjectData(deps);
+    cleanUrls = !!projectData?.cleanUrls;
+    if (sharedGlobals) sharedGlobals.cleanUrls = cleanUrls;
+  }
+  const defaultLanguage = (await languageSettings(deps, sharedGlobals)).defaultLanguage ?? "";
+  const resolvedKey = `${renderMode}\0${outputPathPrefix}\0${language}\0${cleanUrls ? 1 : 0}\0${defaultLanguage}`;
 
-  // Determine image base path based on render mode
-  // Publish mode uses assets/images/ for consistent CSS path resolution
-  const imageBasePath =
-    renderMode === "publish" ? `${outputPathPrefix}assets/images` : `${apiUrl}/api/media/projects/${projectId}/uploads/images`;
+  const effectivePages = sharedGlobals?.pagesByUuid ?? null;
+  const effectiveItems = sharedGlobals?.collectionItemsByUuid ?? null;
+  const effectiveMenus = preprocessed.hasMenu
+    ? (sharedGlobals?.menuMaps ?? resources?.menuMapsByDir.get(deps.projectDir) ?? null)
+    : null;
 
-  // Determine file base path based on render mode (for PDF and other file assets)
-  const fileBasePath =
-    renderMode === "publish" ? `${outputPathPrefix}assets/files` : `${apiUrl}/api/media/projects/${projectId}/uploads/files`;
+  let resolvedByKey = resources?.resolvedTheme.get(rawThemeSettings);
+  const cachedEntries = resolvedByKey?.get(resolvedKey);
+  if (cachedEntries) {
+    const match = cachedEntries.find(
+      (entry) =>
+        entry.pagesByUuid === effectivePages &&
+        entry.collectionItemsByUuid === effectiveItems &&
+        entry.menuMaps === effectiveMenus,
+    );
+    if (match) {
+      // Resolving loads the menus onto the globals, where the collection loader
+      // reads them; a page served from the cache needs them there too.
+      if (effectiveMenus && !sharedGlobals.menuMaps) sharedGlobals.menuMaps = effectiveMenus;
+      return match.resolved;
+    }
+  }
 
-  // A theme may point a site-wide setting at a page, item or menu using the same
-  // inputs widgets use. Resolve those here, once, before anything reads them.
-  // Only the depth prefix is passed: Clean URLs and the default language are
-  // derived inside, because at this point in the render neither is stamped yet.
-  await resolveThemeSettingReferences(processedThemeSettings, rawThemeSettings, deps, sharedGlobals, {
+  let resolved;
+  try {
+    resolved = structuredClone(preprocessed.base);
+  } catch {
+    resolved = deps.preprocessThemeSettings(rawThemeSettings);
+  }
+
+  await resolveThemeSettingReferences(resolved, rawThemeSettings, deps, sharedGlobals, {
     outputPathPrefix,
+    language,
+    cleanUrls,
+    defaultLanguage,
   });
 
-  const siteIconSrc = readThemeSetting(rawThemeSettings, { group: "general", id: "favicon" }) || "";
-
-  // Load media metadata and create a useful map
-  let mediaFiles = {};
-  try {
-    const mediaData = await deps.getMediaFiles();
-    if (mediaData && Array.isArray(mediaData.files)) {
-      mediaData.files.forEach((file) => {
-        if (file.filename) {
-          mediaFiles[file.filename] = file;
-        }
-      });
+  if (resources) {
+    if (!resolvedByKey) {
+      resolvedByKey = new Map();
+      resources.resolvedTheme.set(rawThemeSettings, resolvedByKey);
     }
-  } catch (err) {
-    console.warn(`Could not read or parse media file for project ${projectId}: ${err.message}`);
+    let entries = resolvedByKey.get(resolvedKey);
+    if (!entries) {
+      entries = [];
+      resolvedByKey.set(resolvedKey, entries);
+    }
+    entries.push({
+      pagesByUuid: sharedGlobals?.pagesByUuid ?? null,
+      collectionItemsByUuid: sharedGlobals?.collectionItemsByUuid ?? null,
+      menuMaps: preprocessed.hasMenu ? (sharedGlobals?.menuMaps ?? null) : null,
+      resolved,
+    });
+  }
+  return resolved;
+}
+
+async function ensureMediaFiles(deps, renderMode, resources) {
+  const scopeKey = `${deps.projectId}\0${deps.projectDir}`;
+  let entry = resources?.mediaByScope.get(scopeKey);
+  if (!entry) {
+    let mediaData = null;
+    try {
+      mediaData = await deps.getMediaFiles();
+    } catch (err) {
+      console.warn(`Could not read or parse media file for project ${deps.projectId}: ${err.message}`);
+    }
+    entry = {
+      mediaFiles: buildMediaFilesMap(mediaData),
+      publishedImageName: null,
+    };
+    if (resources) resources.mediaByScope.set(scopeKey, entry);
+  }
+
+  if (renderMode === "publish" && !entry.publishedImageName) {
+    entry.publishedImageName = createPublishedImageNamer(entry.mediaFiles);
+  }
+
+  return {
+    mediaFiles: entry.mediaFiles,
+    publishedImageName: renderMode === "publish" ? entry.publishedImageName : null,
+  };
+}
+
+async function loadProjectIcons(deps, renderMode, resources) {
+  const { projectId } = deps;
+  // Taken before any read: if the project's render caches are dropped while this
+  // render reads icons.json, what it read may be the replaced file, so it is
+  // used for this render only and not cached.
+  const iconsGeneration = iconGenerations.get(deps.projectDir) || 0;
+  const scopeKey = `${projectId}\0${deps.projectDir}\0${renderMode}\0${iconsGeneration}`;
+
+  if (resources?.iconsByScope.has(scopeKey)) {
+    return resources.iconsByScope.get(scopeKey);
   }
 
   // Cache for project icons (with mtime tracking)
   if (!global.iconsCache) {
-    global.iconsCache = new Map(); // projectId -> { icons: {}, prefix: '', mtime: number, projectDir }
+    global.iconsCache = new Map(); // projectId -> { icons: {}, flatIcons: {}, prefix: '', mtime: number, projectDir }
   }
 
   // Only icons read from the folder this render uses count: a render still
@@ -1000,19 +1230,24 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
 
   // Check if icons need to be reloaded (new project, or file changed in preview mode)
   let shouldReloadIcons = !cachedIcons;
-  // Taken before any read: if the project's render caches are dropped while this
-  // render reads icons.json, what it read may be the replaced file, so it is
-  // used for this render only and not cached.
-  const iconsGeneration = iconGenerations.get(deps.projectDir) || 0;
   let loadedIcons = null;
   const keepIcons = (entry) => {
-    loadedIcons = { ...entry, projectDir: deps.projectDir };
+    loadedIcons = {
+      ...entry,
+      flatIcons: flattenProjectIcons(entry),
+      iconPrefix: entry.prefix || "",
+      projectDir: deps.projectDir,
+    };
     if ((iconGenerations.get(deps.projectDir) || 0) === iconsGeneration) global.iconsCache.set(projectId, loadedIcons);
   };
 
   // Fixed name; guarded so a symlinked icons.json can't pull JSON in from
-  // outside the project. null → treated as a missing file.
-  const iconsPath = await resolveInside(deps.projectDir, "assets", "icons.json");
+  // outside the project. null → treated as a missing file. Only resolved when
+  // icons must be loaded or checked for preview mtime changes.
+  let iconsPath;
+  if (shouldReloadIcons || renderMode === "preview") {
+    iconsPath = await resolveInside(deps.projectDir, "assets", "icons.json");
+  }
 
   if (!shouldReloadIcons && renderMode === "preview") {
     // In preview mode, check if file has been modified since last cache
@@ -1067,17 +1302,69 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
   }
 
   const projectIcons = loadedIcons || cachedIcons || { icons: {} };
-
-  // Flatten grouped icons into a single icons object for Liquid templates
-  // Supports both: { icons: {...} } and { groups: { "Category": {...} } }
-  let flatIcons = {};
-  if (projectIcons.icons && typeof projectIcons.icons === "object") {
-    flatIcons = projectIcons.icons;
-  } else if (projectIcons.groups && typeof projectIcons.groups === "object") {
-    Object.values(projectIcons.groups).forEach((groupIcons) => {
-      Object.assign(flatIcons, groupIcons);
-    });
+  const result = {
+    flatIcons: projectIcons.flatIcons ?? flattenProjectIcons(projectIcons),
+    iconPrefix: projectIcons.iconPrefix ?? projectIcons.prefix ?? "",
+  };
+  if (resources && (iconGenerations.get(deps.projectDir) || 0) === iconsGeneration) {
+    resources.iconsByScope.set(scopeKey, result);
   }
+  return result;
+}
+
+/**
+ * Creates base render context with common properties
+ * @param {RenderDeps} deps
+ * @param {object} rawThemeSettings
+ * @param {string} renderMode
+ * @param {object} sharedGlobals - Optional shared globals object to preserve enqueued assets
+ * @param {{ language?: string }} [options] - Optional overrides (e.g. item language before currentPageData is set)
+ */
+async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "preview", sharedGlobals = null, options = {}) {
+  const { projectId } = deps;
+
+  // Validate project ID
+  if (!projectId) {
+    throw new Error("projectId must be provided to create render context");
+  }
+
+  const resources = getRenderResources(sharedGlobals);
+
+  // The base of the preview's media, site-icon and form URLs. The shell may pass an
+  // absolute base in `sharedGlobals.apiUrl` (e.g. one that carries a path the
+  // serving origin authorises by); OSS passes "", so its preview URLs stay
+  // origin-relative and resolve against the render document's own origin.
+  // Publish output never uses it.
+  const apiUrl = (sharedGlobals && sharedGlobals.apiUrl) || "";
+
+  // Depth-aware output prefix for static export. Collection item pages render one
+  // directory deep ({slugPrefix}/{slug}.html), so their asset/link hrefs need an
+  // `outputPathPrefix` (e.g. "../") to resolve from the nested location. Root pages
+  // (and all preview rendering) use "" — behaviour is unchanged for them. The caller
+  // passes it in via sharedGlobals; default empty.
+  const outputPathPrefix = (sharedGlobals && sharedGlobals.outputPathPrefix) || "";
+
+  // Determine image base path based on render mode
+  // Publish mode uses assets/images/ for consistent CSS path resolution
+  const imageBasePath =
+    renderMode === "publish" ? `${outputPathPrefix}assets/images` : `${apiUrl}/api/media/projects/${projectId}/uploads/images`;
+
+  // Determine file base path based on render mode (for PDF and other file assets)
+  const fileBasePath =
+    renderMode === "publish" ? `${outputPathPrefix}assets/files` : `${apiUrl}/api/media/projects/${projectId}/uploads/files`;
+
+  const themeLanguage = options.language ?? sharedGlobals?.currentPageData?.language ?? "";
+  const processedThemeSettings = await resolveProcessedThemeSettings(
+    deps,
+    rawThemeSettings,
+    renderMode,
+    sharedGlobals,
+    resources,
+    { outputPathPrefix, language: themeLanguage },
+  );
+
+  const themeMeta = getThemeMeta(rawThemeSettings, resources);
+  const { mediaFiles, publishedImageName } = await ensureMediaFiles(deps, renderMode, resources);
 
   // Form submit URL and Turnstile site key — configurable via env vars.
   // In preview mode, uses the local server URL. In publish mode, the
@@ -1110,10 +1397,13 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
     globals.turnstileSiteKey = turnstileSiteKey;
   }
 
-  // Always ensure icons are present in globals (whether shared or new)
+  // Always ensure icons are present in globals (whether shared or new).
+  // Loaded once per preview render (or once per export when shared resources are
+  // attached), preserving caller-supplied icons when already set.
   if (!globals.icons) {
+    const { flatIcons, iconPrefix } = await loadProjectIcons(deps, renderMode, resources);
     globals.icons = flatIcons;
-    globals.iconPrefix = projectIcons.prefix || "";
+    globals.iconPrefix = iconPrefix;
   }
 
   await ensureSiteStrings(deps, globals);
@@ -1131,14 +1421,12 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
   // Published date format (theme-owned, set via the `date_format` theme setting).
   // Consumed by the `format_date` filter; when a theme defines no such setting the
   // filter falls back to its own default, so we only set this when present.
-  const themeDateFormat = readThemeSetting(rawThemeSettings, { group: "general", id: "date_format" });
-  if (globals.dateFormat === undefined && themeDateFormat) {
-    globals.dateFormat = themeDateFormat;
+  if (globals.dateFormat === undefined && themeMeta.dateFormat) {
+    globals.dateFormat = themeMeta.dateFormat;
   }
   // Where that setting lives, so `format_date` records the read under its real group.
   if (globals.dateFormatSetting === undefined) {
-    const found = findThemeSetting(rawThemeSettings, { group: "general", id: "date_format" });
-    globals.dateFormatSetting = found?.group ? `${found.group}.date_format` : "general.date_format";
+    globals.dateFormatSetting = themeMeta.dateFormatSetting;
   }
 
   // Collection items loader for the `| collection` filter. The shell supplies a
@@ -1148,11 +1436,6 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
   // reading the same collection only hit storage once. The cache is per-render
   // (scoped to `globals`) because `outputPathPrefix` differs across output depths,
   // so a root page and a nested item page must not share a `url`.
-  // A published site holds an image's sizes, not its original once a `large`
-  // size exists, so a path in content that names the original is renamed. A
-  // preview serves the originals and leaves them alone.
-  const publishedImageName = renderMode === "publish" ? createPublishedImageNamer(mediaFiles) : null;
-
   if (typeof deps.buildCollectionItemsLoader === "function" && !globals.getCollectionItems) {
     if (!globals.collectionCache) globals.collectionCache = new Map();
     globals.getCollectionItems = deps.buildCollectionItemsLoader({
@@ -1163,6 +1446,24 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
     });
   }
 
+  // Export-generated site icons carry root-relative filenames, so prefix them
+  // per render depth. Runtime icons are built from the already-prefixed
+  // imageBasePath, so they need no further prefixing and can be reused across
+  // widgets in the same render pass.
+  let siteIcons;
+  if (globals.siteIcons) {
+    siteIcons = prefixSiteIcons(globals.siteIcons, globals.outputPathPrefix || "");
+  } else {
+    const runtimeIconsKey = `${themeMeta.siteIconSrc}\0${imageBasePath}`;
+    const cachedRuntimeIcons = resources?.runtimeSiteIcons.get(runtimeIconsKey);
+    if (cachedRuntimeIcons && cachedRuntimeIcons.mediaFiles === mediaFiles) {
+      siteIcons = cachedRuntimeIcons.value;
+    } else {
+      siteIcons = deps.buildRuntimeSiteIcons(themeMeta.siteIconSrc, mediaFiles, imageBasePath);
+      if (resources) resources.runtimeSiteIcons.set(runtimeIconsKey, { mediaFiles, value: siteIcons });
+    }
+  }
+
   // Return the base context
   return {
     theme: processedThemeSettings,
@@ -1171,12 +1472,7 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
     imagePath: imageBasePath,
     filePath: fileBasePath,
     publishedImageName,
-    // Export-generated site icons carry root-relative filenames, so prefix them
-    // per render depth. Runtime icons are built from the already-prefixed
-    // imageBasePath, so they need no further prefixing.
-    site_icons: globals.siteIcons
-      ? prefixSiteIcons(globals.siteIcons, globals.outputPathPrefix || "")
-      : deps.buildRuntimeSiteIcons(siteIconSrc, mediaFiles, imageBasePath),
+    site_icons: siteIcons,
   };
 }
 
@@ -1340,16 +1636,8 @@ async function renderWidget(
       }
     }
 
-    // Load menu maps (UUID and slug-based) — cached in sharedGlobals across widgets
-    let menuMaps;
-    if (sharedGlobals && sharedGlobals.menuMaps) {
-      menuMaps = sharedGlobals.menuMaps;
-    } else {
-      menuMaps = await loadMenuMaps(deps);
-      if (sharedGlobals) {
-        sharedGlobals.menuMaps = menuMaps;
-      }
-    }
+    // Load menu maps (UUID and slug-based) — cached in sharedGlobals and export resources
+    const menuMaps = await ensureMenuMaps(deps, sharedGlobals);
 
     // Depth-aware prefix for links/menus emitted by this widget ("" for root pages
     // and all preview, "../" when rendering inside a nested collection item page).
@@ -1757,7 +2045,7 @@ async function renderCollectionItemPage(
   // Resolve `menu`-type item settings the same way widgets do, when the maps are
   // present. Menu maps are engine-internal (fs-based) — load them lazily if the
   // caller didn't supply them, so prep below sees the same maps the layout will.
-  if (!sharedGlobals.menuMaps) sharedGlobals.menuMaps = await loadMenuMaps(deps);
+  if (!sharedGlobals.menuMaps) sharedGlobals.menuMaps = await ensureMenuMaps(deps, sharedGlobals);
   // Item pages have the project row in hand, so the flag is stamped here rather
   // than lazily as renderWidget does; a caller-set value still wins.
   if (sharedGlobals.cleanUrls === undefined) sharedGlobals.cleanUrls = !!projectData?.cleanUrls;
@@ -1774,8 +2062,12 @@ async function renderCollectionItemPage(
       : null;
 
   // Base context first: its mode-aware media bases (imagePath/filePath) resolve
-  // embedded media paths in the item's richtext fields during prep below.
-  const baseContext = await createBaseRenderContext(deps, rawThemeSettings, renderMode, sharedGlobals);
+  // embedded media paths in the item's richtext fields during prep below. Pass
+  // the item's language explicitly because `currentPageData` is stamped later,
+  // so theme-level menu references resolve in the same language as header/layout.
+  const baseContext = await createBaseRenderContext(deps, rawThemeSettings, renderMode, sharedGlobals, {
+    language: item?.language ?? "",
+  });
 
   // Resolve item links at the layout's depth + sanitize + resolve richtext media.
   const resolvedItem = prepareItem(item, schema, sharedGlobals.pagesByUuid, sharedGlobals.outputPathPrefix, menuDeps, {
@@ -1789,7 +2081,7 @@ async function renderCollectionItemPage(
   if (!sharedGlobals.breadcrumbs) {
     if (!sharedGlobals.pagesByUuid) sharedGlobals.pagesByUuid = await loadPagesByUuid(deps);
     if (!sharedGlobals.listingPages) {
-      sharedGlobals.listingPages = await loadListingIndex(deps, sharedGlobals.pagesByUuid);
+      sharedGlobals.listingPages = await ensureListingPages(deps, sharedGlobals, sharedGlobals.pagesByUuid);
     }
     const titleField = (schema.settings || []).find((setting) => setting.usedAsTitle);
     const itemLanguage = resolveLanguage(resolvedItem.language, itemDefaultLanguage);
@@ -1960,4 +2252,6 @@ export {
   renderEnqueuedAssetTags,
   widgetSupportsTransparentHeader,
   planPagination,
+  createRenderResources,
+  attachRenderResources,
 };
