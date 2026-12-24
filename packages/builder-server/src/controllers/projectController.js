@@ -1549,6 +1549,7 @@ export async function importProject(req, res) {
       // planted one would be acted on by the next theme update.
       await extractZipSafely(zip, zipSize, tempDir, {
         skip: (entryName) => entryName.split("/")[0].startsWith("."),
+        projectBackup: true,
       });
 
       // Validate extracted structure

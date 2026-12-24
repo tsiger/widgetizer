@@ -122,7 +122,7 @@ See [multilingual domain rules](domain/multilingual.md), [theme strings](domain/
 | `config.js` | Roots + path helpers (`DATA_DIR`, `APP_ROOT`, theme/locale/core-widget dirs, static dist) |
 | `utils/mimeTypes.js` | Thin wrapper over `@widgetizer/core/mimeTypes` (`ALLOWED_MIME_TYPES`, `getContentType()`, `getMediaCategory()`) |
 | `utils/pathSecurity.js` | Thin wrapper over `@widgetizer/core/pathSecurity` (`isWithinDirectory()`), plus `isSafePathSegment()` for request/file-sourced folder names (slugs, theme and preset names) |
-| `utils/zipSafety.js` | Bounded ZIP reading/extraction (`openZip`, `extractZipSafely`, `readZipEntry`, `UnsafeZipError`): refuses ZIP bombs by compression ratio and unpack budget |
+| `utils/zipSafety.js` | Bounded ZIP reading/extraction (`openZip`, `extractZipSafely`, `readZipEntry`, `UnsafeZipError`): refuses ZIP bombs by compression ratio and unpack budget, too many files or folders, and JSON files too large to read |
 | `utils/backupContentChecks.js` | Validates restored content JSON, media paths and collection item slugs (`mediaLibraryProblem`, `contentFilesProblem`) |
 | `utils/uploadFileName.js` | `normalizeUploadName()` — keeps the words of an uploaded file name, capped at `MAX_UPLOAD_NAME_LENGTH` |
 | `utils/contentLanguage.js` | `requestLanguage(req, res)` (`?language=` / `body.language`), `projectLanguages()`, `projectLanguageContexts()`, `languageFoldersIn()` |

@@ -20,7 +20,7 @@ import { getAllProjects, getProjectById } from "../db/repositories/projectReposi
 import { handleProjectResolutionError } from "../utils/projectErrors.js";
 import { sortVersions, getLatestVersion, isValidVersion, isNewerVersion } from "../utils/semver.js";
 import { hasAvailableUpdate } from "../utils/updateStatus.js";
-import { findThemeTextProblems } from "../utils/themeTextChecks.js";
+import { themeTextProblemsByFile } from "../utils/themeTextChecks.js";
 import { isSafePathSegment } from "../utils/pathSecurity.js";
 import { readPresetSettings } from "../utils/presetSettings.js";
 import { extractZipSafely, openZip, readZipEntry, UnsafeZipError } from "../utils/zipSafety.js";
@@ -1294,13 +1294,16 @@ export async function handleThemeUpload(req, res, next) {
  * @param {string} themeDir - the unpacked theme
  * @param {string[]} versions - the update folders to check; "" is the theme itself
  */
-function themeTextRefusal(themeDir, versions) {
-  const errors = versions.flatMap((version) => {
+async function themeTextRefusal(themeDir, versions) {
+  const errors = [];
+  for (const version of versions) {
     const folder = version && `updates/${version}/`;
-    return findThemeTextProblems(path.join(themeDir, folder)).map(
-      ({ file, field, message }) => `${folder}${file}: "${field}" ${message}`,
-    );
-  });
+    for (const problems of themeTextProblemsByFile(path.join(themeDir, folder))) {
+      for (const { file, field, message } of problems) errors.push(`${folder}${file}: "${field}" ${message}`);
+      // Other requests are answered between files.
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
   if (errors.length === 0) return null;
   const more = errors.length > 2 ? [`and ${errors.length - 2} more`] : [];
   return { message: `Invalid theme: ${[...errors.slice(0, 2), ...more].join("; ")}.`, errors };
@@ -1617,7 +1620,7 @@ export async function uploadTheme(req, res) {
           // Ignore if doesn't exist
         }
 
-        const textRefusal = themeTextRefusal(extractedThemeDir, [
+        const textRefusal = await themeTextRefusal(extractedThemeDir, [
           "",
           ...updateVersionsInZip.filter((version) => isNewerVersion(uploadedVersion, version)),
         ]);
@@ -1679,7 +1682,7 @@ export async function uploadTheme(req, res) {
 
         // Only the updates being added are checked: they may be what puts an
         // installed theme's own names right.
-        const textRefusal = themeTextRefusal(
+        const textRefusal = await themeTextRefusal(
           extractedThemeDir,
           newUpdateVersions.filter((version) => isNewerVersion(installedBaseVersion, version)),
         );

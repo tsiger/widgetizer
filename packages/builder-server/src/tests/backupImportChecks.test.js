@@ -13,6 +13,7 @@
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
+import nodeFs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
@@ -27,7 +28,7 @@ const { DATA_DIR, getThemeDir, getProjectDir } = await import("../config.js");
 const { LocalAssetStorageAdapter, LocalStorageAdapter } = await import("@widgetizer/adapters-local");
 const { createProject, exportProject, getAllProjects, importProject } = await import("../controllers/projectController.js");
 const { invalidateThemeSourceCache, uploadTheme } = await import("../controllers/themeController.js");
-const { extractZipSafely } = await import("../utils/zipSafety.js");
+const { extractZipSafely, openZip } = await import("../utils/zipSafety.js");
 const { closeDb } = await import("../db/index.js");
 const projectRepo = await import("../db/repositories/projectRepository.js");
 const mediaRepo = await import("../db/repositories/mediaRepository.js");
@@ -325,6 +326,233 @@ describe("a ZIP bomb", () => {
     assert.equal(res._status, 400, JSON.stringify(res._json));
     assert.match(res._json.message, /more than 100 times its own size/);
     assert.equal(await fs.pathExists(getThemeDir("bomb-theme")), false);
+  });
+});
+
+/**
+ * A ZIP of empty files with exactly these names, written by hand: the libraries
+ * tidy or refuse names like these, and take minutes over this many.
+ */
+function zipOfNames(names) {
+  const locals = [];
+  const central = [];
+  let offset = 0;
+  for (const name of names) {
+    const bytes = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(bytes.length, 26);
+    const header = Buffer.alloc(46);
+    header.writeUInt32LE(0x02014b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(20, 6);
+    header.writeUInt16LE(bytes.length, 28);
+    header.writeUInt32LE(offset, 42);
+    locals.push(local, bytes);
+    central.push(header, bytes);
+    offset += local.length + bytes.length;
+  }
+  const directory = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(names.length, 8);
+  end.writeUInt16LE(names.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
+}
+
+describe("a ZIP with more folders or files than any project or theme has", () => {
+  const nested = (levels, first = "a") => `${first}/${"a/".repeat(levels - 1)}x.txt`;
+  const opened = async (names) => openZip((await toUpload(zipOfNames(names))).path);
+
+  it("opens with folders 20 levels deep, and is refused past that", async () => {
+    assert.equal((await opened([nested(20)])).getEntries().length, 1);
+    await assert.rejects(() => opened([nested(21)]), /more than 20 folders deep/);
+    await assert.rejects(() => opened([nested(21).replaceAll("/", "\\")]), /more than 20 folders deep/);
+  });
+
+  it("is refused for a very long path", async () => {
+    await assert.rejects(() => opened([`${"é".repeat(250)}.txt`]), /path longer than 500 bytes/);
+  });
+
+  it("is refused for too many folders, even when each file is only 20 deep", async () => {
+    const names = Array.from({ length: 1_100 }, (_, i) => nested(20, `f${i}`));
+    await assert.rejects(() => opened(names), /more than 20,000 folders/);
+  });
+
+  it("is refused for too many files", async () => {
+    assert.equal((await opened(Array.from({ length: 50_000 }, (_, i) => `${i}`))).getEntries().length, 50_000);
+    await assert.rejects(() => opened(Array.from({ length: 50_001 }, (_, i) => `${i}`)), /more than 50,000 files and folders/);
+  });
+
+  it("limits only the paths, not the comments a ZIP may carry", async () => {
+    const zip = new AdmZip();
+    zip.addFile("é.txt", Buffer.from("x"), "c".repeat(2000));
+    zip.addZipComment("z".repeat(2000));
+    const reopened = await openZip((await toUpload(zip.toBuffer())).path);
+    assert.equal(reopened.getZipComment(), "z".repeat(2000));
+    assert.equal(reopened.getZipEntryComment("é.txt"), "c".repeat(2000));
+  });
+
+  it("is refused as an import and as a theme upload, and leaves nothing behind", async () => {
+    const buffer = zipOfNames([nested(30_000)]);
+    await assertRefused(await importBuffer(buffer), /path longer than|folders deep/);
+    const res = mockRes();
+    await uploadTheme(mockReq({ file: await toUpload(buffer, "theme") }), res);
+    assert.equal(res._status, 400, JSON.stringify(res._json));
+    assert.match(res._json.message, /path longer than|folders deep/);
+  });
+});
+
+describe("a content file too large to read", () => {
+  const MB = 1024 * 1024;
+  // Compresses to almost nothing, beside bytes that don't: the ZIP as a whole stays under 100 times.
+  const json = (bytes) => Buffer.from(`{"text":"${"a".repeat(bytes)}"}`);
+  const filler = crypto.randomBytes(MB);
+
+  it("is refused in a project backup, by name", async () => {
+    const res = await importBuffer(rebuilt(sourceBackup, { "uploads/files/filler.pdf": filler, "pages/huge.json": json(17 * MB) }));
+    await assertRefused(res, /pages\/huge\.json in this ZIP file is larger than 16 MB/);
+  });
+
+  /** Upload a theme in the folder `root`, with `files` added; its reply. */
+  const uploadThemeWith = async (root, files) => {
+    const zip = new AdmZip();
+    zip.addFile(`${root}/theme.json`, Buffer.from(JSON.stringify({ name: "Huge", version: "1.0.0", author: "x" })));
+    zip.addFile(`${root}/screenshot.webp`, filler);
+    zip.addFile(`${root}/layout.liquid`, Buffer.from("<html></html>"));
+    zip.addFile(`${root}/assets/a.css`, Buffer.from("a{}"));
+    zip.addFile(`${root}/templates/index.json`, Buffer.from("{}"));
+    for (const [name, content] of Object.entries(files)) zip.addFile(`${root}/${name}`, content);
+    const res = mockRes();
+    await uploadTheme(mockReq({ file: await toUpload(zip.toBuffer(), "theme") }), res);
+    return res;
+  };
+
+  // `uploads` holds the user's own files in a backup; as a theme's name it means nothing.
+  // The long s, and the ending after a colon, are read as schema.json by some disks.
+  for (const [root, file] of [
+    ["huge-theme", "schema.json"],
+    ["uploads", "schema.json"],
+    ["huge-theme", "schema.j\u017fon"],
+    ["huge-theme", "schema.json::$DATA"],
+    ["huge-theme", "schema.js\u200bon"],
+  ]) {
+    it(`is refused in a theme upload as ${root}/…/${file}, and nothing is installed`, async () => {
+      const res = await uploadThemeWith(root, { [`widgets/hero/${file}`]: json(17 * MB) });
+      assert.equal(res._status, 400, JSON.stringify(res._json));
+      assert.match(res._json.message, /in this ZIP file is larger than 16 MB/);
+      assert.equal(await fs.pathExists(getThemeDir(root)), false);
+    });
+  }
+
+  it("is only a limit on JSON: a large theme image may have any name", async () => {
+    const res = await uploadThemeWith("large-image", {
+      "widgets/hero/schema.json": Buffer.from(JSON.stringify({ type: "hero" })),
+      "assets/café.png": Buffer.concat([filler, Buffer.alloc(17 * MB)]),
+    });
+    assert.equal(res._status, 201, JSON.stringify(res._json));
+  });
+
+  it("is refused in a backup under a name the disk reads as the image list", async () => {
+    const res = await importBuffer(rebuilt(sourceBackup, { "uploads/files/filler.pdf": filler, "uploads/media.j\u017fon": json(25 * MB) }));
+    await assertRefused(res, /in this ZIP file is larger than 16 MB/);
+  });
+
+  it("does not count indentation, so a large page of small values restores", async () => {
+    // 400,000 small values: 3 MB as saved, over 16 MB as the app writes it.
+    const page = { ...(await fs.readJson(path.join(getProjectDir(source.folderName), "pages", "index.json"))) };
+    page.widgets = { w1: { type: "text", settings: { rows: Array.from({ length: 400_000 }, () => ({ a: 1 })) } } };
+    const written = Buffer.from(JSON.stringify(page, null, 2));
+    assert.ok(written.length > 16 * MB, "precondition: past the limit with its indentation");
+    const res = await importBuffer(rebuilt(sourceBackup, { "uploads/files/filler.pdf": filler, "pages/index.json": written }));
+    assert.equal(res._status, 201, JSON.stringify(res._json));
+  });
+
+  it("lists every wrong name in a theme, however many one file has", async () => {
+    const presets = Array.from({ length: 150_000 }, (_, i) => ({ id: `p${i}`, name: 1 }));
+    const res = await uploadThemeWith("many-names", {
+      "widgets/hero/schema.json": Buffer.from(JSON.stringify({ type: "hero" })),
+      "presets/presets.json": Buffer.from(JSON.stringify({ presets })),
+    });
+    assert.equal(res._status, 400, JSON.stringify(res._json).slice(0, 300));
+    assert.equal(res._json.errors.length, 150_000);
+  });
+
+  it("lets other requests in between the files of a theme it checks", async () => {
+    const zip = new AdmZip();
+    zip.addFile("many-theme/theme.json", Buffer.from(JSON.stringify({ name: "Many", version: "1.0.0", author: "x" })));
+    zip.addFile("many-theme/screenshot.webp", Buffer.from("x"));
+    zip.addFile("many-theme/layout.liquid", Buffer.from("<html></html>"));
+    zip.addFile("many-theme/assets/a.css", Buffer.from("a{}"));
+    zip.addFile("many-theme/templates/index.json", Buffer.from("{}"));
+    for (let i = 0; i < 20; i += 1) {
+      // A label that isn't text, so the check that reads these files is what refuses the theme.
+      zip.addFile(`many-theme/widgets/w${i}/schema.json`, Buffer.from(JSON.stringify({ type: `w${i}`, displayName: { no: 1 } })));
+    }
+
+    let turn = 0;
+    let running = true;
+    const nextTurn = () => running && setImmediate(() => ((turn += 1), nextTurn()));
+    nextTurn();
+    const readIn = [];
+    const { readFileSync } = nodeFs;
+    nodeFs.readFileSync = (file, ...rest) => {
+      if (String(file).endsWith("schema.json")) readIn.push(turn);
+      return readFileSync.call(nodeFs, file, ...rest);
+    };
+    const res = mockRes();
+    try {
+      await uploadTheme(mockReq({ file: await toUpload(zip.toBuffer(), "theme") }), res);
+    } finally {
+      nodeFs.readFileSync = readFileSync;
+      running = false;
+    }
+    assert.equal(res._status, 400, JSON.stringify(res._json));
+    assert.equal(res._json.errors.length, 20);
+    assert.ok(readIn.length >= 20, "precondition: the check read the schemas");
+    assert.equal(new Set(readIn).size, readIn.length, "no two files are read without a break between them");
+  });
+
+  it("has more room as the image list, which grows with the library, and none as an uploaded file", async () => {
+    const unpacked = async (name, content) => {
+      const zip = new AdmZip();
+      zip.addFile(name, content);
+      zip.addFile("filler.bin", filler);
+      const buffer = zip.toBuffer();
+      await extractZipSafely(new AdmZip(buffer), buffer.length, path.join(TEST_ROOT, `sized-${crypto.randomUUID()}`), { projectBackup: true });
+    };
+    await unpacked("uploads/media.json", json(17 * MB));
+    await unpacked("uploads/files/data.json", json(17 * MB));
+    await assert.rejects(() => unpacked("uploads/media.json", json(25 * MB)), /media\.json in this ZIP file is larger than 24 MB/);
+  });
+});
+
+describe("two ZIPs sent at the same time", () => {
+  it("are worked on one after the other, since each is held in memory whole", async () => {
+    const { default: projectRoutes } = await import("../routes/projects.js");
+    const { default: themeRoutes } = await import("../routes/themes.js");
+    const handler = (router, url) => router.stack.find((layer) => layer.route?.path === url).route.stack.at(-1).handle;
+    const first = await toUpload(sourceBackup, "first");
+    const second = await toUpload(Buffer.from("not a zip"), "second");
+
+    let firstDoneWhenSecondOpened;
+    const { readFileSync } = nodeFs;
+    nodeFs.readFileSync = (file, ...rest) => {
+      if (file === second.path) firstDoneWhenSecondOpened = !nodeFs.existsSync(first.path);
+      return readFileSync.call(nodeFs, file, ...rest);
+    };
+    const [a, b] = [mockRes(), mockRes()];
+    try {
+      await Promise.all([handler(projectRoutes, "/import")(mockReq({ file: first }), a), handler(themeRoutes, "/upload")(mockReq({ file: second }), b)]);
+    } finally {
+      nodeFs.readFileSync = readFileSync;
+    }
+    assert.equal(a._status, 201, JSON.stringify(a._json));
+    assert.equal(b._status, 400, JSON.stringify(b._json));
+    assert.equal(firstDoneWhenSecondOpened, true);
   });
 });
 

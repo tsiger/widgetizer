@@ -4,6 +4,7 @@ import { standardJsonParser } from "../middleware/jsonParser.js";
 import { resolveActiveProject } from "../middleware/resolveActiveProject.js";
 import { segmentParam } from "../middleware/slugValidators.js";
 import { validateRequest } from "../middleware/validateRequest.js";
+import { oneZipAtATime } from "../utils/zipSafety.js";
 
 const router = express.Router();
 router.use(standardJsonParser);
@@ -46,7 +47,7 @@ router.patch("/project/:projectId", resolveActiveProject, themeController.savePr
 router.get("/project/:projectId/locales/:lang", resolveActiveProject, themeController.getProjectThemeLocale);
 
 // POST /api/themes/upload - Upload a new theme zip file
-router.post("/upload", themeController.handleThemeUpload, themeController.uploadTheme);
+router.post("/upload", themeController.handleThemeUpload, oneZipAtATime(themeController.uploadTheme));
 
 // DELETE /api/themes/:id - Delete a theme if not in use
 router.delete("/:id", themeId, themeController.deleteTheme);
