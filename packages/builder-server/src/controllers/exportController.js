@@ -443,7 +443,24 @@ export async function exportProjectToDir(projectId, options = {}, collectionDeps
         })
       : null;
     const renderCollectionDeps = collectionsEnabled ? { ...collectionDeps, snapshot: collectionSnapshot } : collectionDeps;
-    const deps = await buildRenderDeps(projectId, renderCollectionDeps);
+    const rawDeps = await buildRenderDeps(projectId, renderCollectionDeps);
+    // One media snapshot for the entire export (rendering plus selective image
+    // and file copying), including any read failure: if rendering fell back to
+    // original filenames on a read error, copying must see that same failure
+    // and run its copy-all fallback rather than shipping only `-large` variants.
+    let exportMediaResult = null;
+    const readExportMedia = async () => {
+      if (!exportMediaResult) {
+        try {
+          exportMediaResult = { ok: true, data: await rawDeps.getMediaFiles() };
+        } catch (error) {
+          exportMediaResult = { ok: false, error };
+        }
+      }
+      if (!exportMediaResult.ok) throw exportMediaResult.error;
+      return exportMediaResult.data;
+    };
+    const deps = { ...rawDeps, getMediaFiles: readExportMedia };
 
     let devModeEnabled = false;
     // Every file that could not be copied into the export. A site missing its
@@ -568,8 +585,7 @@ export async function exportProjectToDir(projectId, options = {}, collectionDeps
     async function copyMediaAndWriteManifest() {
     // --- Copy Only Used Images ---
     try {
-      const { readMediaFile } = await import("../services/mediaService.js");
-      const mediaData = await readMediaFile(projectId);
+      const mediaData = await readExportMedia();
 
       if (mediaData && mediaData.files) {
         const usedImages = mediaData.files.filter(
@@ -653,8 +669,7 @@ export async function exportProjectToDir(projectId, options = {}, collectionDeps
 
     // --- Copy Used File Assets (PDFs, etc.) ---
     try {
-      const { readMediaFile: readMediaForFiles } = await import("../services/mediaService.js");
-      const mediaDataForFiles = await readMediaForFiles(projectId);
+      const mediaDataForFiles = await readExportMedia();
 
       if (mediaDataForFiles && mediaDataForFiles.files) {
         const usedFiles = mediaDataForFiles.files.filter(

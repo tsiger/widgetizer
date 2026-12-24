@@ -16,6 +16,8 @@ export {
   createLiquidEngine,
   widgetizerLiquidTags,
   forgetProjectRenderCaches,
+  createRenderResources,
+  attachRenderResources,
 } from "./renderEngine.js";
 
 // Pure `menu`-type setting resolver shared by widget and collection-item rendering.
