@@ -99,6 +99,13 @@ function buildMediaFilesMap(mediaData) {
  * (like `generateSite`) create one per export and attach it via
  * `attachRenderResources`; single-page previews get one attached lazily on
  * their `sharedGlobals`.
+ *
+ * Nothing here expires, so one set of resources is one render pass: a caller
+ * makes new `sharedGlobals` (or new resources) for each preview or export, and
+ * doesn't change the theme object or the page and item maps during it. A copy of
+ * `sharedGlobals` made by spread keeps the same resources. `mediaData` counts
+ * only with both `projectId` and `projectDir`: `null` then means the read failed
+ * and isn't tried again. Leave it out to have the engine read the list itself.
  */
 function createRenderResources({ projectId, projectDir, mediaData, publishedImageName } = {}) {
   const resources = {
@@ -581,7 +588,8 @@ async function ensureListingPages(deps, sharedGlobals, pagesByUuid) {
 /**
  * Index which pages list each collection, for collection-item breadcrumbs. Only
  * the widget types actually placed on a page are read, so a project pays for its
- * own widgets rather than the theme's whole catalogue. Cached per render.
+ * own widgets rather than the theme's whole catalogue. Cached per render, or
+ * per export when its pages share render resources.
  * @param {RenderDeps} deps
  * @param {Map} pagesByUuid
  */
@@ -1126,7 +1134,12 @@ async function resolveProcessedThemeSettings(
         entry.collectionItemsByUuid === effectiveItems &&
         entry.menuMaps === effectiveMenus,
     );
-    if (match) return match.resolved;
+    if (match) {
+      // Resolving loads the menus onto the globals, where the collection loader
+      // reads them; a page served from the cache needs them there too.
+      if (effectiveMenus && !sharedGlobals.menuMaps) sharedGlobals.menuMaps = effectiveMenus;
+      return match.resolved;
+    }
   }
 
   let resolved;

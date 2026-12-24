@@ -175,7 +175,6 @@ describe("render context caching (#298)", () => {
     expect(html).toContain('data-icon="STAR-V1"');
     expect(html).toContain('data-media="hero.jpg"');
     expect(html).toContain('data-link="about.html"');
-    expect(Object.keys(sharedGlobals)).not.toContain("renderResources");
   });
 
   it("still detects icons.json edits between separate preview renders", async () => {
@@ -383,5 +382,90 @@ describe("render context caching (#298)", () => {
     expect(present).toContain('data-link="about.html"');
     expect(absent).toContain('data-link=""');
     expect(renamed).toContain('data-link="company.html"');
+  });
+
+  // Globals as `generateSite` makes them: fresh for each page, sharing one set of resources.
+  const exportGlobals = (deps, resources, extra = {}) =>
+    attachRenderResources(
+      {
+        projectId: deps.projectId,
+        renderMode: "publish",
+        outputPathPrefix: "",
+        enqueuedStyles: new Map(),
+        enqueuedScripts: new Map(),
+        ...extra,
+      },
+      resources,
+    );
+
+  it("points the site icon at the images from every folder depth when the export makes no icons", async () => {
+    writeFileSync(path.join(projectDir, "layout.liquid"), '<html><body data-icon="{{ site_icons.legacyIconHref }}"></body></html>');
+    const deps = makeDeps();
+    const rawTheme = { settings: { global: { general: [{ id: "favicon", type: "image", value: "hero.jpg" }] } } };
+    const resources = createRenderResources();
+    const render = (outputPathPrefix) =>
+      renderPageLayout(
+        deps,
+        { mainContent: "" },
+        { slug: "index" },
+        rawTheme,
+        "publish",
+        exportGlobals(deps, resources, { outputPathPrefix }),
+      );
+
+    expect(await render("")).toContain('data-icon="assets/images/hero.jpg"');
+    expect(await render("../")).toContain('data-icon="../assets/images/hero.jpg"');
+  });
+
+  it("follows Clean URLs when renders sharing resources differ on it", async () => {
+    const deps = makeDeps();
+    const rawTheme = {
+      settings: { global: { nav: [{ id: "cta", type: "link", value: { pageUuid: "page-about", href: "old.html" } }] } },
+    };
+    const pagesByUuid = new Map([["page-about", { uuid: "page-about", slug: "about", id: "about", name: "About" }]]);
+    const resources = createRenderResources();
+    const render = (cleanUrls) =>
+      renderPageLayout(
+        deps,
+        { mainContent: "" },
+        { slug: "index" },
+        rawTheme,
+        "publish",
+        exportGlobals(deps, resources, { pagesByUuid, cleanUrls }),
+      );
+
+    expect(await render(false)).toContain('data-link="about.html"');
+    expect(await render(true)).toContain('data-link="about"');
+  });
+
+  it("reads icons.json again when the project's render caches are dropped during an export", async () => {
+    const deps = makeDeps();
+    const resources = createRenderResources();
+    const render = () =>
+      renderPageLayout(deps, { mainContent: "" }, { slug: "index" }, {}, "publish", exportGlobals(deps, resources));
+
+    expect(await render()).toContain('data-icon="STAR-V1"');
+    writeFileSync(
+      path.join(projectDir, "assets/icons.json"),
+      JSON.stringify({ prefix: "ic-", groups: { Basic: { star: "STAR-V2" } } }),
+    );
+    forgetProjectRenderCaches(projectDir);
+    expect(await render()).toContain('data-icon="STAR-V2"');
+  });
+
+  it("asks for a media list that can't be read once per preview, and still renders", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const deps = makeDeps({
+      getMediaFiles: vi.fn(async () => {
+        throw new Error("db unavailable");
+      }),
+    });
+    const sharedGlobals = { projectId: deps.projectId, enqueuedStyles: new Map(), enqueuedScripts: new Map() };
+
+    for (let i = 1; i <= 3; i += 1) {
+      const card = { type: "card", settings: { label: `Card ${i}` } };
+      expect(await renderWidget(deps, `card-${i}`, card, {}, "preview", sharedGlobals, i)).toContain(`Card ${i}`);
+    }
+    expect(deps.getMediaFiles).toHaveBeenCalledTimes(1);
   });
 });

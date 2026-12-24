@@ -660,3 +660,13 @@ The export viewer served files under `/api/export/view/:exportDir/`, so root-rel
 - Accepted behaviour is documented in domain pages: manual URLs remain authored, unknown imported media may remain missing, failed cleanup can leave dead references, theme update version recording is outside file rollback, and restart/cross-process limits are explicit.
 - R3's regression-test discipline is a working constraint, not a new product feature. Optional audit suggestions remain conditional rather than becoming launch requirements.
 - Old private-deployment details were not copied into the new task descriptions. Embedding tasks describe only public package contracts; results for a private application belong in its own documentation.
+
+### R-MEDIAREAD · A media-library read that failed part-way could leave a link to a left-out original
+
+**Done · Low · OSS · 2026-12-24**
+
+An export read the media library separately for page paths, for each render and for the used-image copy. When one read failed and a later one succeeded, a page could name an original the copy left out, and the export still reported success.
+
+**Resolution:** one read serves the whole export, rendering and copying alike, a failure included ([PR #302](https://github.com/tsiger/widgetizer/pull/302)). `exportSharedRenderData.test.js` covers a read that fails once.
+
+**Body at:** `25134a4d:docs-llms/TODO-agents.md`.
