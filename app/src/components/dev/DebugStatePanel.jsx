@@ -204,7 +204,7 @@ function DebugSection({ title, data, defaultOpen = false }) {
   );
 }
 
-export default function DebugStatePanel() {
+function DebugPanel() {
   const location = useLocation();
   const projectState = useProjectStore();
   const pageState = usePageStore();
@@ -218,8 +218,6 @@ export default function DebugStatePanel() {
   const events = useDebugEventLog(location);
 
   useEffect(() => {
-    if (!DEBUG_STATE_ENABLED) return undefined;
-
     const handleKeyDown = (event) => {
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "d") {
         event.preventDefault();
@@ -232,7 +230,6 @@ export default function DebugStatePanel() {
   }, []);
 
   useEffect(() => {
-    if (!DEBUG_STATE_ENABLED) return;
     window.localStorage.setItem(PANEL_STORAGE_KEY, String(isOpen));
   }, [isOpen]);
 
@@ -309,8 +306,6 @@ export default function DebugStatePanel() {
       widgetState.selectedWidgetId,
     ],
   );
-
-  if (!DEBUG_STATE_ENABLED) return null;
 
   const handleCopySnapshot = async () => {
     try {
@@ -427,4 +422,11 @@ export default function DebugStatePanel() {
       </button>
     </aside>
   );
+}
+
+// The check comes before the panel's hooks: when debug mode is off nothing
+// subscribes to the stores, and the build drops the panel's code.
+export default function DebugStatePanel() {
+  if (!DEBUG_STATE_ENABLED) return null;
+  return <DebugPanel />;
 }
