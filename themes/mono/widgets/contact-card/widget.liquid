@@ -1,0 +1,180 @@
+{%- assign c_name = widget.settings.contact_name | default: project.identity.name | default: project.siteTitle -%}
+{%- assign c_email = widget.settings.email | default: project.identity.email | default: theme.social.mail_url -%}
+{%- assign c_phone = widget.settings.phone | default: project.identity.telephone -%}
+{%- assign c_address = widget.settings.address -%}
+{%- if c_address == blank and project.identity.address -%}
+  {%- capture c_address -%}{{ project.identity.address.streetAddress }}{% if project.identity.address.addressLocality != blank %}, {{ project.identity.address.addressLocality }}{% endif %}{% if project.identity.address.postalCode != blank %} {{ project.identity.address.postalCode }}{% endif %}{%- endcapture -%}
+  {%- assign c_address = c_address | strip -%}
+{%- endif -%}
+{%- assign map_href = widget.settings.map_url | safe_url -%}
+{%- assign has_hours = false -%}
+{%- if widget.settings.show_hours and project.identity.openingHours and project.identity.openingHours.size > 0 -%}
+  {%- assign has_hours = true -%}
+{%- endif -%}
+{%- assign has_any = false -%}
+{%- if c_email != blank or c_phone != blank or c_address != blank or has_hours or widget.settings.show_vcard -%}
+  {%- assign has_any = true -%}
+{%- endif -%}
+
+{%- if has_any or renderMode == 'preview' -%}
+<section
+  id="{{ widget.id }}"
+  class="widget widget-type-contact-card widget-{{ widget.id }}{% if widget.settings.top_spacing != 'auto' %} spacing-top-{{ widget.settings.top_spacing }}{% endif %}{% if widget.settings.bottom_spacing != 'auto' %} spacing-bottom-{{ widget.settings.bottom_spacing }}{% endif %}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="contact-card"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      & .mono-contact-card {
+        padding: calc(2rem * var(--spacing-scale));
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-md);
+      }
+
+      & .mono-contact-rows {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-xs);
+      }
+
+      & .mono-contact-row {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+        padding: 1rem 1.2rem;
+        border-radius: var(--radius-md);
+        background: color-mix(in srgb, var(--text-heading) 4%, transparent);
+        color: var(--text-heading);
+        text-decoration: none;
+        font-size: calc(var(--font-size-sm) * var(--body-scale));
+        transition: background-color var(--transition-speed-fast) var(--transition-ease);
+
+        &:hover {
+          background: color-mix(in srgb, var(--accent) 10%, transparent);
+        }
+
+        & .icon {
+          color: var(--accent);
+          width: 1.9rem;
+          height: 1.9rem;
+        }
+      }
+
+      & .mono-contact-hours {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        padding-block-start: var(--space-xs);
+        border-block-start: var(--border-width-thin) solid var(--border-color);
+      }
+
+      & .mono-hours-row {
+        display: flex;
+        justify-content: space-between;
+        gap: var(--space-sm);
+        font-size: calc(var(--font-size-xs) * var(--body-scale));
+        color: var(--text-content);
+      }
+
+      & .mono-hours-day {
+        font-weight: 600;
+        text-transform: capitalize;
+        color: var(--text-heading);
+      }
+    }
+  </style>
+
+  <div class="widget-container">
+    <div class="mono-card mono-contact-card reveal">
+      {% if widget.settings.title != blank %}
+        <div>
+          {% if widget.index == 1 %}
+            <h1 class="w-title t-lg" data-setting="title">{{ widget.settings.title }}</h1>
+          {% else %}
+            <h2 class="w-title t-lg" data-setting="title">{{ widget.settings.title }}</h2>
+          {% endif %}
+          {% if widget.settings.role != blank %}
+            <p class="w-meta t-sm" data-setting="role">{{ widget.settings.role }}</p>
+          {% endif %}
+        </div>
+      {% endif %}
+
+      <div class="mono-contact-rows">
+        {% if c_phone != blank %}
+          {% if widget.settings.phone != blank %}
+            {% assign clean_phone = widget.settings.phone | remove: ' ' | remove: '(' | remove: ')' | remove: '-' %}
+            {% assign tel_href = 'tel:' | append: clean_phone %}
+          {% else %}
+            {% assign tel_href = project.identity.telephoneHref %}
+          {% endif %}
+          <a href="{{ tel_href | safe_url }}" class="mono-contact-row">
+            {% render 'icon', icon: 'phone' %}
+            <span>{{ c_phone }}</span>
+          </a>
+        {% endif %}
+
+        {% if c_email != blank %}
+          {% assign mail_href = c_email | strip %}
+          {% unless mail_href contains 'mailto:' %}{% assign mail_href = 'mailto:' | append: mail_href %}{% endunless %}
+          <a href="{{ mail_href | safe_url }}" class="mono-contact-row">
+            {% render 'icon', icon: 'mail' %}
+            <span>{{ c_email | remove: 'mailto:' }}</span>
+          </a>
+        {% endif %}
+
+        {% if c_address != blank %}
+          {% if map_href != blank %}
+            <a href="{{ map_href }}" class="mono-contact-row" target="_blank" rel="noopener noreferrer">
+              {% render 'icon', icon: 'map-pin-2' %}
+              <span>{{ c_address }}</span>
+            </a>
+          {% else %}
+            <div class="mono-contact-row">
+              {% render 'icon', icon: 'map-pin-2' %}
+              <span>{{ c_address }}</span>
+            </div>
+          {% endif %}
+        {% endif %}
+      </div>
+
+      {% if has_hours %}
+        <div class="mono-contact-hours">
+          <span class="w-eyebrow t-uppercase">{{ 'site.mono.opening_hours' | t }}</span>
+          {% for run in project.identity.openingHours %}
+            <div class="mono-hours-row">
+              <span class="mono-hours-day">
+                {{ run.firstDay }}{% if run.lastDay != run.firstDay %} – {{ run.lastDay }}{% endif %}
+              </span>
+              <span>
+                {% if run.closed %}
+                  {{ 'site.mono.closed' | t }}
+                {% else %}
+                  {% for r in run.ranges %}{{ r.opens }}–{{ r.closes }}{% unless forloop.last %}, {% endunless %}{% endfor %}
+                {% endif %}
+              </span>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      {% if widget.settings.show_vcard %}
+        <button
+          type="button"
+          class="widget-button widget-button-primary widget-button-full"
+          data-vcard-name="{{ c_name }}"
+          data-vcard-org="{{ project.identity.name }}"
+          data-vcard-role="{{ widget.settings.role }}"
+          data-vcard-email="{{ c_email | remove: 'mailto:' }}"
+          data-vcard-phone="{{ c_phone }}"
+          data-vcard-url="{{ project.siteUrl }}"
+          data-vcard-address="{{ c_address }}"
+        >
+          {% render 'icon', icon: 'user-plus' %}
+          <span>{{ 'site.mono.save_contact' | t }}</span>
+        </button>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{%- endif -%}

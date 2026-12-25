@@ -1,0 +1,70 @@
+{
+  "type": "header",
+  "displayName": "tTheme:header.name",
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_brand",
+      "label": "tTheme:header.settings.show_brand.label",
+      "description": "tTheme:header.settings.show_brand.description",
+      "default": false
+    },
+    {
+      "type": "image",
+      "id": "logo",
+      "label": "tTheme:header.settings.logo.label",
+      "size": "narrow"
+    },
+    {
+      "type": "text",
+      "id": "brand_text",
+      "label": "tTheme:header.settings.brand_text.label",
+      "default": ""
+    },
+    {
+      "type": "checkbox",
+      "id": "show_navigation",
+      "label": "tTheme:header.settings.show_navigation.label",
+      "description": "tTheme:header.settings.show_navigation.description",
+      "default": false
+    },
+    {
+      "type": "menu",
+      "id": "navigation",
+      "label": "tTheme:header.settings.navigation.label",
+      "default": "main-menu"
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "select",
+      "id": "nav_style",
+      "label": "tTheme:header.settings.nav_style.label",
+      "default": "pills",
+      "options": [
+        {
+          "value": "pills",
+          "label": "tTheme:header.settings.nav_style.options.pills"
+        },
+        {
+          "value": "minimal",
+          "label": "tTheme:header.settings.nav_style.options.minimal"
+        }
+      ]
+    },
+    {
+      "type": "checkbox",
+      "id": "sticky",
+      "label": "tTheme:header.settings.sticky.label",
+      "default": false
+    }
+  ]
+}

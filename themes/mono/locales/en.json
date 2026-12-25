@@ -1,0 +1,590 @@
+{
+  "global": {
+    "general": {
+      "name": "General",
+      "settings": {
+        "branding_header": { "label": "Branding" },
+        "favicon": {
+          "label": "Favicon",
+          "description": "Small icon displayed in browser tabs and bookmarks."
+        },
+        "features_header": { "label": "Features" },
+        "show_share_button": {
+          "label": "Show Share & QR button",
+          "description": "Displays a share button in the top bar that opens a QR code and copy-link modal."
+        },
+        "content_header": { "label": "Content" },
+        "date_format": {
+          "label": "Date format",
+          "description": "Default format used when displaying dates."
+        }
+      }
+    },
+    "colors": {
+      "name": "Colors",
+      "settings": {
+        "colors_header": { "label": "Palette" },
+        "bg_primary": { "label": "Page background" },
+        "bg_secondary": { "label": "Card & surface background" },
+        "text_heading": { "label": "Heading text" },
+        "text_content": { "label": "Body text" },
+        "text_muted": { "label": "Muted text" },
+        "border_color": { "label": "Border color" },
+        "accent": { "label": "Accent color" },
+        "accent_text": { "label": "Text on accent" }
+      }
+    },
+    "typography": {
+      "name": "Typography",
+      "settings": {
+        "typography_header": { "label": "Fonts & Scale" },
+        "heading_font": { "label": "Heading font" },
+        "heading_scale": {
+          "label": "Heading size scale",
+          "description": "Adjusts heading sizes across the page."
+        },
+        "body_font": { "label": "Body font" },
+        "body_scale": {
+          "label": "Body size scale",
+          "description": "Adjusts body and button text sizes."
+        }
+      }
+    },
+    "style": {
+      "name": "Style",
+      "settings": {
+        "style_header": { "label": "Shape & Spacing" },
+        "corner_style": {
+          "label": "Corner roundness",
+          "description": "Controls border radius on cards and tiles.",
+          "options": {
+            "sharp": "Sharp",
+            "slightly_rounded": "Slightly rounded",
+            "rounded": "Rounded"
+          }
+        },
+        "button_shape": {
+          "label": "Button shape",
+          "description": "Controls border radius on link buttons and CTAs.",
+          "options": {
+            "auto": "Match cards",
+            "pill": "Pill",
+            "sharp": "Sharp"
+          }
+        },
+        "spacing_density": {
+          "label": "Spacing density",
+          "description": "Controls vertical rhythm and card padding.",
+          "options": {
+            "compact": "Compact",
+            "default": "Balanced",
+            "airy": "Airy"
+          }
+        }
+      }
+    },
+    "social": {
+      "name": "Social Media",
+      "settings": {
+        "social_header": { "label": "Fallback Social Profiles" },
+        "instagram_url": { "label": "Instagram URL" },
+        "tiktok_url": { "label": "TikTok URL" },
+        "youtube_url": { "label": "YouTube URL" },
+        "twitter_url": { "label": "X / Twitter URL" },
+        "threads_url": { "label": "Threads URL" },
+        "bluesky_url": { "label": "Bluesky URL" },
+        "linkedin_url": { "label": "LinkedIn URL" },
+        "github_url": { "label": "GitHub URL" },
+        "facebook_url": { "label": "Facebook URL" },
+        "pinterest_url": { "label": "Pinterest URL" },
+        "mastodon_url": { "label": "Mastodon URL" },
+        "discord_url": { "label": "Discord URL" },
+        "reddit_url": { "label": "Reddit URL" },
+        "telegram_url": { "label": "Telegram URL" },
+        "whatsapp_url": { "label": "WhatsApp URL" },
+        "mail_url": { "label": "Email address" }
+      }
+    },
+    "advanced": {
+      "name": "Advanced",
+      "settings": {
+        "privacy_header": { "label": "Privacy" },
+        "use_bunny_fonts": {
+          "label": "Use privacy-friendly Bunny Fonts CDN",
+          "description": "Loads web fonts via Bunny Fonts instead of Google Fonts."
+        },
+        "advanced_header": { "label": "Custom Code" },
+        "custom_css": {
+          "label": "Custom CSS",
+          "description": "Additional CSS rules injected into the page head."
+        },
+        "custom_head_scripts": {
+          "label": "Custom head scripts",
+          "description": "Analytics or verification tags added before </head>."
+        },
+        "custom_footer_scripts": {
+          "label": "Custom footer scripts",
+          "description": "Scripts added before </body>."
+        }
+      }
+    },
+    "widgets": {
+      "settings": {
+        "content_header": { "label": "Content" },
+        "display_header": { "label": "Display" },
+        "appearance_header": { "label": "Appearance" },
+        "eyebrow": { "label": "Eyebrow" },
+        "title": { "label": "Heading" },
+        "heading": { "label": "Title" },
+        "description": { "label": "Description" },
+        "image": { "label": "Image" },
+        "caption": { "label": "Caption" },
+        "aspect_ratio": { "label": "Aspect ratio" },
+        "text_alignment": { "label": "Alignment" },
+        "alignment": {
+          "options": {
+            "start": "Start",
+            "center": "Center"
+          }
+        },
+        "color_scheme": {
+          "label": "Color scheme",
+          "options": {
+            "standard_primary": "Standard primary",
+            "standard_secondary": "Standard secondary",
+            "highlight_primary": "Highlight primary",
+            "highlight_secondary": "Highlight secondary"
+          }
+        },
+        "top_spacing": { "label": "Top spacing" },
+        "bottom_spacing": { "label": "Bottom spacing" },
+        "spacing": {
+          "options": {
+            "auto": "Auto",
+            "small": "Tight",
+            "none": "None"
+          }
+        }
+      }
+    }
+  },
+  "header": {
+    "name": "Top Bar",
+    "settings": {
+      "show_brand": {
+        "label": "Show mini brand / logo",
+        "description": "Optional brand mark in the top-left corner."
+      },
+      "logo": { "label": "Logo image" },
+      "brand_text": { "label": "Brand text" },
+      "show_navigation": {
+        "label": "Show page tabs",
+        "description": "Turn on to display multi-page navigation tabs (e.g. Card, About)."
+      },
+      "navigation": { "label": "Navigation menu" },
+      "nav_style": {
+        "label": "Tab style",
+        "options": {
+          "pills": "Segmented pill tabs",
+          "minimal": "Minimal text links"
+        }
+      },
+      "sticky": { "label": "Stick to top on scroll" }
+    }
+  },
+  "footer": {
+    "name": "Footer",
+    "settings": {
+      "show_social": {
+        "label": "Show social icons",
+        "description": "Pulls from Project details › Social profiles or Theme Settings › Social Media."
+      },
+      "navigation": { "label": "Footer links menu" },
+      "copyright": { "label": "Footer note" },
+      "show_back_to_top": { "label": "Show back-to-top button" }
+    }
+  },
+  "profile_header": {
+    "name": "Profile Header",
+    "settings": {
+      "avatar": { "label": "Profile photo" },
+      "cover_image": {
+        "label": "Banner cover image",
+        "description": "Optional wide banner displayed behind your avatar."
+      },
+      "title": { "label": "Display name" },
+      "verified": { "label": "Show verified badge" },
+      "handle": { "label": "Handle or tagline" },
+      "status_text": {
+        "label": "Availability / status pill",
+        "description": "Optional live indicator pill (e.g. Open for Q2 projects)."
+      },
+      "bio": { "label": "Short bio" },
+      "show_social": {
+        "label": "Show social icon strip",
+        "description": "Uses profiles from Project details or Theme Settings › Social Media."
+      },
+      "primary_link": { "label": "Primary CTA button" },
+      "show_save_contact": {
+        "label": "Show Save Contact (vCard) button",
+        "description": "Downloads a .vcf contact card using details from Project details."
+      },
+      "avatar_shape": {
+        "label": "Avatar shape",
+        "options": {
+          "circle": "Circle",
+          "squircle": "Squircle",
+          "rounded": "Rounded",
+          "square": "Square"
+        }
+      },
+      "avatar_size": {
+        "label": "Avatar size",
+        "options": {
+          "sm": "Small",
+          "md": "Medium",
+          "lg": "Large"
+        }
+      }
+    }
+  },
+  "link_list": {
+    "name": "Link Stack",
+    "settings": {
+      "layout": {
+        "label": "Layout",
+        "options": {
+          "stack": "Single column stack",
+          "grid": "Two-column grid"
+        }
+      },
+      "show_arrow": { "label": "Show trailing arrow icon" }
+    },
+    "blocks": {
+      "link": {
+        "name": "Link Button",
+        "settings": {
+          "link": { "label": "Destination & label" },
+          "subtitle": { "label": "Subtitle" },
+          "icon": { "label": "Icon" },
+          "thumbnail": { "label": "Thumbnail image" },
+          "badge": { "label": "Pill badge" },
+          "highlight": { "label": "Highlight with accent fill" }
+        }
+      },
+      "featured_link": {
+        "name": "Featured Banner Link",
+        "settings": {
+          "image": { "label": "Cover image" },
+          "badge": { "label": "Badge" },
+          "subtitle": { "label": "Subtitle" },
+          "link": { "label": "Destination URL" }
+        }
+      },
+      "copy_item": {
+        "name": "Copy-to-Clipboard Item",
+        "settings": {
+          "heading": { "label": "Label" },
+          "copy_value": { "label": "Text to copy" },
+          "subtitle": { "label": "Helper subtitle" },
+          "icon": { "label": "Icon" }
+        }
+      },
+      "heading": {
+        "name": "Section Label",
+        "settings": {
+          "text": { "label": "Section label" }
+        }
+      }
+    }
+  },
+  "social_bar": {
+    "name": "Social Bar",
+    "settings": {
+      "source": {
+        "label": "Profiles source",
+        "description": "Use automatic Project details / Theme settings profiles, or add custom social blocks below.",
+        "options": {
+          "auto": "Automatic (Site profiles)",
+          "blocks": "Custom blocks"
+        }
+      },
+      "presentation": {
+        "label": "Style",
+        "options": {
+          "icons": "Plain icons",
+          "circles": "Circular buttons",
+          "pills": "Labeled pills"
+        }
+      }
+    },
+    "blocks": {
+      "social_item": {
+        "name": "Social Channel",
+        "settings": {
+          "icon": { "label": "Icon" },
+          "link": { "label": "Profile link & label" },
+          "meta": { "label": "Optional count / handle" }
+        }
+      }
+    }
+  },
+  "link_folder": {
+    "name": "Expandable Folder / FAQ",
+    "settings": {
+      "allow_multiple": { "label": "Allow multiple open panels" },
+      "open_first": { "label": "Open first panel by default" }
+    },
+    "blocks": {
+      "item": {
+        "name": "Panel",
+        "settings": {
+          "icon": { "label": "Icon" },
+          "badge": { "label": "Badge" },
+          "body": { "label": "Panel content" },
+          "link": { "label": "Optional action button" }
+        }
+      }
+    }
+  },
+  "bento_grid": {
+    "name": "Bento Grid",
+    "settings": {
+      "columns_desktop": { "label": "Desktop columns" },
+      "row_height": { "label": "Base tile height" }
+    },
+    "blocks": {
+      "shared": {
+        "size": {
+          "label": "Tile size",
+          "options": {
+            "1x1": "Small (1x1)",
+            "2x1": "Wide (2x1)",
+            "1x2": "Tall (1x2)",
+            "2x2": "Large (2x2)"
+          }
+        },
+        "custom_bg": { "label": "Custom tile background" },
+        "tone": {
+          "label": "Text tone",
+          "options": {
+            "auto": "Auto (Theme)",
+            "light": "Light text (for dark tiles)",
+            "dark": "Dark text (for light tiles)"
+          }
+        }
+      },
+      "link_tile": {
+        "name": "Link Tile",
+        "settings": {
+          "icon": { "label": "Icon" },
+          "subtitle": { "label": "Subtitle" },
+          "badge": { "label": "Badge" },
+          "link": { "label": "Destination URL" }
+        }
+      },
+      "image_tile": {
+        "name": "Photo Tile",
+        "settings": {
+          "link": { "label": "Optional destination URL" }
+        }
+      },
+      "stat_tile": {
+        "name": "Metric / Stat Tile",
+        "settings": {
+          "icon": { "label": "Icon" },
+          "value": { "label": "Metric value" },
+          "label": { "label": "Metric label" }
+        }
+      },
+      "note_tile": {
+        "name": "Note Tile",
+        "settings": {
+          "body": { "label": "Note text" }
+        }
+      }
+    }
+  },
+  "spotlight_card": {
+    "name": "Spotlight Card",
+    "settings": {
+      "price": { "label": "Price or highlight tag" },
+      "link": { "label": "Primary button" },
+      "link_2": { "label": "Secondary button" },
+      "layout": {
+        "label": "Card layout",
+        "options": {
+          "stacked": "Stacked",
+          "horizontal": "Side by side"
+        }
+      }
+    }
+  },
+  "product_shelf": {
+    "name": "Product & Picks Shelf",
+    "settings": {
+      "layout": {
+        "label": "Layout",
+        "options": {
+          "grid": "Grid",
+          "carousel": "Horizontal scroll"
+        }
+      },
+      "columns_desktop": { "label": "Desktop columns" }
+    },
+    "blocks": {
+      "product": {
+        "name": "Product Card",
+        "settings": {
+          "tag": { "label": "Category tag" },
+          "price": { "label": "Price" },
+          "subtitle": { "label": "Short note" },
+          "link": { "label": "Product URL" }
+        }
+      }
+    }
+  },
+  "photo_grid": {
+    "name": "Photo Grid",
+    "settings": {
+      "columns_desktop": { "label": "Desktop columns" },
+      "enable_lightbox": { "label": "Open unlinked images in lightbox" }
+    },
+    "blocks": {
+      "photo": {
+        "name": "Photo",
+        "settings": {
+          "link": { "label": "Optional link URL" }
+        }
+      }
+    }
+  },
+  "video_card": {
+    "name": "Video Card",
+    "settings": {
+      "youtube_video": {
+        "label": "YouTube video",
+        "description": "Loads on click for fast mobile performance."
+      },
+      "video_file": {
+        "label": "Uploaded MP4 video",
+        "description": "Used when no YouTube video is set."
+      },
+      "poster_image": {
+        "label": "Custom thumbnail image",
+        "description": "Optional cover shown before playback."
+      }
+    }
+  },
+  "audio_card": {
+    "name": "Audio & Music Smart Link",
+    "settings": {
+      "cover": { "label": "Cover artwork" },
+      "title": { "label": "Track or episode title" },
+      "artist": { "label": "Artist or show subtitle" },
+      "audio_file": {
+        "label": "Preview MP3 file",
+        "description": "Optional uploaded MP3 for inline playback."
+      }
+    },
+    "blocks": {
+      "platform": {
+        "name": "Streaming Platform Link",
+        "settings": {
+          "icon": { "label": "Platform icon" },
+          "link": { "label": "Platform link & label" }
+        }
+      }
+    }
+  },
+  "embed_card": {
+    "name": "Embed Card",
+    "settings": {
+      "code": {
+        "label": "Embed HTML / iframe code",
+        "description": "Paste an embed snippet from Spotify, Cal.com, Calendly, Substack, or Google Maps."
+      },
+      "framed": { "label": "Wrap in themed card frame" }
+    }
+  },
+  "contact_card": {
+    "name": "Contact & Business Card",
+    "settings": {
+      "contact_name": { "label": "Contact name" },
+      "role": { "label": "Role or tagline" },
+      "email": { "label": "Email address" },
+      "phone": { "label": "Phone number" },
+      "address": { "label": "Address" },
+      "map_url": { "label": "Directions / Map URL" },
+      "identity_fallback_hint": "Leave blank to pull from Project details › Business details.",
+      "show_hours": {
+        "label": "Show opening hours",
+        "description": "Pulls from Project details › Business details."
+      },
+      "show_vcard": { "label": "Show Save Contact (.vcf) button" }
+    }
+  },
+  "countdown_card": {
+    "name": "Countdown Banner",
+    "settings": {
+      "target_date": { "label": "Target date" },
+      "target_time": {
+        "label": "Target time (24h HH:MM)",
+        "description": "Local time, e.g. 18:00."
+      },
+      "expired_text": { "label": "Finished message" },
+      "link": { "label": "Action button" }
+    }
+  },
+  "text_note": {
+    "name": "Text Note / Bio Card",
+    "settings": {
+      "body": { "label": "Content" },
+      "link": { "label": "Optional action button" },
+      "boxed": { "label": "Show card container" }
+    }
+  },
+  "site": {
+    "common": {
+      "email": "Email",
+      "language": "Language"
+    },
+    "lightbox": {
+      "preview": "Image preview",
+      "previous": "Previous image",
+      "next": "Next image",
+      "close": "Close preview"
+    },
+    "mono": {
+      "share_title": "Share this page",
+      "share_page": "Share page",
+      "share_native": "Share",
+      "copy_link": "Copy link",
+      "copied": "Copied to clipboard",
+      "copied_value": "Copied {{ value }}",
+      "download_qr": "Download QR",
+      "close": "Close",
+      "back_to_top": "Back to top",
+      "verified": "Verified profile",
+      "save_contact": "Save Contact",
+      "vcard_saved": "Contact card downloaded",
+      "opening_hours": "Hours",
+      "closed": "Closed",
+      "play_video": "Play video",
+      "play_audio": "Play or pause audio",
+      "seek_audio": "Seek audio",
+      "cd_days": "Days",
+      "cd_hours": "Hours",
+      "cd_mins": "Min",
+      "cd_secs": "Sec",
+      "social_empty_hint": "Add your social profiles in Project details or Theme Settings › Social Media",
+      "empty_links": "Add link blocks in the sidebar to build your link stack.",
+      "empty_folder": "Add expandable panels in the sidebar.",
+      "empty_bento": "Add link, photo, stat, or note tiles in the sidebar.",
+      "empty_products": "Add product cards in the sidebar.",
+      "empty_photos": "Add photos in the sidebar.",
+      "empty_video": "Add a YouTube link or MP4 video in the sidebar.",
+      "empty_embed": "Paste an embed snippet (Spotify, Cal.com, Maps, etc.) in the sidebar."
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "type": "header",
+  "settings": {
+    "show_brand": false,
+    "brand_text": "",
+    "show_navigation": true,
+    "navigation": "main-menu",
+    "nav_style": "pills",
+    "sticky": false
+  }
+}

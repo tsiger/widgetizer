@@ -1,0 +1,103 @@
+{
+  "type": "contact-card",
+  "displayName": "tTheme:contact_card.name",
+  "aliases": ["vcard", "business card", "hours", "address", "phone", "email", "contact", "location"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:global.widgets.settings.title.label",
+      "default": "Contact & Hours"
+    },
+    {
+      "type": "text",
+      "id": "contact_name",
+      "label": "tTheme:contact_card.settings.contact_name.label",
+      "description": "tTheme:contact_card.settings.identity_fallback_hint",
+      "default": ""
+    },
+    {
+      "type": "text",
+      "id": "role",
+      "label": "tTheme:contact_card.settings.role.label",
+      "default": ""
+    },
+    {
+      "type": "text",
+      "id": "email",
+      "label": "tTheme:contact_card.settings.email.label",
+      "description": "tTheme:contact_card.settings.identity_fallback_hint",
+      "default": ""
+    },
+    {
+      "type": "text",
+      "id": "phone",
+      "label": "tTheme:contact_card.settings.phone.label",
+      "description": "tTheme:contact_card.settings.identity_fallback_hint",
+      "default": ""
+    },
+    {
+      "type": "text",
+      "id": "address",
+      "label": "tTheme:contact_card.settings.address.label",
+      "description": "tTheme:contact_card.settings.identity_fallback_hint",
+      "default": ""
+    },
+    {
+      "type": "text",
+      "id": "map_url",
+      "label": "tTheme:contact_card.settings.map_url.label",
+      "default": ""
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_hours",
+      "label": "tTheme:contact_card.settings.show_hours.label",
+      "description": "tTheme:contact_card.settings.show_hours.description",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "show_vcard",
+      "label": "tTheme:contact_card.settings.show_vcard.label",
+      "default": true
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ]
+}

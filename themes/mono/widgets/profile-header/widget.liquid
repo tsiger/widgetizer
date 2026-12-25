@@ -1,0 +1,276 @@
+{%- assign bio_empty = widget.settings.bio | rte_blank -%}
+{%- assign display_name = widget.settings.title -%}
+{%- if display_name == blank -%}{%- assign display_name = project.identity.name -%}{%- endif -%}
+{%- assign avatar_src = widget.settings.avatar -%}
+{%- if avatar_src == blank -%}{%- assign avatar_src = project.identity.logo -%}{%- endif -%}
+{%- assign align = widget.settings.text_alignment | default: 'center' -%}
+{%- assign avatar_shape = widget.settings.avatar_shape | default: 'circle' -%}
+{%- assign avatar_size = widget.settings.avatar_size | default: 'md' -%}
+{%- assign cta_href = widget.settings.primary_link.href | safe_url -%}
+{%- assign has_cta = false -%}
+{%- if cta_href != blank and widget.settings.primary_link.text != blank -%}
+  {%- assign has_cta = true -%}
+{%- endif -%}
+
+{%- assign vcard_address = '' -%}
+{%- if project.identity.address -%}
+  {%- capture vcard_address -%}{{ project.identity.address.streetAddress }} {{ project.identity.address.addressLocality }} {{ project.identity.address.postalCode }} {{ project.identity.address.addressCountry }}{%- endcapture -%}
+  {%- assign vcard_address = vcard_address | strip -%}
+{%- endif -%}
+
+<section
+  id="{{ widget.id }}"
+  class="widget widget-type-profile-header widget-{{ widget.id }} align-{{ align }} avatar-shape-{{ avatar_shape }} avatar-size-{{ avatar_size }}{% if widget.settings.cover_image != blank %} has-cover{% endif %}{% if widget.settings.top_spacing != 'auto' %} spacing-top-{{ widget.settings.top_spacing }}{% endif %}{% if widget.settings.bottom_spacing != 'auto' %} spacing-bottom-{{ widget.settings.bottom_spacing }}{% endif %}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="profile-header"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      & .mono-profile-cover {
+        width: 100%;
+        aspect-ratio: 16 / 6;
+        border-radius: var(--radius-lg);
+        overflow: hidden;
+        margin-block-end: -4.4rem;
+        border: var(--surface-border);
+
+        & img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+        }
+      }
+
+      & .mono-profile-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-sm);
+        padding-block: var(--space-xs);
+      }
+
+      &.align-center .mono-profile-body {
+        align-items: center;
+        text-align: center;
+      }
+
+      &.align-start .mono-profile-body {
+        align-items: flex-start;
+        text-align: start;
+      }
+
+      & .mono-avatar-wrap {
+        position: relative;
+        z-index: 2;
+        overflow: hidden;
+        background: var(--surface-fill);
+        border: var(--surface-border);
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-heading);
+        font-family: var(--typography-heading_font-family, inherit);
+        font-weight: var(--typography-heading_font-weight, 600);
+      }
+
+      &.avatar-size-sm .mono-avatar-wrap { width: 7.6rem; height: 7.6rem; font-size: 2.6rem; }
+      &.avatar-size-md .mono-avatar-wrap { width: 10rem; height: 10rem; font-size: 3.4rem; }
+      &.avatar-size-lg .mono-avatar-wrap { width: 12.8rem; height: 12.8rem; font-size: 4.2rem; }
+
+      &.avatar-shape-circle .mono-avatar-wrap { border-radius: 50%; }
+      &.avatar-shape-squircle .mono-avatar-wrap { border-radius: 28%; }
+      &.avatar-shape-rounded .mono-avatar-wrap { border-radius: var(--radius-lg); }
+      &.avatar-shape-square .mono-avatar-wrap { border-radius: 0; }
+
+      & .mono-avatar-img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      & .mono-profile-heading-row {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.6rem;
+        flex-wrap: wrap;
+      }
+
+      &.align-start .mono-profile-heading-row {
+        justify-content: flex-start;
+      }
+
+      & .mono-profile-name {
+        font-size: calc(var(--font-size-3xl) * var(--heading-scale));
+      }
+
+      & .mono-verified-icon {
+        color: var(--accent);
+        display: inline-flex;
+
+        & .icon {
+          width: 2.2rem;
+          height: 2.2rem;
+        }
+      }
+
+      & .mono-profile-handle {
+        font-size: calc(var(--font-size-sm) * var(--body-scale));
+        color: var(--text-muted);
+        font-weight: 500;
+      }
+
+      & .mono-status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.7rem;
+        padding: 0.45rem 1.1rem;
+        border-radius: var(--radius-pill);
+        background: var(--surface-fill);
+        border: var(--surface-border);
+        font-size: calc(var(--font-size-xs) * var(--body-scale));
+        font-weight: 600;
+        color: var(--text-heading);
+      }
+
+      & .mono-status-dot {
+        width: 0.8rem;
+        height: 0.8rem;
+        border-radius: 50%;
+        background: #22c55e;
+        box-shadow: 0 0 0 0.3rem rgba(34, 197, 94, 0.22);
+        flex-shrink: 0;
+      }
+
+      & .mono-profile-bio {
+        max-width: 52ch;
+        font-size: calc(var(--font-size-base) * var(--body-scale));
+        color: var(--text-content);
+      }
+
+      & .mono-profile-social {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--space-xs);
+        margin-block-start: 0.2rem;
+
+        & .social-link {
+          width: 4rem;
+          height: 4rem;
+          border-radius: var(--radius-pill);
+          background: var(--surface-fill);
+          border: var(--surface-border);
+
+          &:hover {
+            border-color: var(--text-muted);
+          }
+        }
+      }
+
+      &.align-center .mono-profile-social {
+        justify-content: center;
+      }
+
+      & .mono-profile-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-xs);
+        margin-block-start: var(--space-2xs);
+      }
+
+      &.align-center .mono-profile-actions {
+        justify-content: center;
+      }
+    }
+  </style>
+
+  <div class="widget-container">
+    {% if widget.settings.cover_image != blank %}
+      <div class="mono-profile-cover">
+        {% image src: widget.settings.cover_image, size: 'large', lazy: false, srcset: true, sizes: '(max-width: 750px) 100vw, 720px' %}
+      </div>
+    {% endif %}
+
+    <div class="mono-profile-body">
+      {% if avatar_src != blank %}
+        <div class="mono-avatar-wrap reveal">
+          {% image src: avatar_src, size: 'small', class: 'mono-avatar-img', lazy: false, alt: display_name %}
+        </div>
+      {% elsif display_name != blank %}
+        <div class="mono-avatar-wrap reveal" aria-hidden="true">
+          <span>{{ display_name | slice: 0, 1 | upcase }}</span>
+        </div>
+      {% endif %}
+
+      {% if display_name != blank %}
+        <div class="mono-profile-heading-row reveal" style="--reveal-delay: 1">
+          {% if widget.index == 1 %}
+            <h1 class="w-headline mono-profile-name" data-setting="title">{{ display_name }}</h1>
+          {% else %}
+            <h2 class="w-headline mono-profile-name" data-setting="title">{{ display_name }}</h2>
+          {% endif %}
+          {% if widget.settings.verified %}
+            <span class="mono-verified-icon" title="{{ 'site.mono.verified' | t }}" aria-label="{{ 'site.mono.verified' | t }}">
+              {% render 'icon', icon: 'badge-check' %}
+            </span>
+          {% endif %}
+        </div>
+      {% endif %}
+
+      {% if widget.settings.handle != blank %}
+        <p class="mono-profile-handle reveal" style="--reveal-delay: 2" data-setting="handle">{{ widget.settings.handle }}</p>
+      {% endif %}
+
+      {% if widget.settings.status_text != blank %}
+        <div class="mono-status-pill reveal" style="--reveal-delay: 2">
+          <span class="mono-status-dot" aria-hidden="true"></span>
+          <span data-setting="status_text">{{ widget.settings.status_text }}</span>
+        </div>
+      {% endif %}
+
+      {% unless bio_empty %}
+        <div class="mono-profile-bio w-body w-rte reveal" style="--reveal-delay: 3" data-setting="bio">
+          {{ widget.settings.bio | raw }}
+        </div>
+      {% endunless %}
+
+      {% if widget.settings.show_social %}
+        <div class="mono-profile-social reveal" style="--reveal-delay: 4">
+          {% render 'social-icons', social: theme.social, identity: project.identity %}
+        </div>
+      {% endif %}
+
+      {% if has_cta or widget.settings.show_save_contact %}
+        <div class="mono-profile-actions reveal" style="--reveal-delay: 5">
+          {% if has_cta %}
+            <a
+              href="{{ cta_href }}"
+              class="widget-button widget-button-primary"
+              {% if widget.settings.primary_link.target == '_blank' %}target="_blank" rel="noopener noreferrer"{% endif %}
+            >
+              <span>{{ widget.settings.primary_link.text }}</span>
+              {% render 'icon', icon: 'arrow-up-right' %}
+            </a>
+          {% endif %}
+          {% if widget.settings.show_save_contact %}
+            <button
+              type="button"
+              class="widget-button widget-button-secondary"
+              data-vcard-name="{{ display_name | default: project.siteTitle }}"
+              data-vcard-org="{{ project.identity.name }}"
+              data-vcard-role="{{ widget.settings.handle }}"
+              data-vcard-email="{{ project.identity.email | default: theme.social.mail_url }}"
+              data-vcard-phone="{{ project.identity.telephone }}"
+              data-vcard-url="{{ project.siteUrl }}"
+              data-vcard-address="{{ vcard_address }}"
+            >
+              {% render 'icon', icon: 'user-plus' %}
+              <span>{{ 'site.mono.save_contact' | t }}</span>
+            </button>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</section>

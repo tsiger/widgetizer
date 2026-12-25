@@ -1,0 +1,153 @@
+{% comment %}
+  Renders social media icons. Project details (identity.profiles) win when set;
+  otherwise falls back to Theme Settings > Social Media.
+  Usage: {% render 'social-icons', social: theme.social, identity: project.identity, show_labels: false %}
+{% endcomment %}
+
+{% if identity.hasProfiles %}
+  {% assign instagram = identity.profiles.instagram %}
+  {% assign tiktok = identity.profiles.tiktok %}
+  {% assign youtube = identity.profiles.youtube %}
+  {% assign twitter = identity.profiles.twitter %}
+  {% assign threads = identity.profiles.threads %}
+  {% assign bluesky = identity.profiles.bluesky %}
+  {% assign linkedin = identity.profiles.linkedin %}
+  {% assign github = identity.profiles.github %}
+  {% assign facebook = identity.profiles.facebook %}
+  {% assign pinterest = identity.profiles.pinterest %}
+  {% assign mastodon = identity.profiles.mastodon %}
+  {% assign discord = identity.profiles.discord %}
+  {% assign reddit = identity.profiles.reddit %}
+  {% assign telegram = identity.profiles.telegram %}
+  {% assign whatsapp = identity.profiles.whatsapp %}
+  {% assign mail = identity.email | default: social.mail_url %}
+{% else %}
+  {% assign instagram = social.instagram_url %}
+  {% assign tiktok = social.tiktok_url %}
+  {% assign youtube = social.youtube_url %}
+  {% assign twitter = social.twitter_url %}
+  {% assign threads = social.threads_url %}
+  {% assign bluesky = social.bluesky_url %}
+  {% assign linkedin = social.linkedin_url %}
+  {% assign github = social.github_url %}
+  {% assign facebook = social.facebook_url %}
+  {% assign pinterest = social.pinterest_url %}
+  {% assign mastodon = social.mastodon_url %}
+  {% assign discord = social.discord_url %}
+  {% assign reddit = social.reddit_url %}
+  {% assign telegram = social.telegram_url %}
+  {% assign whatsapp = social.whatsapp_url %}
+  {% assign mail = social.mail_url %}
+{% endif %}
+
+{% assign has_social = false %}
+{% if instagram != blank or tiktok != blank or youtube != blank or twitter != blank or threads != blank or bluesky != blank or linkedin != blank or github != blank or facebook != blank or pinterest != blank or mastodon != blank or discord != blank or reddit != blank or telegram != blank or whatsapp != blank or mail != blank %}
+  {% assign has_social = true %}
+{% endif %}
+
+{% unless has_social %}
+  {% if renderMode == 'preview' %}
+    <p class="social-empty-hint w-meta t-sm t-muted">{{ 'site.mono.social_empty_hint' | t }}</p>
+  {% endif %}
+{% endunless %}
+
+{% if instagram != blank %}
+  <a href="{{ instagram | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="Instagram">
+    {% render 'icon', icon: 'instagram' %}
+    {% if show_labels %}<span>Instagram</span>{% endif %}
+  </a>
+{% endif %}
+{% if tiktok != blank %}
+  <a href="{{ tiktok | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="TikTok">
+    {% render 'icon', icon: 'tiktok' %}
+    {% if show_labels %}<span>TikTok</span>{% endif %}
+  </a>
+{% endif %}
+{% if youtube != blank %}
+  <a href="{{ youtube | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="YouTube">
+    {% render 'icon', icon: 'youtube' %}
+    {% if show_labels %}<span>YouTube</span>{% endif %}
+  </a>
+{% endif %}
+{% if twitter != blank %}
+  <a href="{{ twitter | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="X / Twitter">
+    {% render 'icon', icon: 'twitter' %}
+    {% if show_labels %}<span>X</span>{% endif %}
+  </a>
+{% endif %}
+{% if threads != blank %}
+  <a href="{{ threads | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="Threads">
+    {% render 'icon', icon: 'threads' %}
+    {% if show_labels %}<span>Threads</span>{% endif %}
+  </a>
+{% endif %}
+{% if bluesky != blank %}
+  <a href="{{ bluesky | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="Bluesky">
+    {% render 'icon', icon: 'bluesky' %}
+    {% if show_labels %}<span>Bluesky</span>{% endif %}
+  </a>
+{% endif %}
+{% if linkedin != blank %}
+  <a href="{{ linkedin | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn">
+    {% render 'icon', icon: 'linkedin' %}
+    {% if show_labels %}<span>LinkedIn</span>{% endif %}
+  </a>
+{% endif %}
+{% if github != blank %}
+  <a href="{{ github | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+    {% render 'icon', icon: 'github' %}
+    {% if show_labels %}<span>GitHub</span>{% endif %}
+  </a>
+{% endif %}
+{% if facebook != blank %}
+  <a href="{{ facebook | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="Facebook">
+    {% render 'icon', icon: 'facebook' %}
+    {% if show_labels %}<span>Facebook</span>{% endif %}
+  </a>
+{% endif %}
+{% if pinterest != blank %}
+  <a href="{{ pinterest | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="Pinterest">
+    {% render 'icon', icon: 'pinterest' %}
+    {% if show_labels %}<span>Pinterest</span>{% endif %}
+  </a>
+{% endif %}
+{% if mastodon != blank %}
+  <a href="{{ mastodon | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="Mastodon">
+    {% render 'icon', icon: 'mastodon' %}
+    {% if show_labels %}<span>Mastodon</span>{% endif %}
+  </a>
+{% endif %}
+{% if discord != blank %}
+  <a href="{{ discord | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="Discord">
+    {% render 'icon', icon: 'discord' %}
+    {% if show_labels %}<span>Discord</span>{% endif %}
+  </a>
+{% endif %}
+{% if reddit != blank %}
+  <a href="{{ reddit | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="Reddit">
+    {% render 'icon', icon: 'reddit' %}
+    {% if show_labels %}<span>Reddit</span>{% endif %}
+  </a>
+{% endif %}
+{% if telegram != blank %}
+  <a href="{{ telegram | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="Telegram">
+    {% render 'icon', icon: 'telegram' %}
+    {% if show_labels %}<span>Telegram</span>{% endif %}
+  </a>
+{% endif %}
+{% if whatsapp != blank %}
+  <a href="{{ whatsapp | safe_url }}" class="social-link" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp">
+    {% render 'icon', icon: 'whatsapp' %}
+    {% if show_labels %}<span>WhatsApp</span>{% endif %}
+  </a>
+{% endif %}
+{% if mail != blank %}
+  {% assign email_href = mail | strip %}
+  {% unless email_href contains 'mailto:' %}
+    {% assign email_href = 'mailto:' | append: email_href %}
+  {% endunless %}
+  <a href="{{ email_href | safe_url }}" class="social-link" aria-label="{{ 'site.common.email' | t }}">
+    {% render 'icon', icon: 'mail' %}
+    {% if show_labels %}<span>{{ 'site.common.email' | t }}</span>{% endif %}
+  </a>
+{% endif %}

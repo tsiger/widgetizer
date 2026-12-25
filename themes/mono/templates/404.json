@@ -1,0 +1,19 @@
+{
+  "name": "Page Not Found",
+  "slug": "404",
+  "seo": { "robots": "noindex, nofollow" },
+  "widgets": {
+    "not_found": {
+      "type": "text-note",
+      "settings": {
+        "eyebrow": "404",
+        "title": "Page not found",
+        "body": "<p>Return to the main card to view contact details and links.</p>",
+        "link": { "href": "index.html", "text": "Back to Card", "target": "_self" },
+        "text_alignment": "center",
+        "boxed": true
+      }
+    }
+  },
+  "widgetsOrder": ["not_found"]
+}

@@ -1,0 +1,46 @@
+{
+  "name": "About",
+  "slug": "about",
+  "widgets": {
+    "bio_note": {
+      "type": "text-note",
+      "settings": {
+        "eyebrow": "Practice",
+        "title": "About Northstar",
+        "body": "<p>Founded in 2019, our practice works across residential renovations, boutique hospitality, and adaptive reuse projects.</p><p>Use the Contact tab to download our vCard or book an introductory consultation.</p>",
+        "link": { "href": "index.html", "text": "Back to Card", "target": "_self" },
+        "text_alignment": "start",
+        "boxed": true
+      }
+    },
+    "inquiry_form": {
+      "type": "core-form",
+      "settings": {
+        "form_name": "Project Inquiry",
+        "eyebrow": "Message",
+        "title": "Start a conversation",
+        "description": "Tell us briefly about your site and timeline.",
+        "heading_alignment": "start",
+        "submit_label": "Send Inquiry",
+        "style": "outlined",
+        "color_scheme": "standard-primary"
+      },
+      "blocks": {
+        "name_field": {
+          "type": "field",
+          "settings": { "label": "Your name", "type": "text", "placeholder": "Full name", "required": true }
+        },
+        "email_field": {
+          "type": "field",
+          "settings": { "label": "Email address", "type": "email", "placeholder": "hello@example.com", "required": true }
+        },
+        "msg_field": {
+          "type": "field",
+          "settings": { "label": "Message", "type": "textarea", "placeholder": "Project scope & timeline", "required": true }
+        }
+      },
+      "blocksOrder": ["name_field", "email_field", "msg_field"]
+    }
+  },
+  "widgetsOrder": ["bio_note", "inquiry_form"]
+}
