@@ -23,7 +23,7 @@ Every page in your project becomes an HTML file:
 
 - The homepage (the page with the slug `index` or `home`) becomes `index.html`
 - Other pages use their slug as the filename (e.g., `about.html`, `contact.html`)
-- All HTML is formatted with Prettier for clean, readable output
+- The HTML is written as the theme produces it. Turn on [Developer Mode](settings.html#developer-tools) to have it neatly indented; exports then take longer
 
 ### Clean URLs
 
