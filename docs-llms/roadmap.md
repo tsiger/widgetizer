@@ -1,8 +1,8 @@
 # Roadmap after 1.0.0
 
-Features to work on after the 1.0.0 launch, in order. Recorded 2026-11-16. This is a proposed order, not a commitment or a schedule.
+Features to work on after the 1.0.0 launch, in order. Recorded 2026-11-16, updated 2026-12-25. This is a proposed order, not a commitment or a schedule.
 
-1. **AI assistant and site skill.** Let AI assistants read and edit a Widgetizer site, with approval and undo, then add a guided "build me a site" workflow on top. The MCP assistant is built on the `mcp` branch (needs merging onto 1.0.0 and testing in the packaged apps); the standalone site skill remains a proposal. ([#202](https://github.com/tsiger/widgetizer/issues/202), [#208](https://github.com/tsiger/widgetizer/issues/208), [future-mcp.md](future-mcp.md), [future-skills-site.md](future-skills-site.md))
+1. **Site skill.** A guided "build me a site" workflow for AI agents, on top of the AI assistant that is part of 1.0.0 ([#202](https://github.com/tsiger/widgetizer/issues/202)). A proposal only; nothing is built yet. ([#208](https://github.com/tsiger/widgetizer/issues/208), [future-skills-site.md](future-skills-site.md))
 
 2. **Image optimization.** Themes load the right image size for each place, new uploads are optimized automatically, and later existing media libraries too. ([#128](https://github.com/tsiger/widgetizer/issues/128), [future-image-optimization.md](future-image-optimization.md))
 
@@ -23,5 +23,3 @@ Features to work on after the 1.0.0 launch, in order. Recorded 2026-11-16. This 
 10. **More author control.** Editable collection item-page templates, custom widgets that theme updates leave alone, and an option to hide or show collections, each scoped separately. ([#210](https://github.com/tsiger/widgetizer/issues/210), [#207](https://github.com/tsiger/widgetizer/issues/207), [#200](https://github.com/tsiger/widgetizer/issues/200), [future-custom-widgets.md](future-custom-widgets.md))
 
 11. **Content import.** Fill collections from one outside source first, such as a feed or WordPress. A proposal only; no code exists yet.
-
-12. **AI-generated sites.** Describe a business and get a complete, editable site. Builds on the AI assistant and needs its own work on generated collection types.

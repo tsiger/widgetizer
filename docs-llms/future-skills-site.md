@@ -1,6 +1,8 @@
 # Future: Widgetizer Site Skill
 
 > **Status: Proposal.** Recorded on 2026-09-27. Early notes, nothing built. A skill that lets a desktop-app user's AI agent build a website: pick a theme/preset, then fill in pages, header/footer, menus, collection items and images. Skill basics, distribution (Claude + OpenAI), desktop data paths and tool-neutral writing rules are shared with the theme skill and live in [future-skills-theme.md](future-skills-theme.md). This file covers only what is different.
+>
+> **Updated 2026-12-25:** the AI assistant ([#202](https://github.com/tsiger/widgetizer/issues/202)) is part of 1.0.0, so build this skill on top of it (route C in §3). The other routes are kept for history.
 
 ---
 
