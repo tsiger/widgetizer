@@ -4,7 +4,7 @@
  * once, without forcing a refresh.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 const getAllThemes = vi.fn();
@@ -62,5 +62,16 @@ describe("Themes while the list loads", () => {
     await act(async () => answer([THEME]));
     expect(document.querySelector(".animate-spin")).toBeNull();
     expect(screen.getByText("Arch")).toBeTruthy();
+  });
+});
+
+describe("a theme's presets toggle", () => {
+  it("has a name and says whether the presets are showing", async () => {
+    getAllThemes.mockResolvedValue([{ ...THEME, presets: 2 }]);
+    await act(async () => renderThemes());
+    const toggle = screen.getByRole("button", { name: "themes.presetsToggle" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
   });
 });

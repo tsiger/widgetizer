@@ -145,6 +145,7 @@ export default function Sidebar() {
   // is the theme-authored displayNamePlural).
   const resolveLabel = (item) => (item.labelKey ? t(item.labelKey) : item.label);
 
+  // The label's text is hidden in a narrow window, so each item is also named by aria-label.
   const renderNavItem = (item) => {
     const Icon = item.icon;
     const disabled = (item.requiresProject && !hasActiveProject) || (item.action === "openSitePreview" && !canOpenSitePreview);
@@ -164,6 +165,7 @@ export default function Sidebar() {
             onClick={() => !disabled && handleAction(item.action)}
             className={actionClass}
             disabled={disabled}
+            aria-label={resolveLabel(item)}
           >
             <div className={iconClass("__none__", disabled)}>
               <Icon size={20} />
@@ -176,7 +178,7 @@ export default function Sidebar() {
 
     return (
       <li key={item.id}>
-        <NavLink to={item.path} className={linkClass(item.path, disabled)} disabled={disabled}>
+        <NavLink to={item.path} className={linkClass(item.path, disabled)} disabled={disabled} aria-label={resolveLabel(item)}>
           <div className={iconClass(item.path, disabled)}>
             <Icon size={20} />
           </div>

@@ -70,6 +70,7 @@ export default function MediaToolbar({
           <input
             type="text"
             placeholder={t("components.mediaToolbar.searchPlaceholder")}
+            aria-label={t("components.mediaToolbar.searchPlaceholder")}
             className="form-input py-1.5 pl-8 text-sm w-48 border-slate-200 rounded-md focus:ring-pink-500 focus:border-pink-500"
             value={searchTerm}
             onChange={(e) => onSearchChange(e.target.value)}
@@ -79,6 +80,7 @@ export default function MediaToolbar({
         <select
           value={filterType}
           onChange={(e) => onFilterTypeChange(e.target.value)}
+          aria-label={t("components.mediaToolbar.typeFilter")}
           className="form-select text-sm py-1.5 pl-3 pr-8 border-slate-200 rounded-md focus:ring-pink-500 focus:border-pink-500 bg-white"
         >
           <option value="all">{t("components.mediaToolbar.all")}</option>

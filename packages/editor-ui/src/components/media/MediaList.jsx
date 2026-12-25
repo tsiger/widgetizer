@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import MediaListItem from "./MediaListItem";
 import { IconButton } from "../ui/Button";
 import { Check, Image } from "lucide-react";
@@ -16,6 +17,7 @@ export default function MediaList({
   activeProject,
   usageTitleMap,
 }) {
+  const { t } = useTranslation();
   const [openMenuId, setOpenMenuId] = useState(null);
   const menuRef = useRef(null);
 
@@ -41,6 +43,11 @@ export default function MediaList({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  // Counts only the files shown: a filter can hide some of the selected ones.
+  const selectedIds = new Set(selectedFiles);
+  const shownSelected = files.filter((file) => selectedIds.has(file.id)).length;
+  const allSelected = files.length > 0 && shownSelected === files.length;
+
   return (
     <Table
       className="[&_th:first-child]:w-12 [&_th:first-child]:!pl-4 [&_th:first-child]:!pr-1 [&_td:first-child]:w-12 [&_td:first-child]:!pl-4 [&_td:first-child]:!pr-1"
@@ -51,8 +58,11 @@ export default function MediaList({
           size="sm"
           key="select-all"
           className="border border-transparent bg-white/80 hover:border-slate-200 hover:bg-white"
+          role="checkbox"
+          aria-checked={allSelected || (shownSelected > 0 ? "mixed" : false)}
+          aria-label={t("components.mediaList.selectAll")}
         >
-          {selectedFiles.length === files.length && files.length > 0 ? (
+          {allSelected ? (
             <div className="w-4 h-4 bg-pink-500 text-white flex items-center justify-center rounded-sm">
               <Check size={12} />
             </div>

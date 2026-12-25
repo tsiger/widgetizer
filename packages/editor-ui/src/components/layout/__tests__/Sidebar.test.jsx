@@ -53,4 +53,13 @@ describe("Sidebar (nav from registry)", () => {
     renderSidebar([builtinNavPlugin, formsPlugin]);
     expect(screen.getByText("Forms")).toBeInTheDocument();
   });
+
+  it("names each item apart from its text, which a narrow window hides", () => {
+    renderSidebar([builtinNavPlugin]);
+    expect(screen.getByRole("link", { name: "navigation.media" })).toHaveAttribute("aria-label", "navigation.media");
+    expect(screen.getByRole("button", { name: "navigation.sitePreview" })).toHaveAttribute(
+      "aria-label",
+      "navigation.sitePreview",
+    );
+  });
 });
