@@ -66,7 +66,7 @@ import coreSiteStringsEn from "@widgetizer/core/widgets/locales/en.json" with { 
  *   siteTitle), or null. Synchronous (matches the SQLite repo).
  * @property {() => Promise<{files: Array<object>}>} getMediaFiles - Media metadata.
  * @property {() => Promise<Array<object>>} listPages - All page data objects.
- * @property {(resolvedWidgetData: object, schema: object) => void} sanitizeWidgetData
+ * @property {(resolvedWidgetData: object, schema: object) => (void|Promise<void>)} sanitizeWidgetData
  * @property {(rawThemeSettings: object) => object} preprocessThemeSettings
  * @property {(siteIconSrc: string, mediaFiles: object, imageBasePath: string) => object} buildRuntimeSiteIcons
  */
@@ -1732,7 +1732,7 @@ async function renderWidget(
     // Sanitize settings based on schema types (text, richtext, link, etc.)
     // This runs after link resolution so resolved URLs are also validated.
     // resolvedWidgetData is already a deep clone, safe to mutate in place.
-    deps.sanitizeWidgetData(resolvedWidgetData, schema);
+    await deps.sanitizeWidgetData(resolvedWidgetData, schema);
 
     // Base context first: it carries the mode-aware media bases (imagePath/filePath),
     // which resolve embedded media paths inside richtext settings before the template
@@ -2070,7 +2070,7 @@ async function renderCollectionItemPage(
   });
 
   // Resolve item links at the layout's depth + sanitize + resolve richtext media.
-  const resolvedItem = prepareItem(item, schema, sharedGlobals.pagesByUuid, sharedGlobals.outputPathPrefix, menuDeps, {
+  const resolvedItem = await prepareItem(item, schema, sharedGlobals.pagesByUuid, sharedGlobals.outputPathPrefix, menuDeps, {
     imagePath: baseContext.imagePath,
     filePath: baseContext.filePath,
     publishedImageName: baseContext.publishedImageName,

@@ -30,7 +30,7 @@ process.env.NODE_ENV = "test";
 
 const { getProjectDir } = await import("../config.js");
 const projectRepo = await import("../db/repositories/projectRepository.js");
-const { renderWidget } = await import("../services/renderingService.js");
+const { renderWidget, buildCollectionRenderDeps } = await import("../services/renderingService.js");
 const { closeDb } = await import("../db/index.js");
 const { LocalStorageAdapter } = await import("@widgetizer/adapters-local");
 
@@ -267,5 +267,65 @@ describe("| collection filter", () => {
     await fs.writeFile(path.join(dir, "schema.json"), JSON.stringify({ type: "coll-list", settings: [] }));
     const html = await renderWidget(PROJECT_ID, "coll-list", { type: "coll-list", settings: {} }, RAW_THEME, "preview");
     assert.ok(html.includes("<n>0</n>"), html);
+  });
+});
+
+describe("rendering many long texts", () => {
+  const LONG = '<p>Some <strong>bold</strong> and <a href="/about">link</a> text</p>'.repeat(700);
+
+  before(async () => {
+    const schema = {
+      ...PORTFOLIO_SCHEMA,
+      type: "articles",
+      slugPrefix: "articles",
+      settings: [PORTFOLIO_SCHEMA.settings[0], { type: "richtext", id: "body", label: "Body" }],
+    };
+    await storage.write(scope, "collection-types/articles/schema.json", JSON.stringify(schema));
+    for (let i = 0; i < 20; i++) {
+      const slug = `long-${String(i).padStart(2, "0")}`;
+      const article = item(slug, `Long ${i}`, "2026-01-01T00:00:00Z");
+      article.settings = { title: `Long ${i}`, body: LONG };
+      await storage.write(scope, `collections/articles/${slug}.json`, JSON.stringify(article));
+    }
+  });
+
+  it("lets other work run while the list is prepared, and lists every item", async () => {
+    const { buildCollectionItemsLoader } = buildCollectionRenderDeps({ storage, scope, snapshot: new Map() });
+    const list = () => buildCollectionItemsLoader({ globals: { collectionItemsByUuid: new Map() } })("articles");
+    // The snapshot now holds the files, so the second listing waits for nothing but its pauses.
+    await list();
+
+    let turns = 0;
+    let running = true;
+    const count = () => {
+      turns++;
+      if (running) setImmediate(count);
+    };
+    setImmediate(count);
+    let items;
+    try {
+      items = await list();
+    } finally {
+      running = false;
+    }
+    assert.equal(new Set(items.map((i) => i.slug)).size, 20);
+    assert.ok(items.every((i) => i.settings.body === LONG));
+    assert.ok(turns >= 3, `the event loop turned ${turns} times`);
+  });
+
+  it("cleans all of a widget's text before the template prints it", async () => {
+    const dir = path.join(getProjectDir(PROJECT_FOLDER), "widgets", "long-text");
+    await fs.ensureDir(dir);
+    await fs.writeFile(path.join(dir, "widget.liquid"), "{{ widget.settings.last | raw }}");
+    // Enough pauses before the last text that the render would overtake the cleaning
+    // if it didn't wait for it.
+    const ids = [...Array.from({ length: 30 }, (_, i) => `t${i}`), "last"];
+    const settings = ids.map((id) => ({ type: "richtext", id }));
+    await fs.writeFile(path.join(dir, "schema.json"), JSON.stringify({ type: "long-text", settings }));
+    const values = Object.fromEntries(ids.map((id) => [id, LONG + LONG]));
+    values.last = "<p>End</p><script>bad()</script>";
+    const html = await renderWidget(PROJECT_ID, "w1", { type: "long-text", settings: values }, RAW_THEME, "preview");
+    assert.ok(html.includes("<p>End</p>"), html.slice(-200));
+    assert.ok(!html.includes("bad()"));
   });
 });

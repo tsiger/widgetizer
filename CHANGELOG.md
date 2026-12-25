@@ -8,6 +8,12 @@
 - **Docker:** `docker-compose.yml` publishes the viewer on `3002`, and the image exposes it. An existing install that publishes only `3001` must publish `3002` too; a remapped app port keeps the viewer one above it (`8080:3001` with `8081:3002`). `DOCKER.md` has nginx and Caddy examples for a server behind a proxy
 - **Settings:** `EXPORT_VIEWER_PORT` fixes the viewer's port and `EXPORT_VIEWER_URL` sets its public address. `EXPORT_VIEWER_PORT=off` is a last resort for setups that can expose only one port: View then serves exports from the app, where links starting with `/` and 404 pages break
 
+### Text and SVG Limits
+
+- **Rich text:** one text can hold up to 200,000 characters, HTML tags included. A longer one, or one with extremely nested or repetitive HTML, is shown as plain text without its formatting. The text editor never creates HTML like that
+- **Large pages and menus:** other work continues while a page with a lot of text is previewed or exported, or a menu with very long labels is saved, and such a page no longer runs out of memory
+- **SVG uploads:** an SVG with too many shapes, or with groups nested too deeply, is refused with a message that says why
+
 ## [0.9.10] - 2026-10-22
 
 ### Multilingual Sites

@@ -554,6 +554,55 @@ describe("updateMenu", () => {
 });
 
 // ============================================================================
+// updateMenu with many long labels
+// ============================================================================
+
+describe("updateMenu with many long labels", () => {
+  it("lets other requests run while it cleans them, and keeps every item in place", async () => {
+    // Storage that answers at once, so only the cleaning's own pauses can let others in.
+    const storage = {
+      read: async () => Buffer.from(JSON.stringify({ id: "main", uuid: "menu-uuid", items: [] })),
+      write: async () => {},
+    };
+    const label = (name) => name + "<b>x</b>".repeat(2000);
+    const cleaned = (name) => name + "x".repeat(2000);
+    const items = Array.from({ length: 10 }, (_, i) => ({
+      id: `i${i}`,
+      label: label(`Top ${i}`),
+      link: "about.html",
+      items: [{ id: `i${i}-1`, label: label(`Child ${i}`), link: "<i>team.html</i>" }],
+    }));
+    const req = { ...mockReq({ params: { id: "main" }, body: { name: "Main", items } }), adapters: { storage } };
+    const res = mockRes();
+
+    let turns = 0;
+    let running = true;
+    const count = () => {
+      turns++;
+      if (running) setImmediate(count);
+    };
+    setImmediate(count);
+    try {
+      await updateMenu(req, res);
+    } finally {
+      running = false;
+    }
+
+    assert.equal(res._status, 200);
+    assert.deepEqual(
+      res._json.items,
+      Array.from({ length: 10 }, (_, i) => ({
+        id: `i${i}`,
+        label: cleaned(`Top ${i}`),
+        link: "about.html",
+        items: [{ id: `i${i}-1`, label: cleaned(`Child ${i}`), link: "team.html", items: [] }],
+      })),
+    );
+    assert.ok(turns >= 3, `the event loop turned ${turns} times`);
+  });
+});
+
+// ============================================================================
 // deleteMenu
 // ============================================================================
 

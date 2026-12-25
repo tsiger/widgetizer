@@ -25,6 +25,7 @@ import {
   sanitizeImageSettingValue,
   sanitizeVideoPath,
 } from "../services/sanitizationService.js";
+import * as sanitizers from "../services/sanitizationService.js";
 import { cssVariableValue, hasCssValueBreaker, isCssVariableName } from "@widgetizer/core/cssVariables";
 
 // The per-setting check applied to every setting of a theme that has a value,
@@ -284,98 +285,98 @@ describe("sanitizeWidgetData — link fields", () => {
     blocks: [],
   };
 
-  it("passes through safe http links", () => {
+  it("passes through safe http links", async () => {
     const data = {
       settings: {
         cta_link: { text: "Click", href: "https://example.com", target: "_blank" },
         title: "Hello",
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.cta_link.href, "https://example.com");
   });
 
-  it("passes through relative links", () => {
+  it("passes through relative links", async () => {
     const data = {
       settings: {
         cta_link: { text: "About", href: "/about", target: "_self" },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.cta_link.href, "/about");
   });
 
-  it("passes through mailto links", () => {
+  it("passes through mailto links", async () => {
     const data = {
       settings: {
         cta_link: { text: "Email", href: "mailto:user@example.com" },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.cta_link.href, "mailto:user@example.com");
   });
 
-  it("passes through tel links", () => {
+  it("passes through tel links", async () => {
     const data = {
       settings: {
         cta_link: { text: "Call", href: "tel:+1234567890" },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.cta_link.href, "tel:+1234567890");
   });
 
-  it("blocks javascript: protocol in link href", () => {
+  it("blocks javascript: protocol in link href", async () => {
     const data = {
       settings: {
         cta_link: { text: "Evil", href: "javascript:alert(1)" },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.cta_link.href, "");
   });
 
-  it("blocks JavaScript: with mixed case", () => {
+  it("blocks JavaScript: with mixed case", async () => {
     const data = {
       settings: {
         cta_link: { text: "Evil", href: "JavaScript:alert(1)" },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.cta_link.href, "");
   });
 
-  it("blocks javascript: with leading whitespace", () => {
+  it("blocks javascript: with leading whitespace", async () => {
     const data = {
       settings: {
         cta_link: { text: "Evil", href: "  javascript:void(0)" },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.cta_link.href, "");
   });
 
-  it("blocks data: protocol", () => {
+  it("blocks data: protocol", async () => {
     const data = {
       settings: {
         cta_link: { text: "Evil", href: "data:text/html,<script>alert(1)</script>" },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.cta_link.href, "");
   });
 
-  it("blocks vbscript: protocol", () => {
+  it("blocks vbscript: protocol", async () => {
     const data = {
       settings: {
         cta_link: { text: "Evil", href: "vbscript:MsgBox('xss')" },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.cta_link.href, "");
   });
 
-  it("blocks tab/newline/CR-obfuscated dangerous protocols", () => {
+  it("blocks tab/newline/CR-obfuscated dangerous protocols", async () => {
     // Browsers strip these control chars while resolving the scheme, so each of
     // these executes as javascript:/vbscript: despite the interleaved char.
     const hrefs = [
@@ -387,53 +388,53 @@ describe("sanitizeWidgetData — link fields", () => {
     ];
     for (const href of hrefs) {
       const data = { settings: { cta_link: { text: "Evil", href } } };
-      sanitizeWidgetData(data, schema);
+      await sanitizeWidgetData(data, schema);
       assert.equal(data.settings.cta_link.href, "", `expected blocked for ${JSON.stringify(href)}`);
     }
   });
 
-  it("blocks leading C0-control / null obfuscated protocols", () => {
+  it("blocks leading C0-control / null obfuscated protocols", async () => {
     // WHATWG URL preprocessing strips leading C0-or-space, so these resolve to
     // javascript: in a browser even though they are not contiguous schemes.
     const hrefs = ["\x01javascript:alert(1)", "\x00javascript:alert(1)", "\x1Fjavascript:alert(1)"];
     for (const href of hrefs) {
       const data = { settings: { cta_link: { text: "Evil", href } } };
-      sanitizeWidgetData(data, schema);
+      await sanitizeWidgetData(data, schema);
       assert.equal(data.settings.cta_link.href, "", `expected blocked for ${JSON.stringify(href)}`);
     }
   });
 
-  it("preserves text field — does not sanitize (left for autoescape)", () => {
+  it("preserves text field — does not sanitize (left for autoescape)", async () => {
     const data = {
       settings: {
         cta_link: { text: '<script>alert("xss")</script>', href: "https://safe.com" },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     // text is left as-is — LiquidJS autoescape handles it at render time
     assert.equal(data.settings.cta_link.text, '<script>alert("xss")</script>');
     assert.equal(data.settings.cta_link.href, "https://safe.com");
   });
 
-  it("handles null/undefined link values gracefully", () => {
+  it("handles null/undefined link values gracefully", async () => {
     const data = {
       settings: {
         cta_link: null,
         title: "Hello",
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.cta_link, null);
   });
 
-  it("handles non-object link values gracefully", () => {
+  it("handles non-object link values gracefully", async () => {
     const data = {
       settings: {
         cta_link: "not-an-object",
         title: "Hello",
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.cta_link, "not-an-object");
   });
 });
@@ -452,56 +453,56 @@ describe("sanitizeWidgetData — richtext in settings", () => {
     blocks: [],
   };
 
-  it("sanitizes richtext setting values", () => {
+  it("sanitizes richtext setting values", async () => {
     const data = {
       settings: {
         body: '<p>Hello</p><script>alert("xss")</script>',
         heading: "Safe Title",
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.doesNotMatch(data.settings.body, /<script/i);
     assert.match(data.settings.body, /<p>Hello<\/p>/);
   });
 
-  it("leaves text type settings untouched", () => {
+  it("leaves text type settings untouched", async () => {
     const data = {
       settings: {
         body: "<p>Content</p>",
         heading: "<img src=x onerror=alert(1)>",
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     // text fields are NOT sanitized here — LiquidJS autoescape handles them
     assert.equal(data.settings.heading, "<img src=x onerror=alert(1)>");
   });
 
-  it("leaves code type settings untouched (intentionally raw)", () => {
+  it("leaves code type settings untouched (intentionally raw)", async () => {
     const data = {
       settings: {
         body: "<p>Content</p>",
         embed_code: '<iframe src="https://youtube.com/embed/123"></iframe>',
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.embed_code, '<iframe src="https://youtube.com/embed/123"></iframe>');
   });
 
-  it("handles null settings value", () => {
+  it("handles null settings value", async () => {
     const data = {
       settings: {
         body: null,
         heading: "Title",
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.body, null);
   });
 
-  it("handles missing settings object", () => {
+  it("handles missing settings object", async () => {
     const data = {};
     // Should not throw
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.ok(true);
   });
 });
@@ -532,7 +533,7 @@ describe("sanitizeWidgetData — block settings", () => {
     ],
   };
 
-  it("sanitizes richtext in block settings", () => {
+  it("sanitizes richtext in block settings", async () => {
     const data = {
       settings: { heading: "Title" },
       blocks: {
@@ -545,12 +546,12 @@ describe("sanitizeWidgetData — block settings", () => {
         },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.doesNotMatch(data.blocks.block_1.settings.content, /<script/i);
     assert.match(data.blocks.block_1.settings.content, /<p>Safe<\/p>/);
   });
 
-  it("sanitizes link fields in block settings", () => {
+  it("sanitizes link fields in block settings", async () => {
     const data = {
       settings: { heading: "Title" },
       blocks: {
@@ -564,11 +565,11 @@ describe("sanitizeWidgetData — block settings", () => {
         },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.blocks.block_1.settings.link.href, "");
   });
 
-  it("sanitizes different block types independently", () => {
+  it("sanitizes different block types independently", async () => {
     const data = {
       settings: { heading: "Title" },
       blocks: {
@@ -588,7 +589,7 @@ describe("sanitizeWidgetData — block settings", () => {
         },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     // text_block: div stripped
     assert.doesNotMatch(data.blocks.block_1.settings.content, /<div/i);
     assert.match(data.blocks.block_1.settings.content, /<p>Safe<\/p>/);
@@ -599,7 +600,7 @@ describe("sanitizeWidgetData — block settings", () => {
     assert.equal(data.blocks.block_2.settings.alt, "Photo alt");
   });
 
-  it("handles blocks with unknown type (not in schema)", () => {
+  it("handles blocks with unknown type (not in schema)", async () => {
     const data = {
       settings: { heading: "Title" },
       blocks: {
@@ -611,12 +612,12 @@ describe("sanitizeWidgetData — block settings", () => {
         },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     // Unknown block type — settings are left untouched (no schema match)
     assert.equal(data.blocks.block_1.settings.dangerous, '<script>alert("xss")</script>');
   });
 
-  it("skips blocks with missing settings", () => {
+  it("skips blocks with missing settings", async () => {
     const data = {
       settings: { heading: "Title" },
       blocks: {
@@ -627,11 +628,11 @@ describe("sanitizeWidgetData — block settings", () => {
       },
     };
     // Should not throw
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.ok(true);
   });
 
-  it("skips blocks with missing type", () => {
+  it("skips blocks with missing type", async () => {
     const data = {
       settings: { heading: "Title" },
       blocks: {
@@ -641,27 +642,27 @@ describe("sanitizeWidgetData — block settings", () => {
       },
     };
     // Should not throw
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.ok(true);
   });
 
-  it("handles null blocks gracefully", () => {
+  it("handles null blocks gracefully", async () => {
     const data = {
       settings: { heading: "Title" },
       blocks: {
         block_1: null,
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.blocks.block_1, null);
   });
 
-  it("handles empty blocks object", () => {
+  it("handles empty blocks object", async () => {
     const data = {
       settings: { heading: "Title" },
       blocks: {},
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.ok(true);
   });
 });
@@ -680,28 +681,28 @@ describe("sanitizeWidgetData — number limits", () => {
     blocks: [{ type: "stat", settings: [{ id: "value", type: "number", min: 0, max: 10 }] }],
   };
 
-  it("keeps a stored value inside the schema's min and max", () => {
+  it("keeps a stored value inside the schema's min and max", async () => {
     const data = {
       settings: { count: 99, free: 99, size: -3 },
       blocks: { b1: { type: "stat", settings: { value: -5 } } },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.count, 10);
     assert.equal(data.settings.free, 99);
     assert.equal(data.settings.size, 1);
     assert.equal(data.blocks.b1.settings.value, 0);
   });
 
-  it("leaves an emptied field and a value within limits alone", () => {
+  it("leaves an emptied field and a value within limits alone", async () => {
     const data = { settings: { count: "", size: 3 } };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.count, "");
     assert.equal(data.settings.size, 3);
   });
 
-  it("applies to collection items too", () => {
+  it("applies to collection items too", async () => {
     const item = { settings: { count: 42 } };
-    sanitizeCollectionItemData(item, { settings: [{ id: "count", type: "number", min: 0, max: 10 }] });
+    await sanitizeCollectionItemData(item, { settings: [{ id: "count", type: "number", min: 0, max: 10 }] });
     assert.equal(item.settings.count, 10);
   });
 });
@@ -711,27 +712,27 @@ describe("sanitizeWidgetData — number limits", () => {
 // ============================================================================
 
 describe("sanitizeWidgetData — schema edge cases", () => {
-  it("handles empty schema settings array", () => {
+  it("handles empty schema settings array", async () => {
     const schema = { settings: [], blocks: [] };
     const data = {
       settings: { anything: '<script>alert("xss")</script>' },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     // No type map entries — value passes through untouched
     assert.equal(data.settings.anything, '<script>alert("xss")</script>');
   });
 
-  it("handles missing schema settings", () => {
+  it("handles missing schema settings", async () => {
     const schema = { blocks: [] };
     const data = {
       settings: { body: "<p>Content</p>" },
     };
     // Should not throw
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.ok(true);
   });
 
-  it("handles schema settings without id or type", () => {
+  it("handles schema settings without id or type", async () => {
     const schema = {
       settings: [
         { id: "body", type: "richtext" },
@@ -747,13 +748,13 @@ describe("sanitizeWidgetData — schema edge cases", () => {
         noType: "some value",
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     // Only body (which has id + type) gets sanitized
     assert.doesNotMatch(data.settings.body, /<script/i);
     assert.equal(data.settings.noType, "some value");
   });
 
-  it("settings not in schema are left untouched", () => {
+  it("settings not in schema are left untouched", async () => {
     const schema = {
       settings: [{ id: "body", type: "richtext" }],
       blocks: [],
@@ -764,12 +765,12 @@ describe("sanitizeWidgetData — schema edge cases", () => {
         extra_field: '<script>alert("xss")</script>',
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     // extra_field has no schema entry, so no sanitization
     assert.equal(data.settings.extra_field, '<script>alert("xss")</script>');
   });
 
-  it("handles multiple blocks of the same type", () => {
+  it("handles multiple blocks of the same type", async () => {
     const schema = {
       settings: [],
       blocks: [
@@ -796,7 +797,7 @@ describe("sanitizeWidgetData — schema edge cases", () => {
         },
       },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.doesNotMatch(data.blocks.card_1.settings.description, /<script/i);
     assert.doesNotMatch(data.blocks.card_2.settings.description, /<script/i);
     assert.match(data.blocks.card_3.settings.description, /<p>Three<\/p>/);
@@ -818,97 +819,97 @@ describe("sanitizeCollectionItemData", () => {
     ],
   };
 
-  it("sanitizes richtext fields (strips <script>, keeps safe tags)", () => {
+  it("sanitizes richtext fields (strips <script>, keeps safe tags)", async () => {
     const item = {
       settings: { description: '<p>Stay with us</p><script>steal()</script>' },
     };
-    sanitizeCollectionItemData(item, schema);
+    await sanitizeCollectionItemData(item, schema);
     assert.doesNotMatch(item.settings.description, /<script/i);
     assert.match(item.settings.description, /<p>Stay with us<\/p>/);
   });
 
-  it("strips event-handler attributes from richtext", () => {
+  it("strips event-handler attributes from richtext", async () => {
     const item = {
       settings: { description: '<p>Hi</p><img src=x onerror="alert(1)">' },
     };
-    sanitizeCollectionItemData(item, schema);
+    await sanitizeCollectionItemData(item, schema);
     assert.doesNotMatch(item.settings.description, /<img/i);
     assert.doesNotMatch(item.settings.description, /onerror/i);
   });
 
-  it("blocks javascript: protocol in link hrefs", () => {
+  it("blocks javascript: protocol in link hrefs", async () => {
     const item = {
       settings: { book_link: { text: "Book", href: "javascript:alert(1)" } },
     };
-    sanitizeCollectionItemData(item, schema);
+    await sanitizeCollectionItemData(item, schema);
     assert.equal(item.settings.book_link.href, "");
   });
 
-  it("blocks data: and vbscript: protocols in link hrefs", () => {
+  it("blocks data: and vbscript: protocols in link hrefs", async () => {
     const item1 = { settings: { book_link: { href: "data:text/html,<script>x</script>" } } };
     const item2 = { settings: { book_link: { href: "vbscript:msgbox(1)" } } };
-    sanitizeCollectionItemData(item1, schema);
-    sanitizeCollectionItemData(item2, schema);
+    await sanitizeCollectionItemData(item1, schema);
+    await sanitizeCollectionItemData(item2, schema);
     assert.equal(item1.settings.book_link.href, "");
     assert.equal(item2.settings.book_link.href, "");
   });
 
-  it("blocks tab/newline/CR-obfuscated protocols in link hrefs", () => {
+  it("blocks tab/newline/CR-obfuscated protocols in link hrefs", async () => {
     const hrefs = ["java\tscript:alert(1)", "java\nscript:alert(1)", "vb\rscript:msgbox(1)"];
     for (const href of hrefs) {
       const item = { settings: { book_link: { href } } };
-      sanitizeCollectionItemData(item, schema);
+      await sanitizeCollectionItemData(item, schema);
       assert.equal(item.settings.book_link.href, "", `expected blocked for ${JSON.stringify(href)}`);
     }
   });
 
-  it("blocks leading C0-control / null obfuscated protocols in link hrefs", () => {
+  it("blocks leading C0-control / null obfuscated protocols in link hrefs", async () => {
     const hrefs = ["\x01javascript:alert(1)", "\x00javascript:alert(1)"];
     for (const href of hrefs) {
       const item = { settings: { book_link: { href } } };
-      sanitizeCollectionItemData(item, schema);
+      await sanitizeCollectionItemData(item, schema);
       assert.equal(item.settings.book_link.href, "", `expected blocked for ${JSON.stringify(href)}`);
     }
   });
 
-  it("passes through safe http/mailto/tel link hrefs", () => {
+  it("passes through safe http/mailto/tel link hrefs", async () => {
     const item = { settings: { book_link: { href: "https://example.com/book" } } };
-    sanitizeCollectionItemData(item, schema);
+    await sanitizeCollectionItemData(item, schema);
     assert.equal(item.settings.book_link.href, "https://example.com/book");
   });
 
-  it("leaves text and textarea fields untouched (LiquidJS autoescape handles them)", () => {
+  it("leaves text and textarea fields untouched (LiquidJS autoescape handles them)", async () => {
     const item = {
       settings: {
         title: "<img src=x onerror=alert(1)>",
         summary: '<script>alert("xss")</script>',
       },
     };
-    sanitizeCollectionItemData(item, schema);
+    await sanitizeCollectionItemData(item, schema);
     assert.equal(item.settings.title, "<img src=x onerror=alert(1)>");
     assert.equal(item.settings.summary, '<script>alert("xss")</script>');
   });
 
-  it("leaves code fields untouched (intentionally raw)", () => {
+  it("leaves code fields untouched (intentionally raw)", async () => {
     const item = {
       settings: { embed: '<iframe src="https://maps.example/embed"></iframe>' },
     };
-    sanitizeCollectionItemData(item, schema);
+    await sanitizeCollectionItemData(item, schema);
     assert.equal(item.settings.embed, '<iframe src="https://maps.example/embed"></iframe>');
   });
 
-  it("leaves settings not declared in the schema untouched", () => {
+  it("leaves settings not declared in the schema untouched", async () => {
     const item = { settings: { stray: '<script>alert(1)</script>' } };
-    sanitizeCollectionItemData(item, schema);
+    await sanitizeCollectionItemData(item, schema);
     assert.equal(item.settings.stray, '<script>alert(1)</script>');
   });
 
-  it("handles null/missing item, settings, schema, and values gracefully", () => {
+  it("handles null/missing item, settings, schema, and values gracefully", async () => {
     // none of these should throw
-    sanitizeCollectionItemData(null, schema);
-    sanitizeCollectionItemData({}, schema);
-    sanitizeCollectionItemData({ settings: { description: null } }, schema);
-    sanitizeCollectionItemData({ settings: { description: "<p>x</p>" } }, null);
+    await sanitizeCollectionItemData(null, schema);
+    await sanitizeCollectionItemData({}, schema);
+    await sanitizeCollectionItemData({ settings: { description: null } }, schema);
+    await sanitizeCollectionItemData({ settings: { description: "<p>x</p>" } }, null);
     assert.ok(true);
   });
 });
@@ -993,21 +994,21 @@ describe("sanitizeImageSettingValue", () => {
 // ============================================================================
 
 describe("image setting sanitization (entry points)", () => {
-  it("blanks a dangerous image value in a widget setting, keeps a valid upload", () => {
+  it("blanks a dangerous image value in a widget setting, keeps a valid upload", async () => {
     const schema = { settings: [{ id: "img", type: "image" }, { id: "bg", type: "image" }], blocks: [] };
     const data = { settings: { img: "javascript:alert(1)", bg: "/uploads/images/ok.jpg" } };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.img, "");
     assert.equal(data.settings.bg, "/uploads/images/ok.jpg");
   });
 
-  it("normalizes a widget/collection image null to \"\" (uniform invariant, handled before the null guard)", () => {
+  it("normalizes a widget/collection image null to \"\" (uniform invariant, handled before the null guard)", async () => {
     const wData = { settings: { img: null } };
-    sanitizeWidgetData(wData, { settings: [{ id: "img", type: "image" }], blocks: [] });
+    await sanitizeWidgetData(wData, { settings: [{ id: "img", type: "image" }], blocks: [] });
     assert.equal(wData.settings.img, "");
 
     const item = { settings: { featured: null } };
-    sanitizeCollectionItemData(item, { settings: [{ id: "featured", type: "image" }] });
+    await sanitizeCollectionItemData(item, { settings: [{ id: "featured", type: "image" }] });
     assert.equal(item.settings.featured, "");
   });
 
@@ -1030,11 +1031,11 @@ describe("image setting sanitization (entry points)", () => {
     assert.equal(byId.fallback, "/default-logo.png");
   });
 
-  it("blanks a dangerous image value in a collection-item setting (third entry point)", () => {
+  it("blanks a dangerous image value in a collection-item setting (third entry point)", async () => {
     const item = {
       settings: { featured: '/uploads/images/x" onerror="alert(1).jpg', ok: "/uploads/images/ok.jpg" },
     };
-    sanitizeCollectionItemData(item, {
+    await sanitizeCollectionItemData(item, {
       settings: [{ id: "featured", type: "image" }, { id: "ok", type: "image" }],
     });
     assert.equal(item.settings.featured, "");
@@ -1091,7 +1092,7 @@ describe("video setting sanitization", () => {
     }
   });
 
-  it("applies the same rule to widget, block and collection values, null included", () => {
+  it("applies the same rule to widget, block and collection values, null included", async () => {
     const schema = {
       settings: [{ id: "video", type: "video" }, { id: "other", type: "video" }, { id: "gone", type: "video" }],
       blocks: [{ type: "clip", settings: [{ id: "video", type: "video" }] }],
@@ -1100,14 +1101,14 @@ describe("video setting sanitization", () => {
       settings: { video: "/uploads/files/tour.mp4", other: "https://youtube.com/watch?v=x", gone: null },
       blocks: { b1: { type: "clip", settings: { video: "/uploads/files/song.mp3" } } },
     };
-    sanitizeWidgetData(data, schema);
+    await sanitizeWidgetData(data, schema);
     assert.equal(data.settings.video, "/uploads/files/tour.mp4");
     assert.equal(data.settings.other, "");
     assert.equal(data.settings.gone, "");
     assert.equal(data.blocks.b1.settings.video, "");
 
     const item = { settings: { clip: { src: "/uploads/files/tour.mp4" }, ok: "/uploads/files/ok.mp4" } };
-    sanitizeCollectionItemData(item, { settings: [{ id: "clip", type: "video" }, { id: "ok", type: "video" }] });
+    await sanitizeCollectionItemData(item, { settings: [{ id: "clip", type: "video" }, { id: "ok", type: "video" }] });
     assert.equal(item.settings.clip, "");
     assert.equal(item.settings.ok, "/uploads/files/ok.mp4");
   });
@@ -1148,7 +1149,7 @@ describe("video setting sanitization", () => {
 describe("gallery sanitization", () => {
   const widgetSchema = { settings: [{ id: "gallery", type: "gallery" }], blocks: [] };
 
-  it("keeps valid upload paths, drops blank/invalid entries (widget)", () => {
+  it("keeps valid upload paths, drops blank/invalid entries (widget)", async () => {
     const data = {
       settings: {
         gallery: [
@@ -1160,43 +1161,43 @@ describe("gallery sanitization", () => {
         ],
       },
     };
-    sanitizeWidgetData(data, widgetSchema);
+    await sanitizeWidgetData(data, widgetSchema);
     assert.deepEqual(data.settings.gallery, ["/uploads/images/a.jpg"]);
   });
 
-  it("drops an object-shaped gallery entry instead of coercing it to its src", () => {
+  it("drops an object-shaped gallery entry instead of coercing it to its src", async () => {
     // Object-shaped entries are removed, never converted to strings.
     const data = {
       settings: {
         gallery: [{ src: "/uploads/images/legacy.jpg", caption: "old" }, "/uploads/images/new.jpg"],
       },
     };
-    sanitizeWidgetData(data, widgetSchema);
+    await sanitizeWidgetData(data, widgetSchema);
     assert.deepEqual(data.settings.gallery, ["/uploads/images/new.jpg"]);
   });
 
-  it("normalizes a non-array gallery to [] (widget)", () => {
+  it("normalizes a non-array gallery to [] (widget)", async () => {
     const data = { settings: { gallery: "not-an-array" } };
-    sanitizeWidgetData(data, widgetSchema);
+    await sanitizeWidgetData(data, widgetSchema);
     assert.deepEqual(data.settings.gallery, []);
   });
 
-  it("normalizes a null/undefined gallery to [] — handled before the null guard (widget)", () => {
+  it("normalizes a null/undefined gallery to [] — handled before the null guard (widget)", async () => {
     const d1 = { settings: { gallery: null } };
     const d2 = { settings: { gallery: undefined } };
-    sanitizeWidgetData(d1, widgetSchema);
-    sanitizeWidgetData(d2, widgetSchema);
+    await sanitizeWidgetData(d1, widgetSchema);
+    await sanitizeWidgetData(d2, widgetSchema);
     assert.deepEqual(d1.settings.gallery, []);
     assert.deepEqual(d2.settings.gallery, []);
   });
 
-  it("sanitizes a gallery in a collection item", () => {
+  it("sanitizes a gallery in a collection item", async () => {
     const item = {
       settings: {
         gallery: ["/uploads/images/room.jpg", "data:text/html,<script>x</script>"],
       },
     };
-    sanitizeCollectionItemData(item, { settings: [{ id: "gallery", type: "gallery" }] });
+    await sanitizeCollectionItemData(item, { settings: [{ id: "gallery", type: "gallery" }] });
     assert.deepEqual(item.settings.gallery, ["/uploads/images/room.jpg"]);
   });
 
@@ -1239,7 +1240,7 @@ describe("table sanitization", () => {
     ],
   };
 
-  it("keeps declared cells, drops unknown keys, blanks non-strings, drops empty/whitespace rows", () => {
+  it("keeps declared cells, drops unknown keys, blanks non-strings, drops empty/whitespace rows", async () => {
     const item = {
       settings: {
         rates: [
@@ -1250,29 +1251,29 @@ describe("table sanitization", () => {
         ],
       },
     };
-    sanitizeCollectionItemData(item, schema);
+    await sanitizeCollectionItemData(item, schema);
     assert.deepEqual(item.settings.rates, [
       { label: "Low", price: "€10" },
       { label: "High", price: "" },
     ]);
   });
 
-  it("normalizes a non-array table to []", () => {
+  it("normalizes a non-array table to []", async () => {
     const item = { settings: { rates: "not-an-array" } };
-    sanitizeCollectionItemData(item, schema);
+    await sanitizeCollectionItemData(item, schema);
     assert.deepEqual(item.settings.rates, []);
   });
 
-  it("drops a number-only row — non-string cells sanitize to '' → all-blank → dropped", () => {
+  it("drops a number-only row — non-string cells sanitize to '' → all-blank → dropped", async () => {
     const item = { settings: { rates: [{ price: 99 }] } };
-    sanitizeCollectionItemData(item, schema);
+    await sanitizeCollectionItemData(item, schema);
     assert.deepEqual(item.settings.rates, []);
   });
 
-  it("ignores a __proto__ key smuggled into a row (no prototype pollution)", () => {
+  it("ignores a __proto__ key smuggled into a row (no prototype pollution)", async () => {
     const row = JSON.parse('{ "label": "L", "price": "P", "__proto__": { "polluted": true } }');
     const item = { settings: { rates: [row] } };
-    sanitizeCollectionItemData(item, schema);
+    await sanitizeCollectionItemData(item, schema);
     assert.deepEqual(item.settings.rates, [{ label: "L", price: "P" }]);
     assert.equal({}.polluted, undefined, "Object.prototype must not be polluted");
   });
@@ -1395,6 +1396,186 @@ describe("stripHtmlToText", () => {
     assert.equal(stripHtmlToText("Tom & Jerry <script>x</script>"), "Tom & Jerry ");
     assert.equal(stripHtmlToText("5 > 3 & 2 < 4"), "5 > 3 & 2 < 4");
     assert.equal(stripHtmlToText('Sales & Support <em>"today"</em>'), 'Sales & Support "today"');
+  });
+});
+
+// ============================================================================
+// Markup that would take the parser seconds or minutes
+// ============================================================================
+
+describe("markup too complex to clean", () => {
+  const { sanitizeSvg, MarkupTooComplexError } = sanitizers;
+  const boldTags = (count) => Array.from({ length: count }, (_, i) => `<b a${i}>`).join("");
+  // Each is a few KB, or a shape whose cost grows much faster than its size.
+  const COSTLY = {
+    "formatting reopened in every paragraph": `<p>${boldTags(150)}${"<p>x".repeat(150)}`,
+    "few formatting tags, many paragraphs": `<p>${boldTags(40)}${"<p>x".repeat(3000)}`,
+    "deep nesting": "<div>x".repeat(700),
+    "deep nesting inside a template": `<template>${"<div>x".repeat(700)}</template>`,
+    "deep nesting inside noscript": `<body><noscript>${"<div>x".repeat(700)}</noscript>`,
+    "formatting left open by tables": Array.from({ length: 200 }, (_, i) => `<b a${i}><table><td></b></table>x`).join(""),
+    "thousands of table rows": `<table>${"<tr>x".repeat(6000)}</table>`,
+    "thousands of slots": "<slot>x</slot>".repeat(4000),
+    "many tags with hundreds of attributes": `<p ${Array.from({ length: 900 }, (_, i) => `a${i}`).join(" ")}>x</p>`.repeat(300),
+    // Removing a tag that holds very many children takes time that grows with their square.
+    "a removed tag with thousands of children": `<main>${"x<br>".repeat(12000)}</main>`,
+    "a removed tag with thousands of comments": `<main>x${"<!--c-->".repeat(12000)}</main>`,
+    "removed tags with thousands of children each": `<main>${"x<br>".repeat(1500)}</main>`.repeat(12),
+    "one tag with thousands of attributes": `<p ${Array.from({ length: 12000 }, (_, i) => `a${i}`).join(" ")}>x</p>`,
+  };
+  // Far above what a refusal takes, far below what cleaning these takes.
+  const LIMIT_MS = 400;
+  const timed = (run) => {
+    const start = performance.now();
+    const result = run();
+    const ms = performance.now() - start;
+    assert.ok(ms < LIMIT_MS, `took ${Math.round(ms)}ms`);
+    return result;
+  };
+
+  for (const [name, markup] of Object.entries(COSTLY)) {
+    it(`plain text: ${name}`, () => {
+      const text = timed(() => stripHtmlToText(markup));
+      assert.ok(!/[<>]/.test(text), "no tag may survive");
+      assert.equal(stripHtmlToText(text), text, "a second pass changes nothing");
+    });
+
+    it(`rich text: ${name}`, () => {
+      const html = timed(() => sanitizeRichText(markup));
+      assert.ok(!/[<>]/.test(html), "shown as plain text");
+      assert.match(html, /x/, "the words are kept");
+    });
+
+    it(`SVG: ${name}`, () => {
+      timed(() => assert.throws(() => sanitizeSvg(markup), MarkupTooComplexError));
+    });
+  }
+
+  it("plain text: a second pass changes nothing, whatever the characters", () => {
+    for (const words of ["a\r\nb", "a\rb", "a\0b", "\n  a", "  a  ", "a\fb", "&lt;b&gt; & c", "\0\fa", "\t\0\fa"]) {
+      for (const markup of ["<div>".repeat(60) + words, words + "<div>".repeat(5000)]) {
+        const once = stripHtmlToText(markup);
+        assert.equal(stripHtmlToText(once), once, `not stable for ${JSON.stringify(words)}`);
+      }
+    }
+  });
+
+  it("rich text shown as plain text cannot carry markup", () => {
+    const deep = "<div>".repeat(700);
+    const html = sanitizeRichText(
+      `${deep}Fish &amp; chips <<b>img src=x onerror=alert(1)</b>> <img src=x onerror="a>b"> &lt;script&gt;`,
+    );
+    assert.ok(!/[<>"]/.test(html));
+    assert.match(html, /Fish &amp; chips/, "an entity still shows as the character it stands for");
+    assert.match(html, /&lt;script&gt;/);
+  });
+
+  it("rich text shown as plain text keeps words of separate paragraphs apart", () => {
+    const html = sanitizeRichText(`<p>One</p><p>two<br>three <strong>fo</strong>ur</p>${"<div>".repeat(700)}`);
+    assert.equal(html.trim(), "One two three four");
+  });
+
+  it("shows rich text of any size quickly once it is over the limit", () => {
+    timed(() => sanitizeRichText("<".repeat(2_000_000)));
+    timed(() => sanitizeRichText(`<p>${"word ".repeat(400_000)}</p>`));
+  });
+
+  it("formats rich text up to 200,000 characters and shows longer text as plain words", () => {
+    const wrap = (length) => `<p>${"a".repeat(length - 7)}</p>`;
+    assert.equal(sanitizeRichText(wrap(200_000)), wrap(200_000));
+    assert.equal(sanitizeRichText(wrap(200_001)).trim(), "a".repeat(199_994));
+  });
+
+  it("keeps a paragraph with thousands of line breaks", () => {
+    const poem = `<p>${"line<br>".repeat(5000)}</p>`;
+    assert.equal(sanitizeRichText(poem), poem);
+  });
+
+  it("keeps the text formatting of imported content with many unusual tags", () => {
+    const imported = "<p><strong>a</strong> <s>b</s> <code>c</code> x<sup>2</sup></p><blockquote><p>d</p></blockquote><hr>".repeat(400);
+    assert.equal((sanitizeRichText(`<div>${imported}</div>`).match(/<strong>/g) || []).length, 400);
+  });
+
+  it("keeps a drawing with thousands of shapes in one group", () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg"><g>${'<path d="M0 0L1 1"></path>'.repeat(20000)}</g></svg>`;
+    assert.equal((sanitizeSvg(svg).match(/<path/g) || []).length, 20000);
+  });
+
+  // Inside <svg>, <html> is an unknown drawing tag, not the page's own.
+  it("refuses an SVG that hides thousands of children in an <html> tag", () => {
+    const svg = `<svg><html>${"<path/>".repeat(10000)}</html></svg>`;
+    timed(() => assert.throws(() => sanitizeSvg(svg), MarkupTooComplexError));
+  });
+
+  it("keeps thousands of shapes inside a link, a switch or a marker", () => {
+    for (const tag of ["a", "switch", "marker"]) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg"><${tag}>${"<path></path>".repeat(10000)}</${tag}></svg>`;
+      assert.equal((sanitizeSvg(svg).match(/<path/g) || []).length, 10000, tag);
+    }
+  });
+
+  it("strips a value whose only content is a frameset", () => {
+    assert.equal(stripHtmlToText("<frameset>"), "");
+    assert.equal(stripHtmlToText("<frameset><frame></frameset>x"), "");
+  });
+
+  it("keeps the formatting of a very long ordinary article", () => {
+    const article = '<h2>Title</h2><p>Some <strong>bold</strong> and <a href="/about">link</a> text</p><ul><li><p>One</p></li></ul>'.repeat(1500);
+    assert.ok(article.length > 150_000 && article.length < 200_000);
+    assert.equal(sanitizeRichText(article, { allowHeadings: true }), article);
+  });
+
+  it("keeps lists nested ten levels deep", () => {
+    const list = `${"<ul><li><p>Item</p>".repeat(10)}${"</li></ul>".repeat(10)}`;
+    assert.equal(sanitizeRichText(list), list);
+  });
+
+  it("keeps a large, layered drawing", () => {
+    const shape = '<path d="M0 0L10 10" fill="#123456" stroke="#000000" stroke-width="2"></path>';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg">${"<g>".repeat(25)}${"</g>".repeat(25)}${`<g>${shape}</g>`.repeat(8000)}</svg>`;
+    assert.equal((sanitizeSvg(svg).match(/<path/g) || []).length, 8000);
+  });
+});
+
+// ============================================================================
+// Many large texts in one widget
+// ============================================================================
+
+describe("many large rich texts in one widget", () => {
+  const article = '<p>Some <strong>bold</strong> and <a href="/about">link</a> text</p>'.repeat(700);
+  const schema = {
+    settings: [{ id: "intro", type: "richtext" }],
+    blocks: [{ type: "item", settings: [{ id: "text", type: "richtext" }] }],
+  };
+  const widget = (texts) => ({
+    settings: { intro: "<p>Intro</p>" },
+    blocks: Object.fromEntries(texts.map((text, i) => [`b${i}`, { type: "item", settings: { text } }])),
+  });
+
+  // jsdom's documents are only freed once the event loop turns, so without a pause
+  // they pile up until the process runs out of memory, and nobody else is served.
+  it("lets other work run between them", async () => {
+    let turns = 0;
+    let running = true;
+    const count = () => {
+      turns++;
+      if (running) setImmediate(count);
+    };
+    setImmediate(count);
+    try {
+      await sanitizeWidgetData(widget(Array(20).fill(article)), schema);
+    } finally {
+      running = false;
+    }
+    assert.ok(turns >= 3, `the event loop turned ${turns} times`);
+  });
+
+  it("cleans every one of them", async () => {
+    const data = widget(Array.from({ length: 12 }, (_, i) => `<p>${i}</p>${article}<script>x</script>`));
+    await sanitizeWidgetData(data, schema);
+    Object.values(data.blocks).forEach((block, i) => {
+      assert.equal(block.settings.text, `<p>${i}</p>${article}`);
+    });
   });
 });
 

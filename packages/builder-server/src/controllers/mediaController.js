@@ -20,7 +20,7 @@ import * as mediaRepo from "../db/repositories/mediaRepository.js";
 import { getDb } from "../db/index.js";
 import { createKeyedSerializer } from "../utils/serializeByKey.js";
 
-import { stripHtmlToText, sanitizeSvg } from "../services/sanitizationService.js";
+import { stripHtmlToText, MarkupTooComplexError, sanitizeSvg } from "../services/sanitizationService.js";
 import { readMediaFile } from "../services/mediaService.js";
 
 
@@ -391,7 +391,22 @@ async function storeUploadedFile({ file, subdir, filename, originalName }, ctx) 
     }
   } else if (file.mimetype === "image/svg+xml") {
     // Bounded by MAX_SVG_UPLOAD_BYTES above.
-    const sanitizedSvg = sanitizeSvg(await fs.readFile(file.path, "utf-8"));
+    let sanitizedSvg;
+    try {
+      sanitizedSvg = sanitizeSvg(await fs.readFile(file.path, "utf-8"));
+    } catch (error) {
+      if (!(error instanceof MarkupTooComplexError)) throw error;
+      return {
+        success: false,
+        file: {
+          originalName,
+          code: "SVG_TOO_COMPLEX",
+          sizeBytes: file.size,
+          reason:
+            "This SVG is too complex: it has too many shapes, or groups nested too deeply. Simplify it, or upload it as a PNG or WebP image.",
+        },
+      };
+    }
     originalSource = path.join(workDir, "original.svg");
     await fs.writeFile(originalSource, sanitizedSvg, "utf-8");
   }
