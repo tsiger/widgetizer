@@ -891,7 +891,7 @@ Options:
 | Option | Default | Description |
 | :-- | :-- | :-- |
 | `src` | Required | Media filename or uploaded media path from an `image` setting |
-| `size` | `medium` | Image variant to use, such as `thumb`, `small`, `medium`, `large`, or a theme-defined size |
+| `size` | `medium` | Image variant to use: `small`, `medium`, `large`, or a theme-defined size. Never `thumb` (see below) |
 | `class` | Blank | Class for the `<img>` |
 | `lazy` | `true` | Adds lazy loading unless `loading` is explicitly set |
 | `loading` | Blank | Explicit `loading`, such as `lazy` or `eager` |
@@ -902,6 +902,8 @@ Options:
 | `sizes` | Blank | Adds the `sizes` attribute |
 | `fetchpriority` | Blank | Adds `fetchpriority`, such as `high`, `low`, or `auto` |
 | `decoding` | Blank | Adds `decoding`, such as `async`, `sync`, or `auto` |
+
+> **Never use `size: "thumb"`.** It is only for previews in the media library and is left out of exports, so the image shows in the editor but is missing from the published site. Use `small` for avatars, logos and other small images.
 
 Fallback behavior:
 

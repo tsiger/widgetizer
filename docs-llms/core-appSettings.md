@@ -25,7 +25,7 @@ The setting catalog is defined declaratively in `packages/editor-ui/src/config/a
 
 - **Max Upload Size (MB)** (`media.maxFileSizeMB`, default **50**, range 1–100): per-file upload size limit for every media upload (images, PDF, MP3 and MP4) across all projects.
 - **Image Quality** (`media.imageProcessing.quality`, default **85**, range 1–100): single quality setting applied to all generated image sizes during Sharp processing.
-- **Image Sizes** (`media.imageProcessing.sizes.*`): each of `thumb` (150px), `small` (480px), `medium` (1024px), `large` (1920px) can be enabled/disabled and have its width customized.
+- **Image Sizes** (`media.imageProcessing.sizes.*`): each of `thumb` (150px, only for the media library), `small` (480px), `medium` (1024px), `large` (1920px) can be enabled/disabled and have its width customized.
 
 Image-size generation, theme overrides, and the Sharp pipeline are documented in detail in [core-media.md](core-media.md).
 

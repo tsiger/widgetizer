@@ -134,6 +134,26 @@ describe("a theme's image sizes", () => {
     assert.equal(warnings[0].level, "warning");
     assert.match(warnings[0].message, /"wide" is ignored/);
   });
+
+  it("never include thumb, which an export leaves out", async () => {
+    const useThumb = (dir) =>
+      edit(path.join(dir, "widgets/hero/widget.liquid"), (source) =>
+        source.replace("</", "{% image src: widget.settings.image, size: 'thumb', output: 'path' %}</"),
+      );
+    const thumbErrors = (findings) =>
+      findings.filter((finding) => finding.rule === "image-size" && finding.level === "error");
+
+    assert.equal(thumbErrors(await findingsAfter("thumb-default-sizes", useThumb)).length, 1);
+
+    const listed = await findingsAfter("thumb-listed", async (dir) => {
+      await useThumb(dir);
+      await editJson(path.join(dir, "theme.json"), (manifest) => {
+        manifest.settings.imageSizes = { thumb: { width: 150 }, small: { width: 480 } };
+      });
+    });
+    assert.equal(thumbErrors(listed).length, 1);
+    assert.match(thumbErrors(listed)[0].message, /only for the media library/);
+  });
 });
 
 describe("a theme's names and labels", () => {
