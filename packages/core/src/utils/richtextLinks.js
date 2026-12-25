@@ -44,16 +44,26 @@ function stripAttrs(openTag, ...res) {
  *   - map is `undefined`/`null` (caller can't resolve) → leave the stored href (fallback).
  *   - map is a loaded `Map` and the uuid is absent (target deleted) → neutralize the anchor
  *     (drop `href` + the data-uuid attr) so it renders as harmless non-navigable text.
+ *     `neutralizeMissing: false` keeps the anchor as stored instead. The editor uses it for
+ *     display, because a target can be missing from its list without being deleted (a failed
+ *     request, a broken collection) and what the editor shows is saved on the next edit.
  *   - uuid found → rewrite `href`.
  * External anchors (no data-uuid) pass through untouched.
  * @param {*} html
- * @param {{ pagesByUuid?: Map, collectionItemsByUuid?: Map, outputPathPrefix?: string, cleanUrls?: boolean, defaultLanguage?: string }} deps
+ * @param {{ pagesByUuid?: Map, collectionItemsByUuid?: Map, outputPathPrefix?: string, cleanUrls?: boolean, defaultLanguage?: string, neutralizeMissing?: boolean }} deps
  * `cleanUrls` (the project's Clean URLs setting) picks the emitted shape — `.html` file name, or extensionless address.
  * @returns {*} rewritten string (or input unchanged when not a non-empty string / no refs)
  */
 export function resolveRichtextLinkRefs(
   html,
-  { pagesByUuid, collectionItemsByUuid, outputPathPrefix = "", cleanUrls = false, defaultLanguage = "" } = {},
+  {
+    pagesByUuid,
+    collectionItemsByUuid,
+    outputPathPrefix = "",
+    cleanUrls = false,
+    defaultLanguage = "",
+    neutralizeMissing = true,
+  } = {},
 ) {
   if (typeof html !== "string" || html === "" || !html.includes("data-")) return html;
   return html.replace(ANCHOR_OPEN_TAG_RE, (openTag) => {
@@ -65,6 +75,7 @@ export function resolveRichtextLinkRefs(
         const opts = { cleanUrls, outputPathPrefix, language: entry.language, defaultLanguage };
         return setHref(openTag, itemHref(entry.slugPrefix, entry.slug, opts));
       }
+      if (!neutralizeMissing) return openTag; // missing, not necessarily deleted → keep as stored
       return stripAttrs(openTag, HREF_ATTR_RE, ITEM_UUID_ATTR_RE); // deleted → neutralize
     }
     const pageMatch = openTag.match(PAGE_UUID_ATTR_RE);
@@ -74,6 +85,7 @@ export function resolveRichtextLinkRefs(
       if (page) {
         return setHref(openTag, pageHref(page.slug, { cleanUrls, outputPathPrefix, language: page.language, defaultLanguage }));
       }
+      if (!neutralizeMissing) return openTag;
       return stripAttrs(openTag, HREF_ATTR_RE, PAGE_UUID_ATTR_RE);
     }
     return openTag;
