@@ -375,7 +375,16 @@ export default function RichTextInput({
       // Not in scope, or targets not loaded yet → keep the stored href (no neutralizing
       // during the load window; an empty map can't distinguish "loading" from "none").
       if (!allowInternalLinkTargets || (pagesByUuid.size === 0 && collectionItemsByUuid.size === 0)) return html;
-      return resolveRichtextLinkRefs(html, { pagesByUuid, collectionItemsByUuid, outputPathPrefix: "" });
+      // A link whose target is missing from the list stays as stored: the list can be
+      // incomplete (a failed request, a broken collection) without the target being
+      // deleted, and the next edit saves what the editor shows. Publishing still drops
+      // links to deleted targets.
+      return resolveRichtextLinkRefs(html, {
+        pagesByUuid,
+        collectionItemsByUuid,
+        outputPathPrefix: "",
+        neutralizeMissing: false,
+      });
     },
     [allowInternalLinkTargets, pagesByUuid, collectionItemsByUuid],
   );

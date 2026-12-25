@@ -39,6 +39,21 @@ describe("resolveRichtextLinkRefs", () => {
     expect(resolveRichtextLinkRefs(item, deps)).toBe("<a>y</a>");
   });
 
+  it("keeps the anchor of a missing target when asked not to neutralize (editor display)", () => {
+    const page = '<a href="about-us.html" data-page-uuid="deleted">x</a>';
+    expect(resolveRichtextLinkRefs(page, { ...deps, neutralizeMissing: false })).toBe(page);
+    const item = '<a href="news/x.html" data-collection-item-uuid="deleted">y</a>';
+    expect(resolveRichtextLinkRefs(item, { ...deps, neutralizeMissing: false })).toBe(item);
+  });
+
+  it("still rewrites present targets and renamed addresses when not neutralizing", () => {
+    const html =
+      '<a href="stale.html" data-page-uuid="page-1">x</a><a href="gone.html" data-page-uuid="deleted">z</a>';
+    expect(resolveRichtextLinkRefs(html, { ...deps, neutralizeMissing: false })).toBe(
+      '<a href="about-us.html" data-page-uuid="page-1">x</a><a href="gone.html" data-page-uuid="deleted">z</a>',
+    );
+  });
+
   it("clears against a loaded-but-EMPTY map (availability is presence, not size)", () => {
     const html = '<a href="about-us.html" data-page-uuid="page-1">x</a>';
     expect(resolveRichtextLinkRefs(html, { pagesByUuid: new Map(), outputPathPrefix: "" })).toBe("<a>x</a>");
