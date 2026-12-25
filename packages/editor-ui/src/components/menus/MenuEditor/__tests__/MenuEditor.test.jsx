@@ -12,11 +12,15 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) })
 describe("MenuEditor change reporting", () => {
   it("reports a label edit straight away", () => {
     const onChange = vi.fn();
-    render(<MenuEditor initialItems={[{ id: "home", label: "Home", link: "", items: [] }]} onChange={onChange} />);
+    const items = [{ id: "home", label: "Home", link: "", items: [] }];
+    render(<MenuEditor items={items} onChange={onChange} />);
+    expect(onChange).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByDisplayValue("Home"), { target: { value: "Start" } });
 
-    expect(onChange).toHaveBeenLastCalledWith([expect.objectContaining({ id: "home", label: "Start" })]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const [updateItems] = onChange.mock.calls[0];
+    expect(updateItems(items)).toEqual([{ id: "home", label: "Start", link: "", items: [] }]);
   });
 });
 
@@ -24,7 +28,7 @@ describe("MenuEditor when pages and items couldn't be loaded", () => {
   it("says so above the items, and Try again asks again", () => {
     const retry = vi.fn();
     linkTargets = { options: [], failed: true, retry };
-    render(<MenuEditor initialItems={[{ id: "home", label: "Home", link: "", items: [] }]} onChange={() => {}} />);
+    render(<MenuEditor items={[{ id: "home", label: "Home", link: "", items: [] }]} onChange={() => {}} />);
     expect(screen.getByRole("alert")).toHaveTextContent("components.linkTargets.loadFailed");
     fireEvent.click(screen.getByRole("button", { name: "components.linkTargets.retry" }));
     expect(retry).toHaveBeenCalledTimes(1);

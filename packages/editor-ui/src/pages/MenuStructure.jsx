@@ -1,9 +1,10 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import PageLayout from "../components/layout/PageLayout";
 import MenuEditor from "../components/menus/MenuEditor";
+import { ensureIds } from "../components/menus/MenuEditor/utils/menuUtils";
 import { EditingLanguageProvider } from "../lib/editingLanguage.jsx";
 import LoadingSpinner from "../components/ui/LoadingSpinner";
 import Button from "../components/ui/Button";
@@ -15,6 +16,18 @@ import useGuardedFormPage from "../hooks/useGuardedFormPage";
 import { useEditorPath } from "../lib/routeBase.jsx";
 import { menusListHref } from "../lib/contentRoutes";
 
+// The editor finds items by id, so every item has to have one.
+const withItemIds = (menu) => ({ ...menu, items: ensureIds(menu.items) });
+
+const isSameItems = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Returns the items without the given one, wherever it is nested
+function removeItem(items, id) {
+  const filtered = items.filter((item) => item.id !== id);
+  if (filtered.length < items.length) return filtered;
+  return items.map((item) => (item.items?.length > 0 ? { ...item, items: removeItem(item.items, id) } : item));
+}
+
 export default function MenuStructure() {
   const { t } = useTranslation();
   const { id } = useParams();
@@ -24,59 +37,27 @@ export default function MenuStructure() {
   const language = searchParams.get("language") || undefined;
   const navigate = useNavigate();
   const editorPath = useEditorPath();
+  // The only copy of the menu being edited: MenuEditor shows it and sends changes.
   const [menu, setMenu] = useState(null);
+  // The items as last loaded or saved, to tell whether there are unsaved changes.
+  const [savedItems, setSavedItems] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [isDirty, setIsDirty] = useState(false);
-  const initialMenuRef = useRef(null);
-  const isInitializedRef = useRef(false);
+  // Counts the menus opened, so a late reply about an earlier one is ignored.
+  const loadCountRef = useRef(0);
   const showToast = useToastStore((state) => state.showToast);
 
+  const isDirty = menu !== null && !isSameItems(menu.items, savedItems);
   const { getDirtyTitle } = useGuardedFormPage(isDirty);
 
-  // Helper to check if menu has changed
-  const checkIfDirty = (currentMenu) => {
-    if (!initialMenuRef.current || !currentMenu) return false;
-    return JSON.stringify(currentMenu.items) !== JSON.stringify(initialMenuRef.current.items);
-  };
+  // Takes an updater, not items, so changes that arrive together all count.
+  const handleItemsChange = useCallback((updateItems) => {
+    setMenu((current) => ({ ...current, items: updateItems(current.items) }));
+  }, []);
 
   // Handle item deletion directly (no confirmation)
   const handleDeleteItem = (itemToDelete) => {
-    if (!itemToDelete || !menu) return;
-
-    // Function to recursively filter out the item
-    function removeItem(items) {
-      if (!items) return [];
-
-      // Filter out the item at this level
-      const filtered = items.filter((item) => item.id !== itemToDelete.id);
-
-      // If we found and removed the item, we're done
-      if (filtered.length < items.length) {
-        return filtered;
-      }
-
-      // Otherwise, check children
-      return filtered.map((item) => {
-        if (item.items && item.items.length > 0) {
-          return {
-            ...item,
-            items: removeItem(item.items),
-          };
-        }
-        return item;
-      });
-    }
-
-    // Create a completely new menu object with the item removed
-    const updatedMenu = {
-      ...menu,
-      items: removeItem(menu.items || []),
-    };
-
-    // Update state with the new menu
-    setMenu(updatedMenu);
-    setIsDirty(checkIfDirty(updatedMenu));
+    handleItemsChange((items) => removeItem(items, itemToDelete.id));
 
     // Show success message with subtle feedback
     showToast(
@@ -89,18 +70,20 @@ export default function MenuStructure() {
 
   // Load menu data
   useEffect(() => {
+    const load = ++loadCountRef.current;
+    const isCurrent = () => load === loadCountRef.current;
+
     async function loadMenu() {
       try {
         setLoading(true);
-        const data = await getMenu(id, language);
+        const data = withItemIds(await getMenu(id, language));
+        if (!isCurrent()) return;
         setMenu(data);
-        initialMenuRef.current = JSON.parse(JSON.stringify(data));
-        isInitializedRef.current = false;
-        setIsDirty(false);
+        setSavedItems(data.items);
       } catch (err) {
-        showToast(err.message || t("menuStructure.toasts.loadError"), "error");
+        if (isCurrent()) showToast(err.message || t("menuStructure.toasts.loadError"), "error");
       } finally {
-        setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     }
 
@@ -109,40 +92,24 @@ export default function MenuStructure() {
 
   // Save menu
   const handleSave = async () => {
+    const load = loadCountRef.current;
     try {
       setSaving(true);
-      // Get the updated menu data from the API response
-      const savedMenu = await updateMenu(menu.id, menu);
-      // Update the local state with the saved data (including new timestamp)
-      setMenu(savedMenu);
-      initialMenuRef.current = JSON.parse(JSON.stringify(savedMenu)); // Reset initial state
-      setIsDirty(false);
+      const savedMenu = withItemIds(await updateMenu(menu.id, menu));
+      if (load === loadCountRef.current) {
+        setSavedItems(savedMenu.items);
+        // Take the saved data (including the new timestamp), but keep items
+        // edited since the save started: they are the next unsaved changes.
+        setMenu((current) =>
+          isSameItems(current.items, menu.items) ? savedMenu : { ...savedMenu, items: current.items },
+        );
+      }
       showToast(t("menuStructure.toasts.saveSuccess"), "success");
     } catch (err) {
       showToast(err.message || t("menuStructure.toasts.saveError"), "error");
     } finally {
       setSaving(false);
     }
-  };
-
-  // Handle menu items change
-  const handleMenuItemsChange = (newItems) => {
-    setMenu((prev) => {
-      if (prev.items === newItems) return prev; // no change → no update
-      const updatedMenu = { ...prev, items: newItems };
-
-      // MenuEditor normalizes items on mount (adds IDs via ensureIds).
-      // Absorb the first onChange as the new baseline so it doesn't mark dirty.
-      if (!isInitializedRef.current) {
-        isInitializedRef.current = true;
-        initialMenuRef.current = JSON.parse(JSON.stringify(updatedMenu));
-        setIsDirty(false);
-      } else {
-        setIsDirty(checkIfDirty(updatedMenu));
-      }
-
-      return updatedMenu;
-    });
   };
 
   if (loading) {
@@ -180,7 +147,7 @@ export default function MenuStructure() {
       }}
     >
       <EditingLanguageProvider language={menu.language}>
-        <MenuEditor initialItems={menu.items || []} onChange={handleMenuItemsChange} onDeleteItem={handleDeleteItem} />
+        <MenuEditor items={menu.items} onChange={handleItemsChange} onDeleteItem={handleDeleteItem} />
       </EditingLanguageProvider>
     </PageLayout>
   );

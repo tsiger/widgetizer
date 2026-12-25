@@ -102,12 +102,12 @@ The frontend is split across React pages under `packages/editor-ui/src/pages/` a
 - **`packages/editor-ui/src/pages/Menus.jsx`** — lists all menus for the active project at `/menus`. From here a user can add, edit settings, edit structure, duplicate, or delete a menu. Duplicate creates a complete copy with all nested items. On a multilingual project, language tabs (`LanguageTabs`) choose which language's menus are listed, and a new menu belongs to the language being viewed. Fully localized.
 - **`packages/editor-ui/src/pages/MenusAdd.jsx`** — a page wrapping `MenuForm` to create a menu from a name and description; on success it navigates to the new menu's structure editor.
 - **`packages/editor-ui/src/pages/MenusEdit.jsx`** — a page wrapping `MenuForm` to update an existing menu's name and description. Uses `useGuardedFormPage` for the unsaved-changes navigation guard.
-- **`packages/editor-ui/src/pages/MenuStructure.jsx`** — the core editing experience. It renders the `MenuEditor` component for drag-and-drop add/edit/reorder/nest of menu items, and saves the whole tree via `updateMenu`. Also guarded by `useGuardedFormPage`. Fully localized.
+- **`packages/editor-ui/src/pages/MenuStructure.jsx`** — the core editing experience. It renders the `MenuEditor` component for drag-and-drop add/edit/reorder/nest of menu items, and saves the whole tree via `updateMenu`. The page holds the only copy of the menu being edited. A save takes the server's reply, but keeps items edited since it was sent, and those stay unsaved. Also guarded by `useGuardedFormPage`. Fully localized.
 
 ### Components
 
 - **`packages/editor-ui/src/components/menus/MenuForm.jsx`** — the shared name/description form used by both add and edit pages.
-- **`packages/editor-ui/src/components/menus/MenuEditor/`** — the structure editor (`index.jsx` plus `SortableList.jsx`, `SortableItem.jsx`, `DragOverlay.jsx`, the `MenuCombobox.jsx` link-target picker, and `utils/` tree helpers). The combobox lets the author pick an internal page or collection item as the link target, which writes back the corresponding stable UUID. A link to part of a page shows as its address (`furniture.html#living`) rather than the page's name; changing only the `#part` keeps the UUID.
+- **`packages/editor-ui/src/components/menus/MenuEditor/`** — the structure editor (`index.jsx` plus `SortableList.jsx`, `SortableItem.jsx`, `DragOverlay.jsx`, the `MenuCombobox.jsx` link-target picker, and `utils/` tree helpers). It keeps no copy of the items: it shows the page's `items` and sends each change at once through `onChange`, as a function from the current items to the new ones. The combobox lets the author pick an internal page or collection item as the link target, which writes back the corresponding stable UUID. A link to part of a page shows as its address (`furniture.html#living`) rather than the page's name; changing only the `#part` keeps the UUID.
 
 ### Route Context
 

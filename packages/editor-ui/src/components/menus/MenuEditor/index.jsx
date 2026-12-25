@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useCallback, useRef, useMemo } from "react";
 import {
   DndContext,
   closestCenter,
@@ -10,12 +10,11 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { Plus } from "lucide-react";
-import { isEqual } from "lodash";
 
 import Button from "../../ui/Button";
 import SortableList from "./SortableList";
 import DragOverlayComponent from "./DragOverlay";
-import { ensureIds, findItemById, getItemAtPath, generateId, MENU_DEFAULT_LABEL_NEW_ITEM, MENU_DEFAULT_LABEL_NEW_CHILD } from "./utils/menuUtils";
+import { findItemById, getItemAtPath, generateId, MENU_DEFAULT_LABEL_NEW_ITEM, MENU_DEFAULT_LABEL_NEW_CHILD } from "./utils/menuUtils";
 import {
   flattenTree,
   getProjection,
@@ -29,9 +28,17 @@ import LinkTargetsNotice from "../../settings/inputs/LinkTargetsNotice";
 
 const DRAG_DEPTH_STEP = 32; // horizontal drag needed to change depth
 
-function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
-  // Ensure all items have IDs
-  const [items, setItems] = useState(() => ensureIds(initialItems));
+/**
+ * Shows the menu's items and reports changes, without a copy of its own: with
+ * two copies, fast typing left them out of step and letters were lost.
+ *
+ * @param {object} props
+ * @param {Array} props.items - The menu's items; each needs an id
+ * @param {(update: (items: Array) => Array) => void} props.onChange - Called at
+ *   once, with a function that makes the new items from the current ones
+ * @param {(item: object) => void} props.onDeleteItem
+ */
+function MenuEditor({ items, onChange, onDeleteItem }) {
   const [expandedItems, setExpandedItems] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [activeItem, setActiveItem] = useState(null);
@@ -50,12 +57,6 @@ function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
   const activeSubtreeDepthRef = useRef(0);
   const projectionRef = useRef(null);
   const rafRef = useRef(null);
-
-  // Add this to track if initialItems have changed
-  const initialItemsRef = useRef(initialItems);
-
-  // Cache for findItemById results
-  const itemCache = useRef(new Map());
 
   // Set up sensors for drag detection
   const sensors = useSensors(
@@ -79,39 +80,6 @@ function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
     () => (activeId ? removeActiveFromFlat(flattenedItems, activeId) : flattenedItems),
     [flattenedItems, activeId],
   );
-
-  // Update items when initialItems change
-  useEffect(() => {
-    // Only update local state if the *contents* differ
-    if (initialItems !== initialItemsRef.current) {
-      if (!isEqual(initialItems, items)) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setItems(ensureIds(initialItems));
-      }
-      initialItemsRef.current = initialItems;
-    }
-  }, [initialItems, items]);
-
-  // Reported at once, not debounced: the page decides from it whether Cancel
-  // must ask and what Save sends, so a pending edit would be silently lost.
-  const onChangeRef = useRef(onChange);
-  useEffect(() => {
-    onChangeRef.current = onChange;
-  });
-
-  useEffect(() => {
-    if (!activeId) onChangeRef.current(items);
-  }, [items, activeId]);
-
-  // Clear cache when items change
-  useEffect(() => {
-    itemCache.current.clear();
-  }, [items]);
-
-  // Find an item by ID in the nested structure with caching
-  const findItemByIdCached = useCallback((items, id, path = [], parentItems = null) => {
-    return findItemById(items, id, path, parentItems, itemCache.current);
-  }, []);
 
   // Reset all drag state
   const resetDragState = useCallback(() => {
@@ -259,7 +227,7 @@ function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
       // Prevent dropping into own subtree
       if (isDescendant(items, currentActiveId, projection.parentId)) return;
 
-      setItems((prevItems) => {
+      onChange((prevItems) => {
         return applyDrop(prevItems, currentActiveId, projection, flatItemsWithoutActive);
       });
 
@@ -268,7 +236,7 @@ function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
         setExpandedItems((prev) => [...prev, projection.parentId]);
       }
     },
-    [expandedItems, flatItemsWithoutActive, getPointerY, getRowRects, items, resetDragState],
+    [expandedItems, flatItemsWithoutActive, getPointerY, getRowRects, items, onChange, resetDragState],
   );
 
   // Handle drag cancel
@@ -278,7 +246,7 @@ function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
 
   // Add a new top-level item
   const handleAddItem = useCallback(() => {
-    setItems((prevItems) => [
+    onChange((prevItems) => [
       ...prevItems,
       {
         id: generateId(),
@@ -287,56 +255,13 @@ function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
         items: [],
       },
     ]);
-  }, []);
-
-  // Remove an item by ID
-  const handleRemoveItem = useCallback(
-    (item) => {
-      // If onDeleteItem prop is provided, call it with the item
-      if (onDeleteItem && typeof onDeleteItem === "function") {
-        onDeleteItem(item);
-        return;
-      }
-
-      // Original deletion logic (fallback if onDeleteItem is not provided)
-      const id = item.id;
-      setItems((prevItems) => {
-        const result = findItemByIdCached(prevItems, id);
-        if (!result) return prevItems;
-
-        const { path } = result;
-        // Use structuredClone instead of JSON.parse/stringify
-        const newItems = structuredClone(prevItems);
-
-        // Navigate to the parent array
-        let current = newItems;
-        for (let i = 0; i < path.length - 1; i++) {
-          if (typeof path[i] === "number") {
-            current = current[path[i]];
-          } else if (path[i] === "items") {
-            current = current.items;
-          }
-        }
-
-        // Remove the item
-        if (Array.isArray(current)) {
-          current.splice(path[path.length - 1], 1);
-        }
-
-        return newItems;
-      });
-
-      // Also remove from expanded items if it was expanded
-      setExpandedItems((prev) => prev.filter((itemId) => itemId !== id));
-    },
-    [findItemByIdCached, onDeleteItem],
-  );
+  }, [onChange]);
 
   // Edit an item by ID
   const handleEditItem = useCallback(
     (id, updatedData) => {
-      setItems((prevItems) => {
-        const result = findItemByIdCached(prevItems, id);
+      onChange((prevItems) => {
+        const result = findItemById(prevItems, id);
         if (!result) return prevItems;
 
         const { path } = result;
@@ -356,14 +281,14 @@ function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
         return newItems;
       });
     },
-    [findItemByIdCached],
+    [onChange],
   );
 
   // Add a child item to a parent
   const handleAddChildItem = useCallback(
     (parentId) => {
-      setItems((prevItems) => {
-        const result = findItemByIdCached(prevItems, parentId);
+      onChange((prevItems) => {
+        const result = findItemById(prevItems, parentId);
         if (!result) return prevItems;
 
         const { path } = result;
@@ -401,7 +326,7 @@ function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
         return prev;
       });
     },
-    [findItemByIdCached],
+    [onChange],
   );
 
   // Toggle expanded state for an item
@@ -496,7 +421,7 @@ function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
         <SortableList
           flattenedItems={flattenedItems}
           sortableIds={sortableIds}
-          onRemove={handleRemoveItem}
+          onRemove={onDeleteItem}
           onEdit={handleEditItem}
           onAddChild={handleAddChildItem}
           onToggle={handleToggleExpand}

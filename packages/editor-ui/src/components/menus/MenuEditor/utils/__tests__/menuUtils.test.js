@@ -189,14 +189,4 @@ describe("findItemById", () => {
   it("returns null for non-array items", () => {
     expect(findItemById("bad", "root-1")).toBeNull();
   });
-
-  it("uses cache on second lookup", () => {
-    const cache = new Map();
-    const first = findItemById(items, "grandchild-1", [], null, cache);
-    expect(cache.has("grandchild-1")).toBe(true);
-
-    // Second call should hit cache — returns same object
-    const second = findItemById(items, "grandchild-1", [], null, cache);
-    expect(second).toBe(first);
-  });
 });
