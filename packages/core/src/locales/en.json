@@ -472,6 +472,11 @@
     }
   },
   "components": {
+    "mediaList": {
+      "selectAll": "Select all files",
+      "selectFile": "Select {{name}}",
+      "viewFile": "View {{name}}"
+    },
     "mediaToolbar": {
       "gridView": "Grid View",
       "listView": "List View",
@@ -481,6 +486,7 @@
       "refreshUsage": "Refresh Usage",
       "refreshUsageTitle": "Refresh Usage Tracking",
       "searchPlaceholder": "Search media...",
+      "typeFilter": "File type",
       "all": "All",
       "images": "Images",
       "audio": "Audio",
@@ -1060,6 +1066,7 @@
     "loadFailedStale": "The theme list couldn't be refreshed, so it may be out of date.",
     "retry": "Try again",
     "updateAvailable": "Update available",
+    "presetsToggle": "{{name}} presets",
     "buttons": {
       "rebuildThemes": "Rebuild Themes",
       "rebuilding": "Rebuilding...",

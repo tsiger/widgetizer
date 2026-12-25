@@ -84,6 +84,8 @@ function ThemeSection({ theme, onUpdate, onDelete, updatingThemeId }) {
         {hasPresets ? (
           <button
             onClick={() => setIsExpanded(!isExpanded)}
+            aria-expanded={isExpanded}
+            aria-label={t("themes.presetsToggle", { name: theme.name })}
             className="flex shrink-0 items-center justify-center rounded p-0.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
           >
             <ChevronDown

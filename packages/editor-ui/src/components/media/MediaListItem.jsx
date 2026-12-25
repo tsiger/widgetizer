@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import Tooltip from "../../components/ui/Tooltip";
 import { IconButton } from "../ui/Button";
 import { Search, Trash2, Check, Edit2, MoreVertical, FileText, Music, Film, Copy } from "lucide-react";
@@ -21,6 +22,7 @@ export default function MediaListItem({
   onMenuClose,
   menuRef,
 }) {
+  const { t } = useTranslation();
   const { formatDate } = useFormatDate();
 
   const cellClass = `py-3 px-4 ${isSelected ? "bg-pink-50" : ""}`;
@@ -40,6 +42,9 @@ export default function MediaListItem({
           variant="neutral"
           size="sm"
           className="border border-transparent bg-white/80 hover:border-slate-200 hover:bg-white"
+          role="checkbox"
+          aria-checked={isSelected}
+          aria-label={t("components.mediaList.selectFile", { name: file.filename })}
         >
           {isSelected ? (
             <div className="w-4 h-4 bg-pink-500 text-white flex items-center justify-center rounded-sm">
@@ -51,12 +56,11 @@ export default function MediaListItem({
         </IconButton>
       </td>
       <td className={cellClass}>
-        <div
+        <button
+          type="button"
           className="w-12 h-12 bg-slate-100 rounded flex items-center justify-center cursor-pointer"
           onClick={onView}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => e.key === "Enter" && onView()}
+          aria-label={t("components.mediaList.viewFile", { name: file.filename })}
         >
           {file.type?.startsWith("image/") ? (
             <img
@@ -73,7 +77,7 @@ export default function MediaListItem({
           ) : (
             <FileText className="text-slate-400" size={24} />
           )}
-        </div>
+        </button>
       </td>
       {/* The one flexible column: it takes the room the others leave and cuts a long
           name short, so the table fits its card instead of setting the page's width. */}

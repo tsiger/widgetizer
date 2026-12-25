@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { render, fireEvent, waitFor } from "@testing-library/react";
+import { render, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import FileUploader from "../FileUploader";
 
 const ZIP_ACCEPT = { "application/zip": [".zip"] };
@@ -74,5 +75,19 @@ describe("FileUploader", () => {
 
     await waitFor(() => expect(onUpload).toHaveBeenCalledTimes(1));
     expect(onReject).not.toHaveBeenCalled();
+  });
+
+  it("is one keyboard stop, the Browse button, which opens the file picker", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<FileUploader onUpload={vi.fn()} title="Upload Media" />);
+    const openPicker = vi.spyOn(container.querySelector("input[type=file]"), "click");
+
+    await user.tab();
+    expect(screen.getByRole("button", { name: "components.fileUploader.browseFiles" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(openPicker).toHaveBeenCalledTimes(1));
+
+    await user.tab();
+    expect(document.body).toHaveFocus();
   });
 });

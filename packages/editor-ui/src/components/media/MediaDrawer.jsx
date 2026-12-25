@@ -215,8 +215,14 @@ export default function MediaDrawer({ visible, onClose, selectedFile, onSave, lo
               className="form-input"
               placeholder={isTranslation ? inherited.alt || "" : undefined}
               aria-required={isTranslation ? undefined : "true"}
+              aria-invalid={errors.alt ? "true" : "false"}
+              aria-describedby={errors.alt ? "alt-error" : undefined}
             />
-            {errors.alt && <p className="form-error">{errors.alt.message}</p>}
+            {errors.alt && (
+              <p id="alt-error" className="form-error">
+                {errors.alt.message}
+              </p>
+            )}
             <p className="form-description">
               {isTranslation
                 ? t("forms.media.inheritsHelp", { name: defaultName })

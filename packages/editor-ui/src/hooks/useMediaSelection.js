@@ -109,7 +109,8 @@ export default function useMediaSelection({ activeProject, showToast, setFiles, 
   };
 
   const handleSelectAll = () => {
-    if (selectedFiles.length === filteredFiles.length) {
+    const selectedIds = new Set(selectedFiles);
+    if (filteredFiles.every((file) => selectedIds.has(file.id))) {
       setSelectedFiles([]);
     } else {
       setSelectedFiles(filteredFiles.map((file) => file.id));
