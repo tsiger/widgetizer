@@ -541,7 +541,7 @@ export async function* generateSite(deps, options) {
   }
 
   const withMarkdownLink = (html, href) =>
-    html.replace("</head>", `  <link rel="alternate" type="text/markdown" href="${href}">\n</head>`);
+    html.replace(/<\/head\s*>/i, `  <link rel="alternate" type="text/markdown" href="${href}">\n</head>`);
 
   const pageRenders = pages.flatMap((pageData) => {
     const plan = paginationPlans.get(pageIdentity(pageData)) || null;

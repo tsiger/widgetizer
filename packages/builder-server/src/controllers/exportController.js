@@ -462,7 +462,16 @@ export async function exportProjectToDir(projectId, options = {}, collectionDeps
     };
     const deps = { ...rawDeps, getMediaFiles: readExportMedia };
 
+    // Developer mode adds the issues report and formats each page's HTML (the
+    // report quotes its lines). Formatting takes about as long as building the
+    // pages and blocks the server, so a normal export goes without it.
     let devModeEnabled = false;
+    try {
+      const { getSetting } = await import("./appSettingsController.js");
+      devModeEnabled = Boolean(await getSetting("developer.enabled"));
+    } catch (error) {
+      console.warn("Could not check developer mode setting:", error.message);
+    }
     // Every file that could not be copied into the export. A site missing its
     // styles or an image is not a finished export, so any entry here fails it.
     const copyFailures = [];
@@ -485,12 +494,6 @@ export async function exportProjectToDir(projectId, options = {}, collectionDeps
       }
       await fs.ensureDir(outputAssetsDir);
       await fs.ensureDir(outputImagesDir);
-      try {
-        const { getSetting } = await import("./appSettingsController.js");
-        devModeEnabled = await getSetting("developer.enabled");
-      } catch (error) {
-        console.warn("Could not check developer mode setting:", error.message);
-      }
     }
 
     async function collectValidationIssues(html, { page, filename }) {
@@ -741,6 +744,7 @@ export async function exportProjectToDir(projectId, options = {}, collectionDeps
         scope: collectionScope,
         limits: collectionDeps?.limits,
         exportMarkdown,
+        formatPages: devModeEnabled,
         // A widgets folder that can't be read would ship every page without its widgets' CSS and JS.
         failOnAssetScanError: true,
         iconOutputDir: buildDir,
