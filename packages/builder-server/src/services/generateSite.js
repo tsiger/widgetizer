@@ -9,6 +9,7 @@ import {
   planPagination,
   createRenderResources,
   attachRenderResources,
+  withoutServerPaths,
 } from "@widgetizer/render-engine";
 import { LIMIT_KEYS } from "@widgetizer/core/adapters";
 import { splitAssetRef } from "@widgetizer/core/assetUrl";
@@ -44,7 +45,6 @@ import { formatHtml } from "../utils/htmlProcessor.js";
 import { htmlToMarkdown } from "../utils/htmlToMarkdown.js";
 import { listPagesFromDir, readAreasFromDir, readGlobalWidgetFromDir, readThemeDataFromDir } from "../utils/projectContentFs.js";
 import { projectLanguages } from "../utils/contentLanguage.js";
-import { withoutServerPaths } from "../utils/serverPaths.js";
 
 // A stored image path left in the page as written (a template printing it, an
 // inline style): the file name runs to the first character a URL in HTML or CSS

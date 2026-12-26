@@ -20,6 +20,9 @@ export {
   attachRenderResources,
 } from "./renderEngine.js";
 
+// Error messages without the server's folders, for whoever shows one to a site's owner.
+export { withoutServerPaths } from "./serverPaths.js";
+
 // Pure `menu`-type setting resolver shared by widget and collection-item rendering.
 export { resolveMenuSettings, schemaHasMenuSetting } from "./menuResolver.js";
 

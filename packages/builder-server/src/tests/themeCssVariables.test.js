@@ -389,6 +389,24 @@ describe("previewThemeSettings", () => {
   });
 });
 
+describe("the page shown when a preview fails", () => {
+  for (const status of [404, 500]) {
+    it(`shows the reason as text, without the server's folders (${status})`, async () => {
+      const error = Object.assign(new Error("open '/srv/projects/<img src=x>.json'"), { status });
+      const req = Object.defineProperty(mockReq({}), "body", {
+        get() {
+          throw error;
+        },
+      });
+      const res = mockRes();
+      await generatePreview(req, res);
+      assert.equal(res._status, status);
+      assert.match(res._sent, /open &#039;&lt;img src=x&gt;\.json&#039;/);
+      assert.doesNotMatch(res._sent, /<img|\/srv/);
+    });
+  }
+});
+
 describe("a project whose theme settings file is missing or unreadable has no preview", () => {
   const draft = themeWith({ "colors.accent": "#0000ff" });
 

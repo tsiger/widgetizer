@@ -301,15 +301,44 @@ describe("the error a widget shows in its place", () => {
     writeFileSync(path.join(projectDir, "widgets/list/widget.liquid"), "{% render 'badge' %}");
     const deps = makeDeps();
     const html = await renderWidget(deps, "w", listWith(1), {}, "preview", globals(deps), 1);
-    expect(html).toContain("&quot;badge&quot; in &quot;project/snippets");
+    expect(html).toContain("&quot;badge&quot; in &quot;snippets,");
     expect(html).not.toContain(root);
+  });
+
+  it("keeps only the file name of a path in any other folder", async () => {
+    const deps = makeDeps();
+    deps.sanitizeWidgetData = () => {
+      throw new Error("open '/srv/asset-cache/missing.svg'");
+    };
+    const html = await renderWidget(deps, "w", listWith(1), {}, "preview", globals(deps), 1);
+    expect(html).toContain("open &#039;missing.svg&#039;");
+  });
+
+  it("leaves the template's own text alone, paths included", async () => {
+    writeFileSync(path.join(projectDir, "widgets/list/widget.liquid"), "<p>/home/docs/guide.html</p>\n{% if x %}");
+    const deps = makeDeps();
+    const html = await renderWidget(deps, "w", listWith(1), {}, "preview", globals(deps), 1);
+    expect(html).toContain("/home/docs/guide.html");
+  });
+
+  it("leaves out the template around the mistake when its lines are very long", async () => {
+    const long = `${"&".repeat(150_000)}{% if x %}`;
+    writeFileSync(path.join(projectDir, "widgets/list/widget.liquid"), long);
+    writeFileSync(path.join(projectDir, "layout.liquid"), long);
+    const deps = makeDeps();
+    const widget = await renderWidget(deps, "w", listWith(1), {}, "preview", globals(deps), 1);
+    const layout = await renderPageLayout(deps, { mainContent: "" }, { slug: "index" }, {}, "preview", globals(deps));
+    for (const html of [widget, layout]) {
+      expect(html).toContain("not closed, line:1");
+      expect(html.length).toBeLessThan(1000);
+    }
   });
 
   it("does the same for the layout", async () => {
     writeFileSync(path.join(projectDir, "layout.liquid"), "{% render 'badge' %}");
     const deps = makeDeps();
     const html = await renderPageLayout(deps, { mainContent: "" }, { slug: "index" }, {}, "preview", globals(deps));
-    expect(html).toContain("&quot;badge&quot; in &quot;project/snippets");
+    expect(html).toContain("&quot;badge&quot; in &quot;snippets,");
     expect(html).not.toContain(root);
   });
 });

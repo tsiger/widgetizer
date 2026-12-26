@@ -177,6 +177,19 @@ async function assertRefused(res, pattern) {
   assert.deepEqual(await leftoverImportDirs(), [], "the unpacked copy was removed");
 }
 
+describe("a backup whose paths fit while unpacking but not in the project's folder", () => {
+  it("is refused with a reason, and leaves nothing behind", async (t) => {
+    const copy = fs.copy;
+    t.mock.method(fs, "copy", async (from, to, ...rest) => {
+      if (path.basename(from) === "pages") throw Object.assign(new Error(`ENAMETOOLONG: name too long, lstat '${to}'`), { code: "ENAMETOOLONG" });
+      return copy(from, to, ...rest);
+    });
+    const folders = await fs.readdir(path.join(DATA_DIR, "projects"));
+    await assertRefused(await importBuffer(sourceBackup), /name or path too long for this computer/);
+    assert.deepEqual(await fs.readdir(path.join(DATA_DIR, "projects")), folders);
+  });
+});
+
 describe("a backup made by the app", () => {
   it("still imports, with its media library, translations and items", async () => {
     const res = await importBuffer(sourceBackup);

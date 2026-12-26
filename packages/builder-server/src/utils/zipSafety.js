@@ -299,7 +299,7 @@ export async function readZipEntry(entry, zipSizeBytes) {
 }
 
 /** The disk has its own limits: a name of 255 characters on most, and a longest path that includes the app's own folder. */
-function refuseLongName(error) {
+export function refuseLongName(error) {
   if (error.code !== "ENAMETOOLONG") throw error;
   throw new UnsafeZipError("This ZIP file contains a name or path too long for this computer. Shorten it and make the ZIP file again.");
 }

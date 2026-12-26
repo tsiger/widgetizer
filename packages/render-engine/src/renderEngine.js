@@ -30,6 +30,7 @@ import {
 } from "@widgetizer/core";
 import { countBlocks, MAX_BLOCKS_PER_WIDGET } from "@widgetizer/core/blockLimits";
 import { escapeHtml } from "@widgetizer/core/escapeHtml";
+import { withoutServerPaths } from "./serverPaths.js";
 import { renderedWidgetOrder, uniqueWidgetOrder } from "@widgetizer/core/widgetOrder";
 import { resolveRichtextMediaInWidgetData, createPublishedImageNamer } from "@widgetizer/core/richtextMedia";
 import {
@@ -278,17 +279,19 @@ async function renderTemplate(engine, template, renderContext) {
   }
 }
 
+// A few ordinary lines are far below it; one line can hold a whole template.
+const MAX_ERROR_CONTEXT = 2000;
+
 /**
  * What an error box in the page says: the message and, for a template error, the
- * lines of the template around it. The stack goes to the log only, and folders
- * keep just their name: the reader is the site's owner, or a theme's author.
+ * lines of the template around it unless they are very long. The stack goes to the
+ * log only, and the message loses the server's folders: the reader is the site's
+ * owner, or a theme's author.
  */
 function errorText(deps, error) {
-  let text = [error.message, error.context].filter(Boolean).join("\n");
-  for (const dir of [deps.projectDir, deps.coreWidgetsDir, deps.coreSnippetsDir]) {
-    if (dir) text = text.replaceAll(dir, path.basename(dir));
-  }
-  return escapeHtml(text);
+  const message = withoutServerPaths(error.message, [deps.projectDir, deps.coreWidgetsDir, deps.coreSnippetsDir]);
+  const context = error.context?.length <= MAX_ERROR_CONTEXT ? error.context : "";
+  return escapeHtml([message, context].filter(Boolean).join("\n"));
 }
 
 // Authoring tools share the runtime dialect, with optional stricter diagnostics.

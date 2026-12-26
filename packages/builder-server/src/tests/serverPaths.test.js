@@ -11,7 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { withoutServerPaths } from "../utils/serverPaths.js";
+import { withoutServerPaths } from "@widgetizer/render-engine";
 
 describe("withoutServerPaths", () => {
   it("makes a path inside a given folder relative to it, spaces and all", () => {

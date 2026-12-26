@@ -1,7 +1,7 @@
 import fs from "fs-extra";
 import { contentJson } from "../utils/contentJson.js";
 import { isSafePathSegment } from "../utils/pathSecurity.js";
-import { DuplicateZipEntryError, extractZipSafely, openZip, readZipEntry, UnsafeZipError } from "../utils/zipSafety.js";
+import { DuplicateZipEntryError, extractZipSafely, openZip, readZipEntry, refuseLongName, UnsafeZipError } from "../utils/zipSafety.js";
 import { mediaLibraryProblem, contentFilesProblem } from "../utils/backupContentChecks.js";
 import path from "node:path";
 import * as themeController from "./themeController.js";
@@ -1651,11 +1651,8 @@ export async function importProject(req, res) {
         const sourcePath = path.join(tempDir, entry.name);
         const targetPath = path.join(projectDir, entry.name);
 
-        if (entry.isDirectory()) {
-          await fs.copy(sourcePath, targetPath);
-        } else {
-          await fs.copy(sourcePath, targetPath);
-        }
+        // The project's folder can have a longer name than the one just unpacked into.
+        await fs.copy(sourcePath, targetPath).catch(refuseLongName);
       }
 
       // Verify that files were actually copied
