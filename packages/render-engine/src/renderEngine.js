@@ -194,19 +194,53 @@ const RENDER_LIMIT_MS = 3000;
 
 /**
  * Adds up the time a template spends working. LiquidJS checks its limit before
- * every step and its own is a deadline on the clock, which would also count
+ * every step, and its own is a deadline on the clock, which would also count
  * waiting for a snippet file or a collection's items while other requests run.
- * Steps take well under a millisecond, so a long gap is mostly such a wait and
- * counts for little.
+ * A nextTick callback runs only once a render has paused for such a wait, so a
+ * gap between two checks counts for little when one ran, and in full otherwise.
+ * The `collection` filter checks too, the moment its items arrive.
  */
 class WorkLimit {
   #last = performance.now();
   #worked = 0;
+  #paused = false;
+
+  constructor() {
+    this.#watchForPause();
+  }
+
+  #watchForPause() {
+    this.#paused = false;
+    process.nextTick(() => (this.#paused = true));
+  }
 
   check(now) {
-    this.#worked += Math.min(now - this.#last, 100);
+    const gap = now - this.#last;
     this.#last = now;
+    this.#worked += this.#paused ? Math.min(gap, 10) : gap;
+    if (this.#paused) this.#watchForPause();
     if (this.#worked > RENDER_LIMIT_MS) throw new Error("template render limit exceeded");
+  }
+}
+
+/**
+ * Stops a step that would fill the memory at once, such as a range up to a huge
+ * number. LiquidJS reports the size of what each filter and range works on, in
+ * characters or list entries, before it starts. Its own limit adds up every
+ * step, so a long list of ordinary texts would reach it; here only steps larger
+ * than the longest rich text the app formats count. The total also keeps one step
+ * from running for long, since nothing can interrupt it: sorting a million
+ * entries takes about a second.
+ */
+class MemoryLimit {
+  static LARGE_STEP = 200_000;
+  static TOTAL = 2_000_000;
+  #used = 0;
+
+  use(size) {
+    if (!(size > MemoryLimit.LARGE_STEP)) return;
+    this.#used += Number(size);
+    if (this.#used > MemoryLimit.TOTAL) throw new Error("memory alloc limit exceeded");
   }
 }
 
@@ -221,12 +255,15 @@ const TEMPLATE_LIMIT = 200_000;
 async function renderTemplate(engine, template, renderContext) {
   try {
     const templates = engine.parse(template);
-    const limits = { liquid: engine, renderLimit: new WorkLimit() };
+    const limits = { liquid: engine, renderLimit: new WorkLimit(), memoryLimit: new MemoryLimit() };
     const context = new Context(renderContext, engine.options, { globals: renderContext.globals }, limits);
     return await engine.render(templates, context);
   } catch (error) {
     if (/parse length limit exceeded/.test(error?.message ?? "")) {
       throw new Error("This template is longer than 200,000 characters, the most the app renders.", { cause: error });
+    }
+    if (/memory alloc limit exceeded/.test(error?.message ?? "")) {
+      throw new Error("This needed too much memory to render, so it was stopped.", { cause: error });
     }
     if (!/template render limit exceeded/.test(error?.message ?? "")) throw error;
     throw new Error(`This took longer than ${RENDER_LIMIT_MS / 1000} seconds to render, so it was stopped.`, { cause: error });

@@ -125,6 +125,7 @@ describe("a template that takes too long", () => {
     let now = performance.now();
     vi.spyOn(performance, "now").mockImplementation(() => now);
     deps.buildCollectionItemsLoader = () => async () => {
+      await new Promise((resolve) => setImmediate(resolve));
       now += 10_000;
       return [{ id: "one" }];
     };
@@ -155,12 +156,104 @@ describe("a template that takes too long", () => {
     expect(html).toBe("<b>start</b><i>part</i><b>end</b>");
   });
 
+  it("is stopped when a few steps take long, with no waiting in between", async () => {
+    const deps = makeDeps();
+    const sharedGlobals = globals(deps);
+    writeFileSync(path.join(projectDir, "widgets/slow/widget.liquid"), "{% assign a = 1 %}{% assign b = 2 %}{% assign c = 3 %}{% assign d = 4 %}");
+    slowClock(1000);
+    await renderWidget(deps, "w", { type: "slow", settings: {} }, {}, "publish", sharedGlobals, 1);
+    expect(sharedGlobals.renderErrors.map((problem) => problem.message)).toEqual([
+      "This took longer than 3 seconds to render, so it was stopped.",
+    ]);
+  });
+
+  it("isn't stopped when what it waits for arrives right after another request's long work", async () => {
+    const deps = makeDeps();
+    let now = performance.now();
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const arrive = {};
+    deps.buildCollectionItemsLoader = () => (type) => new Promise((resolve) => (arrive[type] = () => resolve([{ id: type }])));
+    writeFileSync(
+      path.join(projectDir, "widgets/slow/widget.liquid"),
+      "{% assign a = 'news' | collection %}{% assign b = 'events' | collection %}{{ a[0].id }} {{ b[0].id }}",
+    );
+    const sharedGlobals = globals(deps);
+    const rendering = renderWidget(deps, "w", { type: "slow", settings: {} }, {}, "publish", sharedGlobals, 1);
+    await vi.waitFor(() => expect(arrive.news).toBeTypeOf("function"));
+    // Both run in one turn of the event loop: the render goes on to its second
+    // wait, and that ends straight after ten seconds of someone else's work.
+    setImmediate(() => arrive.news());
+    setImmediate(() => ((now += 10_000), arrive.events()));
+    expect(await rendering).toBe("news events");
+    expect(sharedGlobals.renderErrors).toEqual([]);
+  });
+
+  it("is stopped for slow work after a collection's items arrive, in the same step", async () => {
+    const deps = makeDeps();
+    let now = performance.now();
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    // Reading the title is the slow work: four seconds of it, with no waiting.
+    const item = { get title() { return ((now += 4000), "one"); } };
+    deps.buildCollectionItemsLoader = () => async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      now += 10_000;
+      return [item];
+    };
+    writeFileSync(path.join(projectDir, "widgets/slow/widget.liquid"), "{% assign titles = 'news' | collection | map: 'title' %}done");
+    const sharedGlobals = globals(deps);
+    await renderWidget(deps, "w", { type: "slow", settings: {} }, {}, "publish", sharedGlobals, 1);
+    expect(sharedGlobals.renderErrors.map((problem) => problem.message)).toEqual([
+      "This took longer than 3 seconds to render, so it was stopped.",
+    ]);
+  });
+
   it("isn't stopped before that", async () => {
     const deps = makeDeps();
     const sharedGlobals = globals(deps);
     slowClock(0.01);
     const html = await renderWidget(deps, "w", { type: "slow", settings: {} }, {}, "publish", sharedGlobals, 1);
     expect(html.match(/<i>/g)).toHaveLength(10_000);
+  });
+});
+
+describe("a template that needs too much memory", () => {
+  it("is stopped before a huge range is made", async () => {
+    const deps = makeDeps();
+    const render = async (count) => {
+      writeFileSync(path.join(projectDir, "widgets/slow/widget.liquid"), "{% assign all = (1..widget.settings.count) %}<i>{{ all.size }}</i>");
+      const sharedGlobals = globals(deps);
+      const html = await renderWidget(deps, "w", { type: "slow", settings: { count } }, {}, "publish", sharedGlobals, 1);
+      return { html, problems: sharedGlobals.renderErrors.map((problem) => problem.message) };
+    };
+    expect(await render(1000)).toEqual({ html: "<i>1000</i>", problems: [] });
+    expect((await render(20_000_000)).problems).toEqual(["This needed too much memory to render, so it was stopped."]);
+  });
+
+  it("isn't stopped for many ordinary texts, however much they come to together", async () => {
+    const deps = makeDeps();
+    const items = Array.from({ length: 1000 }, (_, i) => ({ id: `n${i}`, body: "word ".repeat(4000) }));
+    deps.buildCollectionItemsLoader = () => async () => items;
+    writeFileSync(
+      path.join(projectDir, "widgets/slow/widget.liquid"),
+      "{% assign items = 'news' | collection %}{% for item in items %}<i>{{ item.body | strip_html | truncate: 20 }}</i>{% endfor %}",
+    );
+    const sharedGlobals = globals(deps);
+    const html = await renderWidget(deps, "w", { type: "slow", settings: {} }, {}, "publish", sharedGlobals, 1);
+    expect(sharedGlobals.renderErrors).toEqual([]);
+    expect(html.match(/<i>/g)).toHaveLength(1000);
+  });
+
+  it("is stopped when several large steps add up", async () => {
+    const deps = makeDeps();
+    const render = async (steps) => {
+      const ranges = Array.from({ length: steps }, (_, i) => `{% assign r${i} = (1..1000000) %}`).join("");
+      writeFileSync(path.join(projectDir, "widgets/slow/widget.liquid"), ranges);
+      const sharedGlobals = globals(deps);
+      await renderWidget(deps, "w", { type: "slow", settings: {} }, {}, "publish", sharedGlobals, 1);
+      return sharedGlobals.renderErrors.map((problem) => problem.message);
+    };
+    expect(await render(2)).toEqual([]);
+    expect(await render(3)).toEqual(["This needed too much memory to render, so it was stopped."]);
   });
 });
 
