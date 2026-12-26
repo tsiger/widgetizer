@@ -230,14 +230,21 @@ class WorkLimit {
  * step, so a long list of ordinary texts would reach it; here only steps larger
  * than the longest rich text the app formats count. The total also keeps one step
  * from running for long, since nothing can interrupt it: sorting a million
- * entries takes about a second.
+ * entries takes about a second. The report is also the chance to check the time
+ * between the filters of one long chain, which is a single step to LiquidJS.
  */
 class MemoryLimit {
   static LARGE_STEP = 200_000;
   static TOTAL = 2_000_000;
   #used = 0;
+  #workLimit;
+
+  constructor(workLimit) {
+    this.#workLimit = workLimit;
+  }
 
   use(size) {
+    this.#workLimit.check(performance.now());
     if (!(size > MemoryLimit.LARGE_STEP)) return;
     this.#used += Number(size);
     if (this.#used > MemoryLimit.TOTAL) throw new Error("memory alloc limit exceeded");
@@ -255,7 +262,8 @@ const TEMPLATE_LIMIT = 200_000;
 async function renderTemplate(engine, template, renderContext) {
   try {
     const templates = engine.parse(template);
-    const limits = { liquid: engine, renderLimit: new WorkLimit(), memoryLimit: new MemoryLimit() };
+    const renderLimit = new WorkLimit();
+    const limits = { liquid: engine, renderLimit, memoryLimit: new MemoryLimit(renderLimit) };
     const context = new Context(renderContext, engine.options, { globals: renderContext.globals }, limits);
     return await engine.render(templates, context);
   } catch (error) {

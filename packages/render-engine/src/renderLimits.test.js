@@ -207,6 +207,18 @@ describe("a template that takes too long", () => {
     ]);
   });
 
+  it("is stopped between the filters of one long chain", async () => {
+    const deps = makeDeps();
+    const sharedGlobals = globals(deps);
+    writeFileSync(path.join(projectDir, "widgets/slow/widget.liquid"), `{{ 'a' ${"| upcase ".repeat(5000)}}}`);
+    slowClock(1);
+    const html = await renderWidget(deps, "w", { type: "slow", settings: {} }, {}, "publish", sharedGlobals, 1);
+    expect(html).not.toBe("A");
+    expect(sharedGlobals.renderErrors.map((problem) => problem.message)).toEqual([
+      "This took longer than 3 seconds to render, so it was stopped.",
+    ]);
+  });
+
   it("isn't stopped before that", async () => {
     const deps = makeDeps();
     const sharedGlobals = globals(deps);
