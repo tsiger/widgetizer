@@ -72,36 +72,37 @@ export async function formatHtml(html) {
   }
 }
 
-/**
- * Formats XML using Prettier (for sitemap.xml, etc.)
- * @param {string} xml - Raw XML string
- * @returns {Promise<{xml: string, success: boolean, error?: string}>}
- */
-export async function formatXml(xml) {
-  try {
-    const formattedXml = await prettier.format(xml, { parser: "html" });
-    return { xml: formattedXml, success: true };
-  } catch (error) {
-    return { xml, success: false, error: error.message };
-  }
-}
-
 // ============================================================================
 // HTML Validation
 // ============================================================================
+
+// A line can hold a whole page, and every issue in it shows the line.
+const MAX_SNIPPET_LINE = 300;
+// Past this many the list is no help, and the report grows past what a browser opens.
+const MAX_REPORTED_PER_PAGE = 500;
+
+/** The part of a long line around a 1-based column, with an ellipsis where it is cut. */
+function linePart(line, column = 1) {
+  if (line.length <= MAX_SNIPPET_LINE) return line;
+  const start = Math.max(0, Math.min(column - 1 - MAX_SNIPPET_LINE / 3, line.length - MAX_SNIPPET_LINE));
+  const end = start + MAX_SNIPPET_LINE;
+  return `${start > 0 ? "…" : ""}${line.slice(start, end)}${end < line.length ? "…" : ""}`;
+}
 
 /**
  * Build a source-context snippet (2 lines before/after) for a 1-based line.
  * @param {string[]} htmlLines
  * @param {number} lineNum
+ * @param {number} column - 1-based, for the part of a long line to show
  * @returns {Array<{num: number, code: string, isError: boolean}>}
  */
-function buildSourceSnippet(htmlLines, lineNum) {
+function buildSourceSnippet(htmlLines, lineNum, column) {
   const startLine = Math.max(0, lineNum - 3);
   const endLine = Math.min(htmlLines.length - 1, lineNum + 1);
   const snippet = [];
   for (let i = startLine; i <= endLine; i++) {
-    snippet.push({ num: i + 1, code: htmlLines[i] || "", isError: i === lineNum - 1 });
+    const isError = i === lineNum - 1;
+    snippet.push({ num: i + 1, code: linePart(htmlLines[i] || "", isError ? column : 1), isError });
   }
   return snippet;
 }
@@ -123,12 +124,16 @@ function findEmptyAltIssues(html, htmlLines) {
   const imgRe = /<img\b[^>]*>/gi;
   const emptyAltRe = /\balt\s*=\s*(['"])\s*\1/;
   let match;
+  // The line the search has reached, and where it starts in the page.
+  let line = 1;
+  let lineStart = 0;
   while ((match = imgRe.exec(html)) !== null) {
     if (!emptyAltRe.test(match[0])) continue;
-    // 1-based line/column from the match offset.
-    const before = html.slice(0, match.index);
-    const line = before.split("\n").length;
-    const column = match.index - before.lastIndexOf("\n");
+    while (lineStart + htmlLines[line - 1].length < match.index) {
+      lineStart += htmlLines[line - 1].length + 1;
+      line += 1;
+    }
+    const column = match.index - lineStart + 1;
     issues.push({
       line,
       column,
@@ -137,7 +142,7 @@ function findEmptyAltIssues(html, htmlLines) {
         "Image has empty alt text. Add descriptive alt text, or leave it empty only if the image is purely decorative.",
       ruleId: "widgetizer/img-empty-alt",
       ruleUrl: null,
-      sourceSnippet: buildSourceSnippet(htmlLines, line),
+      sourceSnippet: buildSourceSnippet(htmlLines, line, column),
     });
   }
   return issues;
@@ -166,7 +171,7 @@ export async function validateHtml(html, pageId) {
         message: msg.message || "Unknown issue",
         ruleId: msg.ruleId || "unknown",
         ruleUrl: msg.ruleUrl || null,
-        sourceSnippet: buildSourceSnippet(htmlLines, lineNum),
+        sourceSnippet: buildSourceSnippet(htmlLines, lineNum, msg.column || 1),
       };
     });
 
@@ -330,10 +335,12 @@ function generateReportStyles() {
  * @returns {string}
  */
 function generatePageSection(pageData) {
+  const left = pageData.issues.length - MAX_REPORTED_PER_PAGE;
   return `
   <div class="page">
     <div class="page-title">📄 ${escapeHtml(pageData.filename)}</div>
-    ${pageData.issues.map((issue) => generateIssueBlock(issue)).join("")}
+    ${pageData.issues.slice(0, MAX_REPORTED_PER_PAGE).map((issue) => generateIssueBlock(issue)).join("")}
+    ${left > 0 ? `<p class="summary">${left.toLocaleString("en")} more issue${left !== 1 ? "s" : ""} on this page</p>` : ""}
   </div>`;
 }
 

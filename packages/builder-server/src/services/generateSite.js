@@ -1,7 +1,6 @@
 import fs from "fs-extra";
 import os from "node:os";
 import path from "node:path";
-import TurndownService from "turndown";
 import {
   renderWidget,
   renderPageLayout,
@@ -18,6 +17,7 @@ import {
   resolveLanguage,
   languageFolder,
   isNotFoundSlug,
+  translationGroupIdOf,
   pageOutputPath,
   itemOutputPath as itemOutputPathFor,
 } from "@widgetizer/core/contentAddress";
@@ -41,6 +41,7 @@ import { selectBuildPages } from "./selectBuildPages.js";
 import { createPublishedImageNamer } from "@widgetizer/core/richtextMedia";
 import { generateExportSiteIcons } from "../utils/siteIconHelpers.js";
 import { formatHtml } from "../utils/htmlProcessor.js";
+import { htmlToMarkdown } from "../utils/htmlToMarkdown.js";
 import { listPagesFromDir, readAreasFromDir, readGlobalWidgetFromDir, readThemeDataFromDir } from "../utils/projectContentFs.js";
 import { projectLanguages } from "../utils/contentLanguage.js";
 import { withoutServerPaths } from "../utils/serverPaths.js";
@@ -61,19 +62,6 @@ function rewriteStoragePaths(html, outputPathPrefix, publishedImageName) {
 }
 
 const markerComment = (appVersion) => `<!--\nMade with Widgetizer v${appVersion}\nPer aspera ad astra\n-->\n`;
-
-/** Content-only markdown of rendered widget HTML: scripts, forms and placeholder images have no place in it. */
-function htmlToMarkdown(html) {
-  const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-" });
-  turndown.remove(["style", "script", "noscript", "form", "input", "button", "select", "textarea"]);
-  return turndown.turndown(
-    html
-      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
-      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
-      .replace(/<form[^>]*>[\s\S]*?<\/form>/gi, "")
-      .replace(/<img[^>]*src=["'][^"']*placeholder[^"']*["'][^>]*>/gi, ""),
-  );
-}
 
 const frontmatter = (lines) => ["---", ...lines, "---", "", ""].join("\n");
 
@@ -387,6 +375,13 @@ export async function* generateSite(deps, options) {
   // --- Every check has passed: from here on, files are written ---
   if (beforeFirstFile) await beforeFirstFile();
 
+  // The sitemap asks for the translations of every page and item, so each finds its own
+  // group here instead of searching the whole site. The homepages say which languages exist.
+  const byTranslationGroup = (entries) => Map.groupBy(entries, translationGroupIdOf);
+  const homepages = pages.filter((page) => isHomeSlug(page.slug));
+  const pageGroups = byTranslationGroup(pages);
+  const itemGroups = new Map([...seoItemsByPrefix].map(([slugPrefix, items]) => [slugPrefix, byTranslationGroup(items)]));
+
   const seoItemPages = [...seoItemsByPrefix].map(([slugPrefix, items]) => ({ slugPrefix, items }));
   const seoOptions = {
     defaultLanguage,
@@ -395,8 +390,8 @@ export async function* generateSite(deps, options) {
         current,
         kind,
         slugPrefix,
-        pages,
-        items: seoItemsByPrefix.get(slugPrefix) || [],
+        pages: kind === "page" ? [...homepages, ...(pageGroups.get(translationGroupIdOf(current)) ?? [])] : homepages,
+        items: itemGroups.get(slugPrefix)?.get(translationGroupIdOf(current)) ?? [],
         languages: siteLanguages,
         defaultLanguage,
         cleanUrls,

@@ -3,7 +3,6 @@
  *
  * Tests the export HTML processing utilities:
  *  - formatHtml   — Prettier-based HTML formatting
- *  - formatXml    — Prettier-based XML formatting (sitemap)
  *  - validateHtml — html-validate based validation with source snippets
  *  - generateIssuesReport — HTML report from validation results
  *
@@ -15,7 +14,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { formatHtml, formatXml, validateHtml, generateIssuesReport } from "../utils/htmlProcessor.js";
+import { formatHtml, validateHtml, generateIssuesReport } from "../utils/htmlProcessor.js";
 
 // ============================================================================
 // formatHtml
@@ -81,45 +80,6 @@ describe("formatHtml", () => {
     const result = await formatHtml(input);
     assert.equal(result.success, true);
     assert.ok(result.html.includes("color: red"));
-  });
-});
-
-// ============================================================================
-// formatXml
-// ============================================================================
-
-describe("formatXml", () => {
-  it("returns success: true for valid XML", async () => {
-    const input = '<?xml version="1.0" encoding="UTF-8"?><urlset><url><loc>https://example.com</loc></url></urlset>';
-    const result = await formatXml(input);
-    assert.equal(result.success, true);
-  });
-
-  it("returns formatted XML string", async () => {
-    const input = '<?xml version="1.0"?><urlset><url><loc>https://example.com</loc></url></urlset>';
-    const result = await formatXml(input);
-    assert.ok(result.xml.includes("<loc>"));
-    assert.ok(result.xml.includes("\n"));
-  });
-
-  it("formats sitemap-like XML with indentation", async () => {
-    const input =
-      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/</loc><lastmod>2026-01-01</lastmod></url><url><loc>https://example.com/about</loc></url></urlset>';
-    const result = await formatXml(input);
-    assert.equal(result.success, true);
-    assert.ok(result.xml.includes("example.com/about"));
-  });
-
-  it("returns success: false and original XML on failure", async () => {
-    // formatXml uses parser: "html", so most things won't fail
-    // But verify the error contract
-    const result = await formatXml("<valid>content</valid>");
-    assert.equal(result.success, true);
-  });
-
-  it("handles empty XML", async () => {
-    const result = await formatXml("");
-    assert.equal(result.success, true);
   });
 });
 
@@ -541,5 +501,38 @@ describe("generateIssuesReport", () => {
     assert.ok(report.includes("index.html"));
     assert.ok(report.includes("about.html"));
     assert.ok(report.includes("contact.html"));
+  });
+});
+
+// ============================================================================
+// Very large pages
+// ============================================================================
+
+describe("the report of a very large page", () => {
+  const document = (body) => `<!DOCTYPE html>\n<html lang="en">\n<head><title>T</title></head>\n<body>\n${body}\n</body>\n</html>`;
+  const image = '<img src="a.jpg" alt="">';
+  const reportOf = (issues) => generateIssuesReport([{ page: "p", filename: "p.html", issues }]);
+
+  it("shows the part of a long line the issue is in", async () => {
+    const { issues } = await validateHtml(document(`<p>${"a".repeat(5000)}</p>${image}<p>${"b".repeat(5000)}</p>`), "p");
+    const [issue] = issues.filter((entry) => entry.ruleId === "widgetizer/img-empty-alt");
+    const { code } = issue.sourceSnippet.find((line) => line.isError);
+    assert.ok(code.includes(image), code);
+    assert.ok(code.startsWith("…") && code.endsWith("…"));
+    assert.ok(code.length < 500);
+  });
+
+  it("stays small with many issues on one line, and says how many are left out", async () => {
+    const { issues } = await validateHtml(document(image.repeat(2000)), "p");
+    const report = reportOf(issues);
+    assert.ok(report.length < 5_000_000, `${report.length} characters`);
+    assert.match(report, new RegExp(`${issues.length} issues found`));
+    assert.match(report, new RegExp(`${(issues.length - 500).toLocaleString("en")} more issues on this page`));
+  });
+
+  it("gives each image its line and column", async () => {
+    const { issues } = await validateHtml(document(`${image}\n<p>x</p>\n<p>${image}${image}</p>`), "p");
+    const places = issues.filter((entry) => entry.ruleId === "widgetizer/img-empty-alt").map(({ line, column }) => [line, column]);
+    assert.deepEqual(places, [[5, 1], [7, 4], [7, 28]]);
   });
 });

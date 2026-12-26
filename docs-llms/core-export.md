@@ -211,7 +211,7 @@ The **timestamp is what makes the token effectively unique**. The export number 
 
 When **Developer Mode** is enabled in App Settings (`developer.enabled`), each exported page and item page is validated after formatting via `validateHtml` (`utils/htmlProcessor.js`, built on `html-validate`) with a relaxed ruleset suited to widget-based HTML — it allows inline styles, dynamic widget patterns, style tags inside sections/headers, and Prettier formatting (lowercase doctype, self-closing tags).
 
-Issues are collected across all pages and item pages with severity, line/column, message, rule ID, and a source snippet. If any are found, `generateIssuesReport` writes a `__export__issues.html` report at the export root — a dark-themed, developer-friendly view grouping issues per page with highlighted source context and rule links. When dev mode is off, validation does not run, so production exports carry zero validation overhead.
+Issues are collected across all pages and item pages with severity, line/column, message, rule ID, and a source snippet. If any are found, `generateIssuesReport` writes a `__export__issues.html` report at the export root — a dark-themed, developer-friendly view grouping issues per page with highlighted source context and rule links. It lists at most 500 issues of a page, with the number left out, and of a long source line only the 300 characters around the issue. When dev mode is off, validation does not run, so production exports carry zero validation overhead.
 
 ## 6. Export Metadata Files
 
