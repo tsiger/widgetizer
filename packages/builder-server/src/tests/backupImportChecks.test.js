@@ -404,7 +404,22 @@ describe("a ZIP with more folders or files than any project or theme has", () =>
   });
 
   it("is refused for a very long path", async () => {
-    await assert.rejects(() => opened([`${"é".repeat(250)}.txt`]), /path longer than 500 bytes/);
+    const folders = `${"é".repeat(100)}/`.repeat(5); // 201 bytes each
+    const long = (bytes) => folders + "x".repeat(bytes - Buffer.byteLength(folders));
+    assert.equal((await opened([long(1_024)])).getEntries().filter((entry) => !entry.isDirectory).length, 1);
+    await assert.rejects(() => opened([long(1_025)]), /path longer than 1,024 bytes/);
+  });
+
+  // Every disk has its own maximum: 255 characters for one name on most.
+  it("says so when the disk can't hold a name that long", async () => {
+    for (const name of [`${"n".repeat(300)}.txt`, `${"n".repeat(300)}/x.txt`]) {
+      const { path: zipPath, size } = await toUpload(zipOfNames([name]));
+      const zip = await openZip(zipPath);
+      await assert.rejects(
+        () => extractZipSafely(zip, size, `${zipPath}-unpacked`),
+        (error) => error.statusCode === 400 && /name or path too long for this computer/.test(error.message),
+      );
+    }
   });
 
   it("is refused for too many folders, even when each file is only 20 deep", async () => {

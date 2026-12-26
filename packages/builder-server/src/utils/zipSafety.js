@@ -31,13 +31,16 @@ const MAX_METADATA_BYTES = 16 * 1024 * 1024;
 const MAX_ENTRIES = 50_000;
 /**
  * A project backup has room for 33,000 images of five files each, about as many
- * as the app can list. Each entry takes about 11 KB of memory, so this many
- * take 1.8 GB while the import runs.
+ * as the app can list. The other reason is adm-zip: it gives every entry its own
+ * copy of all its functions, about 9 KB before any content is read, so opening
+ * a ZIP with this many files takes 1.5 GB. A library that shares them would
+ * leave room for more.
  */
 const MAX_BACKUP_ENTRIES = 165_000;
 const MAX_FOLDERS = 20_000;
 const MAX_FOLDER_DEPTH = 20;
-const MAX_NAME_BYTES = 500;
+// The longest path macOS allows. Windows and Linux allow longer ones.
+const MAX_NAME_BYTES = 1_024;
 
 const MB = 1024 * 1024;
 /**
@@ -135,7 +138,7 @@ function limitedNameDecoder() {
     encode: (text) => Buffer.from(text, "utf8"),
     decode(bytes) {
       if (bytes.length > MAX_NAME_BYTES) {
-        throw new UnsafeZipError("This ZIP file contains a path longer than 500 bytes. Nothing was unpacked from it.");
+        throw new UnsafeZipError("This ZIP file contains a path longer than 1,024 bytes. Nothing was unpacked from it.");
       }
       const name = bytes.toString("utf8");
       // `\` counts too, as it does when unpacking.
@@ -261,7 +264,7 @@ async function streamEntry(entry, maxBytes, openSink, { onTooLarge = () => new U
   try {
     await pipeline(...stages);
   } catch (error) {
-    if (error instanceof UnsafeZipError) throw error;
+    if (error instanceof UnsafeZipError || error.code === "ENAMETOOLONG") throw error;
     throw damaged(entry.entryName);
   }
   if (produced !== Number(header.size) || (typeof header.crc === "number" && crc >>> 0 !== header.crc >>> 0)) {
@@ -293,6 +296,12 @@ export async function readZipEntry(entry, zipSizeBytes) {
       : new UnsafeZipError(ZIP_BOMB_MESSAGE);
   await streamEntry(entry, limit, () => collect, { onTooLarge: tooLarge });
   return Buffer.concat(chunks);
+}
+
+/** The disk has its own limits: a name of 255 characters on most, and a longest path that includes the app's own folder. */
+function refuseLongName(error) {
+  if (error.code !== "ENAMETOOLONG") throw error;
+  throw new UnsafeZipError("This ZIP file contains a name or path too long for this computer. Shorten it and make the ZIP file again.");
 }
 
 /**
@@ -358,7 +367,7 @@ export async function extractZipSafely(zip, zipSizeBytes, destDir, { skip, proje
     const { target, relative } = entryTarget(root, entry.entryName);
     if (skip?.(relative)) continue;
     if (entry.isDirectory) {
-      await fs.ensureDir(target);
+      await fs.ensureDir(target).catch(refuseLongName);
       continue;
     }
     // Case-insensitively, as the user's disk may be.
@@ -366,9 +375,9 @@ export async function extractZipSafely(zip, zipSizeBytes, destDir, { skip, proje
     if (written.has(key)) throw new UnsafeZipError(`This ZIP file contains the same file twice: ${entry.entryName}`);
     written.add(key);
 
-    await fs.ensureDir(path.dirname(target));
+    await fs.ensureDir(path.dirname(target)).catch(refuseLongName);
     total += await streamEntry(entry, budget - total, () => fs.createWriteStream(target), {
       checkChunk: sizeCheck(relative, fileLimit(relative, projectBackup)),
-    });
+    }).catch(refuseLongName);
   }
 }
