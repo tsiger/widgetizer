@@ -11,6 +11,7 @@ import * as projectRepo from "../db/repositories/projectRepository.js";
 import { addLanguage, removeLanguage, countLanguageContent } from "../services/languageService.js";
 import { createKeyedSerializer } from "../utils/serializeByKey.js";
 import { withContentWriteLock } from "../services/contentCoordination.js";
+import { handleProjectResolutionError } from "../utils/projectErrors.js";
 
 // Check, change and record are one operation per project: two calls in flight
 // would otherwise both read the same list and the second would drop the first's
@@ -19,6 +20,7 @@ import { withContentWriteLock } from "../services/contentCoordination.js";
 const serializeLanguageOps = createKeyedSerializer();
 
 function respondError(res, error, fallback) {
+  if (handleProjectResolutionError(res, error)) return;
   if (error?.name === "LanguageError") {
     return res.status(error.status).json({ error: fallback, message: error.message });
   }

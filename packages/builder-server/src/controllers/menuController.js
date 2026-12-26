@@ -11,6 +11,7 @@ import {
   isLanguageStillEnabled,
 } from "../services/contentCoordination.js";
 import { cleanupDeletedMenuReferences, referenceCleanupWarnings } from "../utils/linkEnrichment.js";
+import { handleProjectResolutionError } from "../utils/projectErrors.js";
 
 async function listMenuIds(storage, scope, lang) {
   const files = await storage.list(scope, menusDir(lang));
@@ -148,6 +149,7 @@ export async function getAllMenus(req, res) {
 
     res.json(menus);
   } catch (error) {
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error reading menus:", error);
     res.status(500).json({ error: "Failed to get menus" });
   }
@@ -197,6 +199,7 @@ export async function createMenu(req, res) {
     if (error?.code === "LANGUAGE_REMOVED") {
       return res.status(error.statusCode).json({ error: "Language removed", message: error.message, code: error.code, language: error.language });
     }
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error creating menu:", error);
     res.status(500).json({ error: "Failed to create menu" });
   }
@@ -248,6 +251,7 @@ export async function deleteMenu(req, res) {
     const warnings = referenceCleanupWarnings(incomplete);
     res.json({ success: true, ...(warnings ? { warnings } : {}) });
   } catch (error) {
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error deleting menu:", error);
     res.status(500).json({ error: "Failed to delete menu" });
   }
@@ -356,6 +360,7 @@ export async function updateMenu(req, res) {
     if (error?.code === "LANGUAGE_REMOVED") {
       return res.status(error.statusCode).json({ error: "Language removed", message: error.message, code: error.code, language: error.language });
     }
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error updating menu:", error);
     res.status(500).json({ error: "Failed to update menu" });
   }
@@ -446,6 +451,7 @@ export async function duplicateMenu(req, res) {
     if (error?.code === "LANGUAGE_REMOVED") {
       return res.status(error.statusCode).json({ error: "Language removed", message: error.message, code: error.code, language: error.language });
     }
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error duplicating menu:", error);
     res.status(500).json({ error: "Failed to duplicate menu" });
   }

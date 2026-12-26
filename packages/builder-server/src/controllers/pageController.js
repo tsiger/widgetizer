@@ -27,6 +27,7 @@ import {
   resolveTargetLanguage,
   serializeTranslationOps,
 } from "../services/translationService.js";
+import { handleProjectResolutionError } from "../utils/projectErrors.js";
 
 // `index` and `home` both publish as the language's index.html, so a language
 // may hold only one of them. `ownSlug` is the page being renamed, which does not
@@ -103,10 +104,10 @@ async function enforcePaginationRules({ scope, storage, widgets, widgetsOrder })
 
 /**
  * A write refused inside the section: it would introduce a reference to a media
- * file that has been deleted, its language was removed, or a language added
- * meanwhile reserved its slug. Nothing was written, so the editor keeps the work
- * and can name the reason — which a generic 500 cannot. Every caller of the
- * persist helper needs this, or the specific reason is lost behind "Failed to ...".
+ * file that has been deleted, its project was deleted, its language was removed, or
+ * a language added meanwhile reserved its slug. Nothing was written, so the editor
+ * keeps the work and can name the reason — which a generic 500 cannot. Every caller
+ * of the persist helper needs this, or the specific reason is lost behind "Failed to ...".
  * @returns {boolean} true when it answered
  */
 const SLUG_REFUSALS = {
@@ -119,6 +120,7 @@ const SLUG_REFUSALS = {
 };
 
 function respondMissingMedia(res, error) {
+  if (handleProjectResolutionError(res, error)) return true;
   if (SLUG_REFUSALS[error?.code]) {
     // Another write took the slug while this one waited. Nothing was written.
     res.status(error.statusCode).json({ error: SLUG_REFUSALS[error.code], message: error.message, code: error.code });
@@ -619,6 +621,7 @@ export async function deletePage(req, res) {
     const warnings = referenceCleanupWarnings(found.incomplete);
     res.json({ success: true, ...(warnings ? { warnings } : {}) });
   } catch (error) {
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error deleting page:", error);
     res.status(500).json({ error: "Failed to delete page" });
   }
@@ -649,39 +652,44 @@ export async function bulkDeletePages(req, res) {
 
   // One section for the whole batch, so a save cannot slip a new reference to any
   // of these pages in between the deletes and the sweep that clears them.
-  await withContentWriteLock(scope.projectId, async () => {
-    for (const pageId of pageIds) {
-      try {
-        // Read the page (existence + UUID for reference cleanup) before deleting
-        const pageBuf = await storage.read(scope, pageKey(pageId, lang));
-        if (pageBuf == null) {
-          results.notFound.push(pageId);
-          continue;
-        }
-
-        // Read the uuid before deleting (the file is about to go) but record it
-        // as deleted only after the delete returns — a page whose delete threw may
-        // still be there, and clearing references to it would break live links.
-        let page = null;
+  try {
+    await withContentWriteLock(scope.projectId, async () => {
+      for (const pageId of pageIds) {
         try {
-          page = JSON.parse(pageBuf.toString("utf8"));
-        } catch (readError) {
-          console.warn(`Could not read page UUID before deletion for ${pageId}:`, readError.message);
+          // Read the page (existence + UUID for reference cleanup) before deleting
+          const pageBuf = await storage.read(scope, pageKey(pageId, lang));
+          if (pageBuf == null) {
+            results.notFound.push(pageId);
+            continue;
+          }
+
+          // Read the uuid before deleting (the file is about to go) but record it
+          // as deleted only after the delete returns — a page whose delete threw may
+          // still be there, and clearing references to it would break live links.
+          let page = null;
+          try {
+            page = JSON.parse(pageBuf.toString("utf8"));
+          } catch (readError) {
+            console.warn(`Could not read page UUID before deletion for ${pageId}:`, readError.message);
+          }
+
+          await deletePageInSection({ scope, storage, pageId, lang });
+
+          if (page?.uuid) deletedPages.push(page);
+          results.deleted.push(pageId);
+        } catch (error) {
+          console.error(`Error deleting page ${pageId}:`, error);
+          results.errors.push({ pageId, error: error.message });
         }
-
-        await deletePageInSection({ scope, storage, pageId, lang });
-
-        if (page?.uuid) deletedPages.push(page);
-        results.deleted.push(pageId);
-      } catch (error) {
-        console.error(`Error deleting page ${pageId}:`, error);
-        results.errors.push({ pageId, error: error.message });
       }
-    }
 
-    // Confirmed deletions only, in one walk.
-    incompleteCleanup = await clearRefsToDeletedPages(storage, scope, deletedPages, lang);
-  });
+      // Confirmed deletions only, in one walk.
+      incompleteCleanup = await clearRefsToDeletedPages(storage, scope, deletedPages, lang);
+    });
+  } catch (error) {
+    if (handleProjectResolutionError(res, error)) return;
+    throw error;
+  }
 
   // Determine response status based on results
   const hasErrors = results.errors.length > 0 || results.notFound.length > 0;

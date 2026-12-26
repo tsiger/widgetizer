@@ -2,6 +2,7 @@ import fs from "fs-extra";
 import { forgetProjectRenderCaches } from "@widgetizer/render-engine";
 import { getProjectDir } from "../config.js";
 import * as projectRepo from "../db/repositories/projectRepository.js";
+import { recordDeletedProject, withContentWriteLock } from "./contentCoordination.js";
 
 /**
  * Delete an editor project and its associated local data.
@@ -35,7 +36,9 @@ export async function deleteProjectById(projectId) {
   // queued behind the cleanup still sees a valid project and leaves an orphan
   // bundle after the deletion completes.
   const { withExportOpLock, cleanupProjectExports } = await import("../controllers/exportController.js");
+  const projectDir = getProjectDir(projectFolderName);
   let newActiveProjectId = null;
+  let folderLeftBehind = null;
   await withExportOpLock(projectId, async () => {
     try {
       await cleanupProjectExports(projectId, { withinLock: true });
@@ -44,24 +47,27 @@ export async function deleteProjectById(projectId) {
       // Non-fatal: proceed with deletion even if export cleanup fails
     }
 
-    // Delete from SQLite (cascades to media_files, media_sizes, media_usage,
-    // exports) and reassign the active project in one transaction.
-    newActiveProjectId = projectRepo.deleteProjectAndReassignActive(projectId);
-  });
+    // A save already running finishes first, and one that waits behind this is
+    // refused: writing after the folder is gone would bring the folder back.
+    await withContentWriteLock(projectId, async () => {
+      // Delete from SQLite (cascades to media_files, media_sizes, media_usage,
+      // exports) and reassign the active project in one transaction.
+      newActiveProjectId = projectRepo.deleteProjectAndReassignActive(projectId);
+      recordDeletedProject(projectId);
 
-  // The project is already gone from the database, so a folder that cannot be
-  // removed (a file locked by another program, on Windows) does not undo the
-  // deletion; the caller reports what was left behind instead of a failure.
-  // Dropped whether or not the folder goes: another project may be given its name.
-  const projectDir = getProjectDir(projectFolderName);
-  forgetProjectRenderCaches(projectDir);
-  let folderLeftBehind = null;
-  try {
-    await fs.remove(projectDir);
-  } catch (removeError) {
-    console.warn(`[deleteProjectById] Could not fully remove ${projectDir}:`, removeError);
-    folderLeftBehind = projectDir;
-  }
+      // The project is already gone from the database, so a folder that cannot be
+      // removed (a file locked by another program, on Windows) does not undo the
+      // deletion; the caller reports what was left behind instead of a failure.
+      // Dropped whether or not the folder goes: another project may be given its name.
+      forgetProjectRenderCaches(projectDir);
+      try {
+        await fs.remove(projectDir);
+      } catch (removeError) {
+        console.warn(`[deleteProjectById] Could not fully remove ${projectDir}:`, removeError);
+        folderLeftBehind = projectDir;
+      }
+    });
+  });
 
   return { success: true, projectName, newActiveProjectId, folderLeftBehind };
 }

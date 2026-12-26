@@ -37,6 +37,7 @@ import {
   resolveTargetLanguage,
   serializeTranslationOps,
 } from "../services/translationService.js";
+import { handleProjectResolutionError } from "../utils/projectErrors.js";
 
 /** Map a service error to an HTTP response, or 500 for the unexpected. */
 /**
@@ -134,6 +135,7 @@ function withUsageWarning(body, usageStale, slug) {
 }
 
 function respondError(res, err) {
+  if (handleProjectResolutionError(res, err)) return;
   if (err?.name === "TranslationError") {
     return res.status(err.status).json({ error: "Version not created", message: err.message });
   }

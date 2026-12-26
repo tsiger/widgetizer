@@ -54,6 +54,7 @@ import { scaffoldProjectContent } from "../utils/projectScaffold.js";
 
 import multer from "multer";
 import { readAppSettingsFile } from "./appSettingsController.js";
+import { handleProjectResolutionError } from "../utils/projectErrors.js";
 
 // Make sure the projects directory exists
 async function ensureDirectories() {
@@ -810,6 +811,7 @@ export async function updateProject(req, res) {
     if (error?.code === "MEDIA_REFERENCE_MISSING") {
       return res.status(error.statusCode).json({ error: "Missing media", message: error.message, code: error.code });
     }
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error updating project:", error);
     res.status(500).json({ error: error.message || "Failed to update project" });
   }

@@ -96,6 +96,7 @@
  *   - theme settings, site identity
  *   - language add and remove
  *   - theme update (the whole run, inside serializeThemeUpdates)
+ *   - project delete
  *
  * These do NOT participate, and can still write content or a media reference outside
  * the section: link enrichment, and the structural flows (project create, duplicate,
@@ -128,7 +129,7 @@
  * evidence that it bites someone.
  */
 
-import { ConflictError } from "@widgetizer/core/errors";
+import { ConflictError, NotFoundError } from "@widgetizer/core/errors";
 import { createKeyedSerializer } from "../utils/serializeByKey.js";
 import { refreshAllMediaUsageFromDir } from "./mediaUsageService.js";
 import * as mediaRepo from "../db/repositories/mediaRepository.js";
@@ -138,23 +139,43 @@ import { languageFolder } from "@widgetizer/core/contentAddress";
 
 const serializeContentWrites = createKeyedSerializer();
 
+// Projects this process deleted. Kept for the life of the process, like the deleted
+// media paths below: it only has to outlive the requests that were on their way.
+const deletedProjects = new Set();
+
+/** Called by the deletion, inside the section, once the project's row is gone. */
+export function recordDeletedProject(projectId) {
+  deletedProjects.add(projectId);
+}
+
 /**
  * Run `fn` in this project's content-write section.
  *
- * Taken by: media deletion, language add/remove, and every write that can create
- * content or a media reference — pages, globals, menus, collection items and their
- * order, theme settings, site identity. They never interleave with each other, which
+ * Taken by: media deletion, project deletion, language add/remove, and every write
+ * that can create content or a media reference — pages, globals, menus, collection
+ * items and their order, theme settings, site identity. They never interleave with each other, which
  * is what lets a check made at the top of a section still be true at its write.
+ *
+ * A write that waited while its project was deleted is refused: it passed the
+ * project check on arrival, and writing now would bring the project's folder back.
+ * Only projects deleted here are looked up, so an embedding host may use the section
+ * under keys of its own.
  *
  * Always innermost (see the ordering rule above), and not reentrant.
  *
  * @param {string} projectId
  * @param {() => Promise<T>} fn
  * @returns {Promise<T>}
+ * @throws {NotFoundError} code PROJECT_NOT_FOUND, when the project was deleted
  * @template T
  */
 export function withContentWriteLock(projectId, fn) {
-  return serializeContentWrites(projectId, fn);
+  return serializeContentWrites(projectId, () => {
+    if (deletedProjects.has(projectId) && !projectRepo.getProjectById(projectId)) {
+      throw new NotFoundError("This project was deleted, so the change wasn't saved.", { code: "PROJECT_NOT_FOUND" });
+    }
+    return fn();
+  });
 }
 
 /**
