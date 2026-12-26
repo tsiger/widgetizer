@@ -126,7 +126,7 @@ Project resolution errors are centralized in `packages/builder-server/src/utils/
 
 Renaming is a directory move plus a metadata update — the UUID is untouched. In `projectController.updateProject()`:
 
-1. The new folderName is validated (`/^[a-z0-9-]+$/`) and must be free both in SQLite (`projectRepo.projectFolderExists`) and on disk, so a folder a failed deletion left behind is never reused. Every other check that can refuse the request runs before anything moves.
+1. The new folderName is validated (`/^[a-z0-9-]+$/`) and must be free both in SQLite (`projectRepo.projectFolderExists`) and on disk, so a folder a failed deletion left behind is never reused. When the rename's turn comes it takes the name by creating the folder (`claimProjectFolder`), and is refused if another project took it meanwhile. Every other check that can refuse the request runs before anything moves.
 2. `fs.copy(oldDir, newDir)` (copy + remove rather than `fs.rename`, for Windows). A failed copy attempts to remove only the copy; a cleanup failure is logged and can leave it on disk.
 3. `projectRepo.updateProject()` points the row at the new `folderName`. If that write fails, the same best-effort removal of the copy runs and the old folder stays the project. Once it succeeds, the render caches of both folders are dropped (`forgetProjectRenderCaches`), so a project later given the old folder, or this one renamed back to it, renders the files that are there.
 4. `fs.remove(oldDir)`. Once the row names the copy, the copy is never removed; an old folder that cannot be fully removed (a locked file) is returned as `folderLeftBehind` and the UI warns.
@@ -155,7 +155,7 @@ Bundles land at `data/publish/{folderName}-v{version}/`. The export read-back gu
 
 - **"Project not found"** — confirm the UUID exists in the SQLite `projects` table and the directory exists under the resolved folderName. Resolution failures surface as 404/500 (via `projectErrors.js`), never a silent fallback.
 - **Wrong directory / path errors** — for `projectDir`-based operations (render readers, lifecycle dir ops), confirm `getProjectFolderName()` resolved the expected folderName; everywhere else, the adapter owns the path, so check `req.scope.folderName`.
-- **FolderName conflicts** — `generateUniqueSlug()` appends a numeric suffix to guarantee uniqueness; create, import, duplicate and rename all treat a folder name as taken if SQLite (`projectFolderExists`) or the disk has it, and rename validates the `/^[a-z0-9-]+$/` format.
+- **FolderName conflicts** — `generateUniqueSlug()` appends a numeric suffix to guarantee uniqueness; create, import, duplicate and rename all treat a folder name as taken if SQLite (`projectFolderExists`) or the disk has it, and take a free one by creating its folder (`claimProjectFolder`), so two requests can't share one; rename validates the `/^[a-z0-9-]+$/` format.
 
 ## See also
 

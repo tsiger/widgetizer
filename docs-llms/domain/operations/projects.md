@@ -94,7 +94,7 @@ The server validates the target and changes the active-project pointer. The shel
 
 Groups whose original identifying member no longer exists keep their group label so surviving versions stay related inside the new project. The group label is interpreted within a project, not as permission to access another project.
 
-The copy's folder name is free in the database and on disk, so a copy never lands in a folder left behind by a deletion.
+The copy's folder name is free in the database and on disk, so a copy never lands in a folder left behind by a deletion. The original is read and copied in its content-write section: saves, a rename or a deletion of the original wait until the files are copied, and a duplicate of a project deleted meanwhile is refused (404).
 
 Failure boundary: a duplicate is made whole or not at all. Copying, re-pointing the identities and copying the media library are one operation — a failure in any of them removes the unfinished copy and reports failure, because a copy whose links still name the original project's pages renders as a site that has lost its internal navigation. The original is never touched, and the operation can be retried.
 

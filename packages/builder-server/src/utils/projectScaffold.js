@@ -38,10 +38,15 @@ export async function scaffoldProjectContent({ projectDir, theme, preset }) {
   const pagesDir = path.join(projectDir, "pages");
   const menusDir = path.join(projectDir, "menus");
 
-  await fs.ensureDir(projectDir);
+  try {
+    await fs.ensureDir(projectDir);
 
-  // Ensure seed themes are provisioned (idempotent no-op if already done)
-  await themeController.ensureThemesDirectory();
+    // Ensure seed themes are provisioned (idempotent no-op if already done)
+    await themeController.ensureThemesDirectory();
+  } catch (error) {
+    await fs.remove(projectDir);
+    throw error;
+  }
 
   // Copy theme assets (excluding templates) and capture the installed version
   let themeVersion;

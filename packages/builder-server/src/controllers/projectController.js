@@ -315,6 +315,40 @@ async function discardHalfMadeProject(projectId, projectDir) {
   }
 }
 
+/**
+ * Take a project folder name by creating its folder. Of two requests reaching for one
+ * name only one gets it, which a check that it is free cannot promise: the name can go
+ * between the check and the first file. Whoever claimed a folder may remove it again.
+ * A folder left behind by a deletion that could not remove it counts as taken.
+ *
+ * @param {string} folderName
+ * @returns {Promise<boolean>} false when the name is taken
+ */
+async function claimProjectFolder(folderName) {
+  if (projectRepo.projectFolderExists(folderName)) return false;
+  const projectDir = getProjectDir(folderName);
+  await fs.ensureDir(path.dirname(projectDir));
+  try {
+    await fs.mkdir(projectDir);
+    return true;
+  } catch (error) {
+    if (error.code === "EEXIST") return false;
+    throw error;
+  }
+}
+
+/** Copy a project's folder into a claimed one, which gets its permissions too: the copy sets those only on folders it makes. */
+async function copyIntoClaimedFolder(sourceDir, claimedDir) {
+  await fs.copy(sourceDir, claimedDir);
+  await fs.chmod(claimedDir, (await fs.stat(sourceDir)).mode);
+}
+
+/** The first free name for `seed`, already claimed: its empty folder is the caller's. */
+function claimUniqueProjectFolder(seed) {
+  return generateUniqueSlug(seed, async (slug) => !(await claimProjectFolder(slug)), { fallback: "project" });
+}
+
+/** A free name, and a folder already claimed for it: the caller fills it or removes it. */
 async function resolveProjectIdentity(desiredName, desiredFolder) {
   const existingNames = projectRepo.getAllProjects().map((p) => p.name);
   const collides = existingNames.some((existing) => existing.toLowerCase() === desiredName.toLowerCase());
@@ -323,11 +357,7 @@ async function resolveProjectIdentity(desiredName, desiredFolder) {
     : desiredName;
 
   const folderSeed = desiredFolder && desiredFolder.trim() ? desiredFolder : resolvedName;
-  const resolvedFolder = await generateUniqueSlug(
-    folderSeed,
-    async (slug) => projectRepo.projectFolderExists(slug, null) || (await fs.pathExists(getProjectDir(slug))),
-    { fallback: "project" },
-  );
+  const resolvedFolder = await claimUniqueProjectFolder(folderSeed);
 
   return { name: resolvedName, folder: resolvedFolder };
 }
@@ -473,20 +503,22 @@ export async function createProject(req, res) {
       }
     }
 
+    if (!theme) {
+      throw new Error("Theme is required");
+    }
+
     const { name: resolvedName, folder: folderName } = await resolveProjectIdentity(
       name.trim(),
       providedFolderName,
     );
-
-    if (!theme) {
-      throw new Error("Theme is required");
-    }
 
     // Use the permanent folderName for directory creation, then scaffold the
     // project content (theme copy + templates → pages + link enrichment). The
     // dir-explicit scaffold lives in utils/projectScaffold so other shells can
     // reuse it against a per-user dir.
     const projectDir = getProjectDir(folderName);
+    // It removes the claimed folder itself when it fails. Removing it here again could
+    // remove another project's, created under the freed name in between.
     const themeVersion = await scaffoldProjectContent({ projectDir, theme, preset });
 
     // Seed preset collection ITEM data + starter media (schemas always come from
@@ -604,6 +636,10 @@ export async function setActiveProject(req, res) {
   }
 }
 
+function folderTakenMessage(folderName) {
+  return `A project with folder name "${folderName}" already exists. Please choose a different folder name.`;
+}
+
 /**
  * Updates an existing project's metadata and optionally renames its folder.
  * @param {import('express').Request} req - Express request object with project ID in params and updates in body
@@ -670,7 +706,7 @@ export async function updateProject(req, res) {
     // after every check that can refuse this request. Moving first is what stranded
     // a project whose logo was then rejected: directory renamed, row still naming
     // the old folder.
-    let folderRename = null;
+    let requestedFolderName = null;
     if (updates.folderName && updates.folderName.trim() !== currentFolderName) {
       const newFolderName = updates.folderName.trim();
 
@@ -680,16 +716,12 @@ export async function updateProject(req, res) {
         return res.status(400).json({ error: "Folder Name can only contain lowercase letters, numbers, and hyphens" });
       }
 
-      // Taken in the DB, or on disk: a folder left behind by a deletion that could
-      // not remove it would otherwise receive this project merged into its old
-      // content, and a failed rename's cleanup would delete it.
+      // Checked here to refuse early; the section below takes the name for real.
       if (projectRepo.projectFolderExists(newFolderName, id) || (await fs.pathExists(getProjectDir(newFolderName)))) {
-        return res.status(400).json({
-          error: `A project with folder name "${newFolderName}" already exists. Please choose a different folder name.`,
-        });
+        return res.status(400).json({ error: folderTakenMessage(newFolderName) });
       }
 
-      folderRename = { from: currentFolderName, to: newFolderName };
+      requestedFolderName = newFolderName;
     }
 
     // The logo is a media reference like any other, so the row write and its usage
@@ -700,15 +732,24 @@ export async function updateProject(req, res) {
     // before it: a rejected logo used to leave the directory already moved while the
     // row still named the old one, which strands the project. Everything that can
     // refuse this request now refuses before anything on disk has moved.
-    const { updatedProject, usageStale, languageRefusal, folderLeftBehind } = await withContentWriteLock(id, async () => {
+    const { updatedProject, usageStale, refusal, folderLeftBehind } = await withContentWriteLock(id, async () => {
       // Checked again against the row as it is NOW. Adding a language takes this
       // section and records the code at its end, so the copy loaded before it can
       // still show a single-language site: changing the default then would leave
       // the new code as both the default and an additional language — a row no
       // save, removal or default change can get out of again.
-      const languageCheck = readLanguages(updates, projectRepo.getProjectById(id));
-      if (languageCheck.error) return { languageRefusal: languageCheck.error };
+      const current = projectRepo.getProjectById(id);
+      const languageCheck = readLanguages(updates, current);
+      if (languageCheck.error) return { refusal: languageCheck.error };
       const languageFields = languageCheck.value;
+
+      // The folder as it is now too: a rename that went first has moved it, and
+      // saving the name loaded before would point the project at a folder that is gone.
+      const currentFolderName = current.folderName;
+      const folderRename =
+        requestedFolderName && requestedFolderName !== currentFolderName
+          ? { from: currentFolderName, to: requestedFolderName }
+          : null;
 
       if (siteIdentity !== undefined) {
         // Re-read the row HERE rather than comparing against the copy loaded before
@@ -729,11 +770,11 @@ export async function updateProject(req, res) {
 
       // A folder rename is copy, then repoint the row, then remove the old folder
       // (copy + remove rather than rename, for Windows). Until the row names the
-      // new folder, the old one is the project and the copy is disposable: the
-      // copy's name was checked free on disk above, so removing it can only remove
-      // what this request made. Once the row names the copy, the copy is the
-      // project and must never be removed; an old folder that cannot be fully
-      // removed (a locked file) is reported, like a deletion's leftover.
+      // new folder, the old one is the project and the copy is disposable: this
+      // request created the copy's folder, or it is refused before copying. Once
+      // the row names the copy, the copy is the project and must never be removed;
+      // an old folder that cannot be fully removed (a locked file) is reported,
+      // like a deletion's leftover.
       const oldDir = folderRename ? getProjectDir(folderRename.from) : null;
       const newDir = folderRename ? getProjectDir(folderRename.to) : null;
       const discardCopy = async () => {
@@ -745,8 +786,9 @@ export async function updateProject(req, res) {
       };
 
       if (folderRename) {
+        if (!(await claimProjectFolder(folderRename.to))) return { refusal: folderTakenMessage(folderRename.to) };
         try {
-          await fs.copy(oldDir, newDir);
+          await copyIntoClaimedFolder(oldDir, newDir);
         } catch (copyError) {
           await discardCopy();
           throw new Error(`Failed to rename project directory: ${copyError.message}`, { cause: copyError });
@@ -756,7 +798,7 @@ export async function updateProject(req, res) {
       let saved;
       try {
         saved = projectRepo.updateProject(id, {
-          folderName: updates.folderName || currentFolderName,
+          folderName: folderRename ? folderRename.to : currentFolderName,
           name: updates.name,
           description: updates.description,
           siteTitle: sanitizedSiteTitle,
@@ -800,7 +842,7 @@ export async function updateProject(req, res) {
       }
     });
 
-    if (languageRefusal) return res.status(400).json({ error: languageRefusal });
+    if (refusal) return res.status(400).json({ error: refusal });
 
     res.json({
       ...updatedProject,
@@ -862,45 +904,44 @@ export async function deleteProject(req, res) {
 export async function duplicateProject(req, res) {
   try {
     const originalProjectId = req.params.id;
-    const originalProject = projectRepo.getProjectById(originalProjectId);
 
-    if (!originalProject) {
+    if (!projectRepo.getProjectById(originalProjectId)) {
       return res.status(404).json({ error: "Project not found" });
     }
 
-    const allProjects = projectRepo.getAllProjects();
-    const newName = generateCopyName(originalProject.name, allProjects.map((p) => p.name));
-    // Free on disk as well as in the DB, like create and import: a folder left
-    // behind by a deletion that could not remove it would otherwise receive this
-    // copy merged into its old content, and a failed copy's cleanup would delete it.
-    const newFolderName = await generateUniqueSlug(
-      newName,
-      async (slug) => projectRepo.projectFolderExists(slug, null) || (await fs.pathExists(getProjectDir(slug))),
-      { fallback: "project" },
-    );
+    // Copied in the original's content-write section, so the copy holds no half-made
+    // save, and the original is read there: a rename that went first has moved its
+    // folder, and the old folder name may belong to another project by now.
+    const { newProject, newDir, media } = await withContentWriteLock(originalProjectId, async () => {
+      const originalProject = projectRepo.getProjectById(originalProjectId);
+      const newName = generateCopyName(originalProject.name, projectRepo.getAllProjects().map((p) => p.name));
+      const newFolderName = await claimUniqueProjectFolder(newName);
+      const newDir = getProjectDir(newFolderName);
 
-    // Create the new project metadata
-    const newProject = {
-      ...originalProject,
-      id: randomUUID(),
-      folderName: newFolderName,
-      slug: undefined,
-      name: newName,
-      theme: originalProject.theme,
-      themeVersion: originalProject.themeVersion,
-      receiveThemeUpdates: originalProject.receiveThemeUpdates || false,
-      created: new Date().toISOString(),
-      updated: new Date().toISOString(),
-    };
-
-    // Copy the entire project directory
-    const originalFolderName = originalProject.folderName;
-    const originalDir = getProjectDir(originalFolderName);
-    const newDir = getProjectDir(newFolderName);
+      try {
+        await copyIntoClaimedFolder(getProjectDir(originalProject.folderName), newDir);
+        return {
+          newDir,
+          media: mediaRepo.getMediaFiles(originalProjectId),
+          newProject: {
+            ...originalProject,
+            id: randomUUID(),
+            folderName: newFolderName,
+            slug: undefined,
+            name: newName,
+            receiveThemeUpdates: originalProject.receiveThemeUpdates || false,
+            created: new Date().toISOString(),
+            updated: new Date().toISOString(),
+          },
+        };
+      } catch (copyError) {
+        await discardHalfMadeProject(null, newDir);
+        console.error(`[ProjectController] Duplication failed: ${copyError.message}`);
+        throw new Error("The project could not be duplicated, so no copy was made.", { cause: copyError });
+      }
+    });
 
     try {
-      await fs.copy(originalDir, newDir);
-
       // Not a warning. The copy regenerates every page, item and menu identity
       // and then re-points the links, menus, parents and translation groups that
       // named the old ones; a failure between those two halves leaves a project
@@ -908,44 +949,30 @@ export async function duplicateProject(req, res) {
       // as a site that has lost its internal links. Nothing of the user's is
       // lost by removing a copy that was made seconds ago, so the copy goes and
       // they can try again.
-      await remapDuplicatedProjectUuids(newFolderName);
-    } catch (copyError) {
-      try {
-        await fs.remove(newDir);
-      } catch (cleanupError) {
-        console.warn(
-          `[ProjectController] Failed to clean up new directory after copy failure: ${cleanupError.message}`,
-        );
-      }
-      console.error(`[ProjectController] Duplication failed: ${copyError.message}`);
-      throw new Error("The project could not be duplicated, so no copy was made.", { cause: copyError });
-    }
+      await remapDuplicatedProjectUuids(newProject.folderName);
 
-    // Save new project to DB
-    projectRepo.createProject(newProject);
+      projectRepo.createProject(newProject);
 
-    // Copy media metadata from original project to the duplicate in SQLite. The
-    // library is part of the project: a copy that silently has none would show
-    // an empty Media page beside pages that still display the images.
-    try {
-      const originalMedia = mediaRepo.getMediaFiles(originalProjectId);
-      if (originalMedia.files && originalMedia.files.length > 0) {
+      // The library is part of the project: a copy that silently has none would
+      // show an empty Media page beside pages that still display the images.
+      if (media.files?.length > 0) {
         // Regenerate media file IDs to avoid UNIQUE constraint conflicts
-        for (const file of originalMedia.files) {
-          file.id = randomUUID();
-        }
-        mediaRepo.writeMediaData(newProject.id, originalMedia);
+        for (const file of media.files) file.id = randomUUID();
+        mediaRepo.writeMediaData(newProject.id, media);
       }
-    } catch (mediaError) {
+    } catch (error) {
       await discardHalfMadeProject(newProject.id, newDir);
-      console.error(`[ProjectController] Duplicating the media library failed: ${mediaError.message}`);
-      throw new Error("The project could not be duplicated, so no copy was made.", { cause: mediaError });
+      console.error(`[ProjectController] Duplication failed: ${error.message}`);
+      throw new Error("The project could not be duplicated, so no copy was made.", { cause: error });
     }
 
     await refreshMediaUsageAfterStructuralChange(newProject.id, "project duplication");
 
     res.status(201).json(newProject);
   } catch (error) {
+    if (error?.code === "PROJECT_NOT_FOUND") {
+      return res.status(404).json({ error: "This project was deleted, so no copy was made." });
+    }
     console.error("Error duplicating project:", error);
     res.status(500).json({ error: error.message || "Failed to duplicate project" });
   }
@@ -1546,12 +1573,13 @@ export async function importProject(req, res) {
     const { name: resolvedName, folder: folderName } = await resolveProjectIdentity(importedName);
     const projectDir = getProjectDir(folderName);
 
-    // Create temporary extraction directory
-    const tempDir = path.join(DATA_DIR, "temp", `import-${Date.now()}`);
-    await fs.ensureDir(tempDir);
+    // Temporary extraction directory, this import's own
+    const tempDir = path.join(DATA_DIR, "temp", `import-${randomUUID()}`);
 
     let newProject = null;
     try {
+      await fs.ensureDir(tempDir);
+
       // Extract ZIP to temporary directory. Top-level dot entries are working
       // files (a theme update's `.theme-update-backup`, its staging folder) that
       // a backup never contains — export leaves every one of them out — and a
@@ -1612,9 +1640,6 @@ export async function importProject(req, res) {
       // copied into the new project.
       const contentProblem = await backupContentProblem(tempDir, importedLanguages.languages ?? []);
       if (contentProblem) throw new BackupRefusedError(refusedBackupMessage(contentProblem));
-
-      // Create project directory
-      await fs.ensureDir(projectDir);
 
       // Copy all files from temp directory to project directory (excluding manifest)
       const entries = await fs.readdir(tempDir, { withFileTypes: true });

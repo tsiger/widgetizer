@@ -97,10 +97,11 @@
  *   - language add and remove
  *   - theme update (the whole run, inside serializeThemeUpdates)
  *   - project delete
+ *   - project duplicate, while it copies the original
  *
  * These do NOT participate, and can still write content or a media reference outside
- * the section: link enrichment, and the structural flows (project create, duplicate,
- * import) that rebuild usage wholesale afterwards. Each of them COPIES
+ * the section: link enrichment, and the structural flows (project create, import,
+ * and a duplicate's own new project) that rebuild usage wholesale afterwards. Each of them COPIES
  * content that already exists in the project, so the reference it introduces is
  * normally also held by the source a verification scan reads — but that is a reason
  * to expect no harm, not a proof of exclusion. They are the obvious next extension.
