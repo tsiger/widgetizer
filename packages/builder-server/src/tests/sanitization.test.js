@@ -1673,6 +1673,13 @@ describe("cssVariableValue", () => {
     }
   });
 
+  it("stays fast on a url( with a very long run of spaces", () => {
+    const start = performance.now();
+    assert.equal(cssVariableValue(`url(a${" ".repeat(100_000)}b)`), undefined);
+    assert.equal(cssVariableValue(`url(${" ".repeat(100_000)})`), `url(${" ".repeat(100_000)})`);
+    assert.ok(performance.now() - start < 1000);
+  });
+
   it("tells url( from a longer name that ends in url", () => {
     assert.equal(cssVariableValue("xurl(x') ')"), "xurl(x') ')");
     assert.equal(cssVariableValue("-url(a)"), "-url(a)");

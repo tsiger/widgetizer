@@ -28,6 +28,7 @@ import { pageHref, itemHref, splitHrefFragment } from "./internalHref.js";
 // imported, preset).
 const TAG_RE = /<\/?[a-z](?:"[^"]*"|'[^']*'|[^"'>])*>?/gi;
 const ANCHOR_OPEN_TAG_RE = /^<a[\s/][^]*>$/i;
+const ANCHOR_CLOSE_TAG_RE = /^<\/a[\s/>]/i;
 const ATTR_RE = /[\s/]+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/y;
 
 const PAGE_REF = "data-page-uuid";
@@ -155,9 +156,6 @@ export function resolveRichtextLinksInWidgetData(widgetData, schema, deps) {
   }
 }
 
-const ESCAPE_RE = /[.*+?^${}()|[\]\\]/g;
-const escapeRegExp = (s) => s.replace(ESCAPE_RE, "\\$&");
-
 /**
  * Strip both stable-ref attrs from richtext anchors — used by preset tooling so a demo
  * project's per-project uuids don't ship stale in a preset (they're re-derived from href
@@ -179,24 +177,27 @@ export function stripRichtextLinkRefs(html) {
 
 /**
  * Cleanup (delete): unwrap richtext anchors whose stable ref targets a deleted page/item —
- * strip the `<a>` wrapper but keep the inner text (the "make harmless" path). Anchors can't
- * nest, so a non-greedy inner match is safe.
+ * drop the `<a>` and `</a>` tags but keep what is between them (the "make harmless" path).
+ * Anchors can't nest: another `<a>` closes the one before it, so a `</a>` always belongs
+ * to the last one opened.
  * @param {*} html
  * @param {{ pageUuids?: Set<string>, itemUuids?: Set<string> }} targets
  * @returns {*}
  */
 export function cleanupRichtextLinkRefs(html, { pageUuids, itemUuids } = {}) {
   if (typeof html !== "string" || !html.includes("<a")) return html;
-  let out = html;
-  const unwrap = (attrName, uuidSet) => {
-    for (const uuid of uuidSet) {
-      const re = new RegExp(`<a\\b[^>]*\\b${attrName}=["']${escapeRegExp(uuid)}["'][^>]*>([\\s\\S]*?)</a>`, "gi");
-      out = out.replace(re, (_m, inner) => inner);
+  let unwrapping = false;
+  return html.replace(TAG_RE, (tag) => {
+    if (ANCHOR_OPEN_TAG_RE.test(tag)) {
+      unwrapping = Boolean(pageUuids?.has(attributeOf(tag, PAGE_REF)) || itemUuids?.has(attributeOf(tag, ITEM_REF)));
+      return unwrapping ? "" : tag;
     }
-  };
-  if (pageUuids && pageUuids.size) unwrap("data-page-uuid", pageUuids);
-  if (itemUuids && itemUuids.size) unwrap("data-collection-item-uuid", itemUuids);
-  return out;
+    if (unwrapping && ANCHOR_CLOSE_TAG_RE.test(tag)) {
+      unwrapping = false;
+      return "";
+    }
+    return tag;
+  });
 }
 
 /**

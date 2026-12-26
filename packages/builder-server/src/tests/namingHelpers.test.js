@@ -50,5 +50,20 @@ describe("generateCopyName", () => {
     const existing = ["About", "ABOUT (Copy)"];
     assert.equal(generateCopyName("About", existing), "About (Copy)");
     assert.equal(generateCopyName("About", existing, { caseInsensitive: true }), "About (Copy 2)");
+    assert.equal(generateCopyName("ß", ["ss (Copy)"], { caseInsensitive: true }), "ß (Copy)");
+  });
+
+  it("takes only a whole copy ending off the name", () => {
+    assert.equal(generateCopyName("About \t (Copy 2)", []), "About (Copy)");
+    assert.equal(generateCopyName("About(Copy)", []), "About(Copy) (Copy)");
+    assert.equal(generateCopyName("About (Copy) (Copy)", []), "About (Copy) (Copy)");
+    assert.equal(generateCopyName("About (Copy x)", []), "About (Copy x) (Copy)");
+  });
+
+  it("stays fast on a name with a very long run of spaces", () => {
+    const name = `a${" ".repeat(100_000)}b`;
+    const start = performance.now();
+    assert.equal(generateCopyName(name, [name]), `${name} (Copy)`);
+    assert.ok(performance.now() - start < 1000);
   });
 });

@@ -38,13 +38,17 @@ function readParen(value, index) {
  * the next `)` wherever it is; one holding a backslash may escape its own `)`.
  * The only whitespace is the space: tabs and line breaks are stripped or refused
  * first, and a no-break space (which JavaScript's `\s` would take) is an
- * ordinary character to CSS.
+ * ordinary character to CSS. The spaces around the address are skipped by index:
+ * a pattern for the trailing ones is tried again from every space of a long run.
  */
 function unquotedUrlEnd(value, index) {
   const close = value.indexOf(")", index + 1);
   if (close === -1) return -1;
-  const address = value.slice(index + 1, close).replace(/^ +| +$/g, "");
-  return /["'(\\ ]/.test(address) ? -1 : close;
+  let start = index + 1;
+  let end = close;
+  while (start < end && value[start] === " ") start += 1;
+  while (end > start && value[end - 1] === " ") end -= 1;
+  return /["'(\\ ]/.test(value.slice(start, end)) ? -1 : close;
 }
 
 /**
