@@ -125,12 +125,13 @@ function readLanguages(updates, current = null, { seeded = false } = {}) {
   let languages;
   if (updates.languages !== undefined) {
     if (!Array.isArray(updates.languages)) return { error: "languages must be an array of language codes." };
-    languages = [];
+    const codes = new Set();
     for (const raw of updates.languages) {
       const code = normalizeLanguageCode(raw);
       if (!isValidLanguageCode(code)) return { error: languageRejection(raw) };
-      if (!languages.includes(code)) languages.push(code);
+      codes.add(code);
     }
+    languages = [...codes];
     // Adding or removing a language copies or deletes content, which needs the
     // project's scope — these routes are actor-scoped. Resending the current
     // list is fine, so saving the form never trips on it.

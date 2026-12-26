@@ -20,6 +20,7 @@ import {
 import { languageFoldersIn } from "./contentLanguage.js";
 import { LANGUAGE_CODE_RE } from "@widgetizer/core/languages";
 import { splitHrefFragment } from "@widgetizer/core/internalHref";
+import { contentJson } from "./contentJson.js";
 
 /** The per-tenant collections root, a sibling of pages/ under the project dir. */
 function collectionsDirFor(projectFolderName) {
@@ -105,7 +106,7 @@ async function updatePageWidgets(pagesDir, widgetProcessor) {
 
       if (modified) {
         page.widgets = Object.fromEntries(processedEntries);
-        await fs.outputFile(pagePath, JSON.stringify(page, null, 2));
+        await fs.outputFile(pagePath, contentJson(page));
       }
     }
   }
@@ -138,7 +139,7 @@ async function updateGlobalWidgets(pagesDir, widgetProcessor) {
       const area = JSON.parse(await fs.readFile(areaPath, "utf8"));
       const processed = processAreaWidgets(area, widgetProcessor);
       if (JSON.stringify(processed) !== JSON.stringify(area)) {
-        await fs.outputFile(areaPath, JSON.stringify(processed, null, 2));
+        await fs.outputFile(areaPath, contentJson(processed));
       }
     }
 
@@ -151,7 +152,7 @@ async function updateGlobalWidgets(pagesDir, widgetProcessor) {
       const processed = widgetProcessor(widget);
 
       if (JSON.stringify(processed) !== JSON.stringify(widget)) {
-        await fs.outputFile(widgetPath, JSON.stringify(processed, null, 2));
+        await fs.outputFile(widgetPath, contentJson(processed));
       }
     }
   }
@@ -220,7 +221,7 @@ async function updateCollectionItems(collectionsDir, itemTransformer) {
         const item = JSON.parse(await fs.readFile(itemPath, "utf8"));
         const { item: nextItem, changed } = itemTransformer(item, type, slug);
         if (changed) {
-          await fs.outputFile(itemPath, JSON.stringify(nextItem, null, 2));
+          await fs.outputFile(itemPath, contentJson(nextItem));
           touched.push({ type, slug, item: nextItem });
         }
       } catch (error) {
@@ -374,7 +375,7 @@ async function updatePagesViaStorage(
 
       if (modified) {
         page.widgets = Object.fromEntries(processedEntries);
-        await storage.write(scope, key, JSON.stringify(page, null, 2));
+        await storage.write(scope, key, contentJson(page));
       }
       // Later loop checks see this page's new parent only once it is on disk: a
       // write that failed left the old one, which a later choice must not avoid.
@@ -402,7 +403,7 @@ async function updateGlobalWidgetsViaStorage(storage, scope, widgetProcessor, de
         const area = JSON.parse(buf.toString("utf8"));
         const processed = processAreaWidgets(area, widgetProcessor);
         if (JSON.stringify(processed) !== JSON.stringify(area)) {
-          await storage.write(scope, key, JSON.stringify(processed, null, 2));
+          await storage.write(scope, key, contentJson(processed));
         }
       } catch (error) {
         if (failed) failed.push({ key, reason: error.message });
@@ -416,7 +417,7 @@ async function updateGlobalWidgetsViaStorage(storage, scope, widgetProcessor, de
         const widget = JSON.parse(buf.toString("utf8"));
         const processed = widgetProcessor(widget);
         if (JSON.stringify(processed) !== JSON.stringify(widget)) {
-          await storage.write(scope, key, JSON.stringify(processed, null, 2));
+          await storage.write(scope, key, contentJson(processed));
         }
       } catch (error) {
         if (failed) failed.push({ key, reason: error.message });
@@ -466,7 +467,7 @@ async function updateCollectionItemsViaStorage(storage, scope, itemTransformer, 
         const item = JSON.parse(buf.toString("utf8"));
         const { item: nextItem, changed } = itemTransformer(item, type, slug);
         if (changed) {
-          await storage.write(scope, key, JSON.stringify(nextItem, null, 2));
+          await storage.write(scope, key, contentJson(nextItem));
           touched.push({ type, slug, item: nextItem, lang });
         }
       } catch (error) {
@@ -493,7 +494,7 @@ async function cleanupMenusViaStorage(storage, scope, itemTransformer, defaultLa
       const cleanedItems = processMenuItems(menu.items, itemTransformer);
       if (JSON.stringify(cleanedItems) !== JSON.stringify(menu.items)) {
         menu.items = cleanedItems;
-        await storage.write(scope, key, JSON.stringify(menu, null, 2));
+        await storage.write(scope, key, contentJson(menu));
       }
     } catch (error) {
       if (failed) failed.push({ key, reason: error.message });
@@ -564,7 +565,7 @@ async function updateThemeSettingsFile(themeJsonPath, handlers) {
   if (!(await fs.pathExists(themeJsonPath))) return;
   const themeData = JSON.parse(await fs.readFile(themeJsonPath, "utf8"));
   if (transformThemeSettings(themeData, handlers)) {
-    await fs.outputFile(themeJsonPath, JSON.stringify(themeData, null, 2));
+    await fs.outputFile(themeJsonPath, contentJson(themeData));
   }
 }
 
@@ -576,7 +577,7 @@ async function updateThemeSettingsViaStorage(storage, scope, handlers, failed) {
     if (buf == null) return;
     const themeData = JSON.parse(buf.toString("utf8"));
     if (transformThemeSettings(themeData, handlers)) {
-      await storage.write(scope, key, JSON.stringify(themeData, null, 2));
+      await storage.write(scope, key, contentJson(themeData));
     }
   } catch (error) {
     if (failed) failed.push({ key, reason: error.message });
@@ -799,7 +800,7 @@ export async function enrichNewProjectReferences(pagesDir, menusDir) {
             updated: new Date().toISOString(),
           };
 
-          await fs.outputFile(menuPath, JSON.stringify(enrichedMenu, null, 2));
+          await fs.outputFile(menuPath, contentJson(enrichedMenu));
         } catch (error) {
           console.warn(`[linkEnrichment] Failed to enrich menu ${menuFile}, skipping. Reason: ${error.message}`);
         }
@@ -905,7 +906,7 @@ export async function remapDuplicatedProjectUuids(projectFolderName) {
     oldToNewUuid.set(oldUuid, newUuid);
 
     page.uuid = newUuid;
-    await fs.outputFile(pagePath, JSON.stringify(page, null, 2));
+    await fs.outputFile(pagePath, contentJson(page));
   }
 
   // Step 2: Regenerate menu UUIDs and update menu item pageUuids
@@ -941,7 +942,7 @@ export async function remapDuplicatedProjectUuids(projectFolderName) {
         return item;
       });
 
-      await fs.outputFile(menuPath, JSON.stringify(menu, null, 2));
+      await fs.outputFile(menuPath, contentJson(menu));
     }
   }
 
@@ -965,7 +966,7 @@ export async function remapDuplicatedProjectUuids(projectFolderName) {
     if (page.translationGroupId) {
       page.translationGroupId = oldToNewUuid.get(page.translationGroupId) ?? page.translationGroupId;
     }
-    await fs.outputFile(pagePath, JSON.stringify(page, null, 2));
+    await fs.outputFile(pagePath, contentJson(page));
   }
 
   // Step 4: Remap widget references in pages and global widgets
@@ -1234,7 +1235,7 @@ export async function remapCollectionItemMenuRefs(projectFolderName, oldToNewIte
 
     if (JSON.stringify(remapped) !== JSON.stringify(menu.items)) {
       menu.items = remapped;
-      await fs.outputFile(menuPath, JSON.stringify(menu, null, 2));
+      await fs.outputFile(menuPath, contentJson(menu));
     }
   }
 }
@@ -1370,7 +1371,7 @@ export async function enrichSeededRichtextLinksFromDir({ projectDir }) {
         const menu = JSON.parse(await fs.readFile(menuPath, "utf8"));
         const items = processMenuItems(menu.items, (item) => stampMenuItemReference(item, maps));
         if (JSON.stringify(items) !== JSON.stringify(menu.items)) {
-          await fs.outputFile(menuPath, JSON.stringify({ ...menu, items }, null, 2));
+          await fs.outputFile(menuPath, contentJson({ ...menu, items }));
         }
       } catch (error) {
         console.warn(`[linkEnrichment] Failed to enrich menu ${menuFile}, skipping. Reason: ${error.message}`);

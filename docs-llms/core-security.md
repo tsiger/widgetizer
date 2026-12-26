@@ -91,6 +91,10 @@ JSON body parsing is applied **per-router**, not globally, so the page-content s
 - `standardJsonParser` — `express.json({ limit: "2mb" })`, the default for most routers
 - `editorJsonParser` — `express.json({ limit: "10mb" })`, applied to the page-content save route (`routes/pages.js`) and the collections router (`routes/collections.js`)
 
+Both refuse a body nested more than 100 levels deep with a `400` (`DATA_TOO_NESTED`): code that walks content calls itself once per level, and an indented file grows with every level. For the same reason `utils/contentJson.js`, which writes the content files, leaves out the indentation when a file would pass 1 MB.
+
+A list in a body is checked as a whole (`segmentsToDelete`, `slugsToDelete` and `slugList` in `middleware/slugValidators.js`), never with express-validator's `field.*`, which compares every entry with all the others. One request may delete at most 10,000 pages or collection items.
+
 This bounds request body size to mitigate memory-exhaustion DoS while leaving headroom for large page/collection documents.
 
 ### 7. Global Error Handling

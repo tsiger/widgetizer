@@ -14,6 +14,7 @@ import { readMediaFile } from "./mediaService.js";
 import * as mediaRepo from "../db/repositories/mediaRepository.js";
 import * as projectRepo from "../db/repositories/projectRepository.js";
 import { getProjectFolderName } from "../utils/projectHelpers.js";
+import { contentJson } from "../utils/contentJson.js";
 
 const THEME_SETTINGS_USAGE_ID = "global:theme-settings";
 
@@ -602,7 +603,7 @@ export async function refreshAllMediaUsageFromDir({ projectId, projectDir }) {
       // disk, say) then leaves the content file untouched instead of truncating it.
       const tempPath = `${filePath}.${randomUUID()}.tmp`;
       try {
-        await fs.writeFile(tempPath, JSON.stringify({ ...data, uuid }, null, 2));
+        await fs.writeFile(tempPath, contentJson({ ...data, uuid }));
         await fs.rename(tempPath, filePath);
         return uuid;
       } catch (error) {

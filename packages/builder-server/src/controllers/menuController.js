@@ -12,6 +12,7 @@ import {
 } from "../services/contentCoordination.js";
 import { cleanupDeletedMenuReferences, referenceCleanupWarnings } from "../utils/linkEnrichment.js";
 import { handleProjectResolutionError } from "../utils/projectErrors.js";
+import { contentJson } from "../utils/contentJson.js";
 
 async function listMenuIds(storage, scope, lang) {
   const files = await storage.list(scope, menusDir(lang));
@@ -20,7 +21,7 @@ async function listMenuIds(storage, scope, lang) {
 
 /** The bare write. Only the uuid backfill below uses it — see writeMenu. */
 const writeMenuRaw = (storage, scope, menu, lang) =>
-  storage.write(scope, menuKey(menu.id, lang), JSON.stringify(withoutLanguage(menu), null, 2));
+  storage.write(scope, menuKey(menu.id, lang), contentJson(withoutLanguage(menu)));
 
 /**
  * A menu lives in its language's folder, so removing that language deletes it. A

@@ -10,6 +10,7 @@ import {
   assertLanguageStillEnabled,
 } from "../services/contentCoordination.js";
 import { listAreas, readArea, readDeclaredAreas, areaSaveProblem } from "../services/sharedAreaService.js";
+import { contentJson } from "../utils/contentJson.js";
 
 function sendError(res, error, fallback) {
   if (error?.code === "LANGUAGE_REMOVED") {
@@ -91,7 +92,7 @@ export async function saveSharedArea(req, res) {
         nextPaths: extractMediaPathsFromArea(area),
       });
 
-      await storage.write(scope, areaKey(id, lang), JSON.stringify(area, null, 2));
+      await storage.write(scope, areaKey(id, lang), contentJson(area));
 
       try {
         await updateAreaMediaUsage(scope.projectId, id, area, lang);

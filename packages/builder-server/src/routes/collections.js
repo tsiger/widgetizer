@@ -5,7 +5,7 @@ import * as collectionController from "../controllers/collectionController.js";
 import { resolveActiveProject } from "../middleware/resolveActiveProject.js";
 import { validateRequest } from "../middleware/validateRequest.js";
 import { editorJsonParser } from "../middleware/jsonParser.js";
-import { slugParam, slugBody } from "../middleware/slugValidators.js";
+import { slugParam, slugList, slugsToDelete } from "../middleware/slugValidators.js";
 
 const router = express.Router();
 router.use(editorJsonParser);
@@ -52,8 +52,9 @@ router.delete(
 );
 router.post(
   "/:collectionType/bulk-delete",
-  [slugParam("collectionType"), body("itemSlugs").isArray({ min: 1 }), slugBody("itemSlugs.*")],
+  [slugParam("collectionType")],
   validateRequest,
+  slugsToDelete("itemSlugs"),
   collectionController.bulkDeleteItems,
 );
 router.post(
@@ -80,8 +81,9 @@ router.post(
 );
 router.post(
   "/:collectionType/reorder",
-  [slugParam("collectionType"), body("order").isArray(), slugBody("order.*")],
+  [slugParam("collectionType")],
   validateRequest,
+  slugList("order"),
   collectionController.reorderItems,
 );
 

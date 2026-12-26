@@ -28,6 +28,7 @@ import {
   serializeTranslationOps,
 } from "../services/translationService.js";
 import { handleProjectResolutionError } from "../utils/projectErrors.js";
+import { contentJson } from "../utils/contentJson.js";
 
 // `index` and `home` both publish as the language's index.html, so a language
 // may hold only one of them. `ownSlug` is the page being renamed, which does not
@@ -270,7 +271,7 @@ async function persistPageInSection({ scope, storage, pageId, pageData, previous
       nextPaths: extractMediaPathsFromPage(pageData),
     });
 
-    await storage.write(scope, pageKey(pageId, lang), JSON.stringify(withoutLanguage(pageData), null, 2));
+    await storage.write(scope, pageKey(pageId, lang), contentJson(withoutLanguage(pageData)));
 
     if (previousPageId && previousPageId !== pageId) {
       try {
@@ -1026,7 +1027,7 @@ async function clearListingAnchorsElsewhere({ scope, storage, keepPageId, widget
     }
 
     if (modified) {
-      await storage.write(scope, pageKey(pageId, lang), JSON.stringify(page, null, 2));
+      await storage.write(scope, pageKey(pageId, lang), contentJson(page));
       cleared.push(page.name || pageId);
     }
   }

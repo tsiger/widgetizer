@@ -43,6 +43,7 @@ import { LANGUAGE_CODE_RE, DEFAULT_LANGUAGE } from "@widgetizer/core/languages";
 import { AREA_ID_RE } from "@widgetizer/core/sharedAreas";
 import { isRenderedWidget, renderedWidgetOrder, uniqueBlockOrder, uniqueWidgetOrder } from "@widgetizer/core/widgetOrder";
 import { injectThemeReads } from "../utils/themeReads.js";
+import { contentJson } from "../utils/contentJson.js";
 
 // An output path as the content-address helpers build it (`el/news/page/2.html`):
 // lower-case segments, no `..`, safe inside an attribute.
@@ -791,7 +792,7 @@ export async function saveGlobalWidget(req, res) {
       });
 
       // Save the widget — storage.write creates parent directories as needed.
-      await storage.write(scope, globalKey(type, lang), JSON.stringify(withoutLanguage(widgetData), null, 2));
+      await storage.write(scope, globalKey(type, lang), contentJson(withoutLanguage(widgetData)));
 
       // Update media usage
       try {

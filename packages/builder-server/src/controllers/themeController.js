@@ -30,6 +30,7 @@ import { withContentWriteLock, assertIntroducedMediaExists } from "../services/c
 import { mergeThemeSettingChanges, readThemeSettingChanges } from "../services/themeSettingChanges.js";
 import { validateThemeCollectionSchemas } from "../services/collectionService.js";
 import { readAppSettingsFile } from "./appSettingsController.js";
+import { contentJson } from "../utils/contentJson.js";
 
 const CORE_WIDGET_LOCALES_DIR = path.join(CORE_WIDGETS_DIR, "locales");
 const THEME_SOURCE_CACHE_TTL_MS = 5000;
@@ -1891,7 +1892,7 @@ export async function saveProjectThemeSettingChanges(req, res) {
         previousPaths: extractMediaPathsFromThemeSettings(current),
         nextPaths: extractMediaPathsFromThemeSettings(theme),
       });
-      await storage.write(scope, "theme.json", JSON.stringify(theme, null, 2));
+      await storage.write(scope, "theme.json", contentJson(theme));
 
       // The settings ARE saved; this says only that the derived image-usage rows are behind.
       try {

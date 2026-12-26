@@ -960,7 +960,8 @@ export async function bulkDeleteProjectMedia(req, res) {
     // scan and the deletes it authorises.
     const outcome = await withContentWriteLock(projectId, async () => {
       const mediaData = mediaRepo.getMediaFiles(projectId);
-      const requested = mediaData.files.filter((file) => fileIds.includes(file.id));
+      const requestedIds = new Set(fileIds);
+      const requested = mediaData.files.filter((file) => requestedIds.has(file.id));
       if (requested.length === 0) return { noneFound: true };
 
       const check = await verifyFileUnused({
