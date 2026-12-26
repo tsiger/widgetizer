@@ -1,4 +1,4 @@
-import { Liquid } from "liquidjs";
+import { Context, Liquid } from "liquidjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveInside } from "./safePath.js";
@@ -28,6 +28,7 @@ import {
   registerSiteStringFilter,
   resolveSiteString,
 } from "@widgetizer/core";
+import { countBlocks, MAX_BLOCKS_PER_WIDGET } from "@widgetizer/core/blockLimits";
 import { escapeHtml } from "@widgetizer/core/escapeHtml";
 import { renderedWidgetOrder, uniqueWidgetOrder } from "@widgetizer/core/widgetOrder";
 import { resolveRichtextMediaInWidgetData, createPublishedImageNamer } from "@widgetizer/core/richtextMedia";
@@ -160,6 +161,7 @@ function getOrCreateEngine(projectDir, projectId, themeSnippetsDir, coreSnippets
     cache: process.env.NODE_ENV === "production",
     root: [themeSnippetsDir, coreSnippetsDir],
     partials: [themeSnippetsDir, coreSnippetsDir],
+    parseLimit: TEMPLATE_LIMIT,
   });
 
   engineCache.set(projectDir, { projectId, engine });
@@ -180,6 +182,54 @@ export function forgetProjectRenderCaches(projectDir) {
   iconGenerations.set(projectDir, (iconGenerations.get(projectDir) || 0) + 1);
   for (const [projectId, entry] of global.iconsCache || []) {
     if (entry.projectDir === projectDir) global.iconsCache.delete(projectId);
+  }
+}
+
+/**
+ * How long one widget, layout or item template may take. Rendering is
+ * synchronous, so nothing else is answered meanwhile. A real widget takes well
+ * under a tenth of this, even on a busy computer.
+ */
+const RENDER_LIMIT_MS = 3000;
+
+/**
+ * Adds up the time a template spends working. LiquidJS checks its limit before
+ * every step and its own is a deadline on the clock, which would also count
+ * waiting for a snippet file or a collection's items while other requests run.
+ * Steps take well under a millisecond, so a long gap is mostly such a wait and
+ * counts for little.
+ */
+class WorkLimit {
+  #last = performance.now();
+  #worked = 0;
+
+  check(now) {
+    this.#worked += Math.min(now - this.#last, 100);
+    this.#last = now;
+    if (this.#worked > RENDER_LIMIT_MS) throw new Error("template render limit exceeded");
+  }
+}
+
+/**
+ * The longest template or snippet file, in characters. Parsing one happens
+ * before the time limit applies, and takes seconds for a file a few times this
+ * size. The longest in a real theme is about 23,000.
+ */
+const TEMPLATE_LIMIT = 200_000;
+
+/** Render one template of a page, with a plain message when it is past a limit. */
+async function renderTemplate(engine, template, renderContext) {
+  try {
+    const templates = engine.parse(template);
+    const limits = { liquid: engine, renderLimit: new WorkLimit() };
+    const context = new Context(renderContext, engine.options, { globals: renderContext.globals }, limits);
+    return await engine.render(templates, context);
+  } catch (error) {
+    if (/parse length limit exceeded/.test(error?.message ?? "")) {
+      throw new Error("This template is longer than 200,000 characters, the most the app renders.", { cause: error });
+    }
+    if (!/template render limit exceeded/.test(error?.message ?? "")) throw error;
+    throw new Error(`This took longer than ${RENDER_LIMIT_MS / 1000} seconds to render, so it was stopped.`, { cause: error });
   }
 }
 
@@ -1517,9 +1567,11 @@ async function renderWidget(
     const { type, settings = {}, blocks = {} } = widgetData;
     // Each block once, as for widgets: templates loop this order, so a repeated
     // id would render the same block again.
-    const blocksOrder = Array.isArray(widgetData.blocksOrder)
-      ? uniqueWidgetOrder(widgetData.blocksOrder)
-      : (widgetData.blocksOrder ?? []);
+    const blocksOrder = Array.isArray(widgetData.blocksOrder) ? uniqueWidgetOrder(widgetData.blocksOrder) : [];
+    const blockCount = countBlocks({ blocks, blocksOrder });
+    if (blockCount > MAX_BLOCKS_PER_WIDGET) {
+      throw new Error(`This widget has ${blockCount} blocks. A widget can have up to ${MAX_BLOCKS_PER_WIDGET}.`);
+    }
     const projectDir = deps.projectDir;
 
     // Determine if this is a core widget (prefixed with "core-")
@@ -1823,9 +1875,7 @@ async function renderWidget(
     const outerThemeReads = sharedGlobals?.currentThemeReads;
     if (themeReads) sharedGlobals.currentThemeReads = themeReads;
     try {
-      const html = await engine.parseAndRender(templateForRender, renderContext, {
-        globals: renderContext.globals,
-      });
+      const html = await renderTemplate(engine, templateForRender, renderContext);
       if (themeReads) {
         sharedGlobals.themeReads.widgets ||= {};
         sharedGlobals.themeReads.widgets[widgetId] = [...themeReads];
@@ -1943,9 +1993,7 @@ async function renderPageLayout(
     const outerThemeReads = sharedGlobals?.currentThemeReads;
     if (themeReads) sharedGlobals.currentThemeReads = themeReads;
     try {
-      const renderedHtml = await engine.parseAndRender(layoutTemplate, renderContext, {
-        globals: renderContext.globals,
-      });
+      const renderedHtml = await renderTemplate(engine, layoutTemplate, renderContext);
       if (themeReads) sharedGlobals.themeReads.layout = [...themeReads];
       return renderedHtml;
     } finally {
@@ -2145,9 +2193,7 @@ async function renderCollectionItemPage(
   };
   let mainContentHtml;
   try {
-    mainContentHtml = await engine.parseAndRender(template, itemRenderContext, {
-      globals: itemRenderContext.globals,
-    });
+    mainContentHtml = await renderTemplate(engine, template, itemRenderContext);
   } catch (error) {
     // A site build records it like a failed widget; anyone else gets the throw as before.
     if (!Array.isArray(sharedGlobals?.renderErrors)) throw error;

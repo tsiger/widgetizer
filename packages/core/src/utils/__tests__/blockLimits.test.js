@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { hasReachedMaxBlocks } from "../blockLimits";
+import { effectiveMaxBlocks, hasReachedMaxBlocks } from "../blockLimits";
 
 describe("hasReachedMaxBlocks", () => {
   it("returns false when maxBlocks is not set", () => {
@@ -72,5 +72,24 @@ describe("hasReachedMaxBlocks", () => {
 
   it("returns false with maxBlocks of 1 and empty blocksOrder", () => {
     expect(hasReachedMaxBlocks({ blocksOrder: [] }, { maxBlocks: 1 })).toBe(false);
+  });
+
+  it("counts blocks missing from the order towards the 500, as the renderer does", () => {
+    const ids = Array.from({ length: 500 }, (_, i) => `b${i}`);
+    const widget = { blocksOrder: ids.slice(1), blocks: Object.fromEntries(ids.map((id) => [id, {}])) };
+    expect(hasReachedMaxBlocks(widget, {})).toBe(true);
+    expect(hasReachedMaxBlocks({ ...widget, blocksOrder: ["b0"] }, { maxBlocks: 2 })).toBe(true);
+  });
+
+  it("gives the limit to show: the schema's own, or 500 without one or above it", () => {
+    expect([{ maxBlocks: 5 }, {}, undefined, { maxBlocks: 0 }, { maxBlocks: 9999 }].map(effectiveMaxBlocks)).toEqual([5, 500, 500, 500, 500]);
+  });
+
+  it("stops at 500 blocks whatever the schema says, as the renderer does", () => {
+    const widgetWith = (count) => ({ blocksOrder: Array.from({ length: count }, (_, i) => `b${i}`) });
+    for (const schema of [undefined, {}, { maxBlocks: 0 }, { maxBlocks: 9999 }]) {
+      expect(hasReachedMaxBlocks(widgetWith(499), schema)).toBe(false);
+      expect(hasReachedMaxBlocks(widgetWith(500), schema)).toBe(true);
+    }
   });
 });

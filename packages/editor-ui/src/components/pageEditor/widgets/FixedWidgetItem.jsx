@@ -7,6 +7,7 @@ import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import SortableBlockItem from "../blocks/SortableBlockItem";
 import BlockInsertionZone from "../blocks/BlockInsertionZone";
 import { hasReachedMaxBlocks } from "../../../stores/widgetStore";
+import BlockCounter from "../blocks/BlockCounter";
 
 export default function FixedWidgetItem({
   widgetId,
@@ -167,13 +168,7 @@ export default function FixedWidgetItem({
               </div>
             )}
 
-            {widgetSchema.maxBlocks > 0 && blockOrder.length > 0 && (
-              <div className="text-center pt-1">
-                <span className={`text-xs ${atMaxBlocks ? "text-amber-600" : "text-slate-400"}`}>
-                  {blockOrder.length}/{widgetSchema.maxBlocks}
-                </span>
-              </div>
-            )}
+            <BlockCounter count={blockOrder.length} widgetSchema={widgetSchema} atMaxBlocks={atMaxBlocks} />
           </div>
         </div>
       )}
