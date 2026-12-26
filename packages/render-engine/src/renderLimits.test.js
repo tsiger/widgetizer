@@ -282,3 +282,34 @@ describe("a template file that is too large", () => {
     expect(await render(200_001)).toEqual(["This template is longer than 200,000 characters, the most the app renders."]);
   });
 });
+
+describe("the error a widget shows in its place", () => {
+  it("says what is wrong and where in the template, and leaves the technical lines to the log", async () => {
+    writeFileSync(path.join(projectDir, "widgets/list/widget.liquid"), "<b>Prices</b>\n{% if widget.settings.title %}Hello");
+    const deps = makeDeps();
+    const html = await renderWidget(deps, "w", listWith(1), {}, "preview", globals(deps), 1);
+    expect(html).toContain("widget-error");
+    expect(html).toContain("not closed, line:2");
+    expect(html).toContain("&gt;&gt; 2| {% if widget.settings.title %}Hello");
+    expect(html).not.toMatch(/\bat .*renderEngine\.js/);
+    expect(html).not.toContain("file://");
+    const logged = console.error.mock.calls.flat().find((value) => value instanceof Error);
+    expect(logged.stack).toContain("renderEngine.js");
+  });
+
+  it("names a missing snippet without the server folder it was looked for in", async () => {
+    writeFileSync(path.join(projectDir, "widgets/list/widget.liquid"), "{% render 'badge' %}");
+    const deps = makeDeps();
+    const html = await renderWidget(deps, "w", listWith(1), {}, "preview", globals(deps), 1);
+    expect(html).toContain("&quot;badge&quot; in &quot;project/snippets");
+    expect(html).not.toContain(root);
+  });
+
+  it("does the same for the layout", async () => {
+    writeFileSync(path.join(projectDir, "layout.liquid"), "{% render 'badge' %}");
+    const deps = makeDeps();
+    const html = await renderPageLayout(deps, { mainContent: "" }, { slug: "index" }, {}, "preview", globals(deps));
+    expect(html).toContain("&quot;badge&quot; in &quot;project/snippets");
+    expect(html).not.toContain(root);
+  });
+});

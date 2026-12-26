@@ -418,6 +418,12 @@ describe("a project whose theme settings file is missing or unreadable has no pr
     assert.equal(token._status, 500);
     assert.equal(token._json.code, "THEME_SETTINGS_UNREADABLE");
 
+    const page = mockRes();
+    await generatePreview(mockReq({ pageData: PAGE, themeSettings: draft, previewMode: "editor" }), page);
+    assert.equal(page._status, 500);
+    assert.match(page._sent, /Preview Error/);
+    assert.doesNotMatch(page._sent, /\.js:/);
+
     const widget = mockRes();
     await renderSingleWidget(mockReq({ widgetId: "w1", widget: PAGE.widgets.w1, themeSettings: draft, page: PAGE }), widget);
     assert.equal(widget._status, 500);

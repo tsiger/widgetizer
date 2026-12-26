@@ -278,6 +278,19 @@ async function renderTemplate(engine, template, renderContext) {
   }
 }
 
+/**
+ * What an error box in the page says: the message and, for a template error, the
+ * lines of the template around it. The stack goes to the log only, and folders
+ * keep just their name: the reader is the site's owner, or a theme's author.
+ */
+function errorText(deps, error) {
+  let text = [error.message, error.context].filter(Boolean).join("\n");
+  for (const dir of [deps.projectDir, deps.coreWidgetsDir, deps.coreSnippetsDir]) {
+    if (dir) text = text.replaceAll(dir, path.basename(dir));
+  }
+  return escapeHtml(text);
+}
+
 // Authoring tools share the runtime dialect, with optional stricter diagnostics.
 export function createLiquidEngine(options = {}) {
   const engine = new Liquid({ extname: ".liquid", outputEscape: "escape", ...options });
@@ -1942,9 +1955,7 @@ async function renderWidget(
       <p><strong>Error rendering widget!</strong></p>
       <p>Type: ${safeType}</p>
       <p>ID: ${escapeHtml(widgetId)}</p>
-      <pre style="white-space: pre-wrap; word-wrap: break-word; background-color: #fdd; padding: 5px; border: 1px solid red;">${escapeHtml(
-        error.message,
-      )}\n${escapeHtml(error.stack)}</pre>
+      <pre style="white-space: pre-wrap; word-wrap: break-word; background-color: #fdd; padding: 5px; border: 1px solid red;">${errorText(deps, error)}</pre>
     </div>`;
   }
 }
@@ -2047,7 +2058,7 @@ async function renderPageLayout(
   } catch (error) {
     console.error(`Error rendering page layout for project ${deps.projectId}:`, error);
     recordRenderError(sharedGlobals, { kind: "layout", message: error.message });
-    return `<html><body><h1>Error rendering page</h1><pre>${escapeHtml(error.message)}</pre></body></html>`;
+    return `<html><body><h1>Error rendering page</h1><pre>${errorText(deps, error)}</pre></body></html>`;
   }
 }
 

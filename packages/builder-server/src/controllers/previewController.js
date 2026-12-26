@@ -364,7 +364,7 @@ export async function generatePreview(req, res) {
     if (error.status === 404 || isProjectResolutionError(error)) {
       return res.status(404).send(`<html><body><h1>Preview Error</h1><pre>${error.message}</pre></body></html>`);
     }
-    res.status(500).send(`<html><body><h1>Preview Error</h1><pre>${error.message}\n${error.stack}</pre></body></html>`);
+    res.status(500).send(`<html><body><h1>Preview Error</h1><pre>${error.message}</pre></body></html>`);
   }
 }
 
