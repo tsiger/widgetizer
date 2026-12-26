@@ -116,7 +116,7 @@ async function themeSettingsForPreview(req) {
       code: "THEME_SETTINGS_UNREADABLE",
     });
   }
-  return previewThemeSettings(stored, req.body?.themeSettings);
+  return await previewThemeSettings(stored, req.body?.themeSettings);
 }
 
 async function itemPagePrefixes(collectionDeps) {

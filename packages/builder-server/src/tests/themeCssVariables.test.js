@@ -327,40 +327,65 @@ describe("a preview takes its settings' structure from the stored theme", () => 
 });
 
 describe("previewThemeSettings", () => {
-  it("finds a setting a theme update moved to another group", () => {
+  it("finds a setting a theme update moved to another group", async () => {
     const stored = makeTheme();
     stored.settings.global.brand = [stored.settings.global.colors.shift()];
     const draft = themeWith({ "colors.accent": "#0000ff" });
 
-    const theme = previewThemeSettings(stored, draft);
+    const theme = await previewThemeSettings(stored, draft);
 
     assert.equal(setting(theme, "brand", "accent").value, "#0000ff");
     assert.equal(theme.settings.global.colors.some((item) => item.id === "accent"), false);
   });
 
-  it("keeps a value equal to the stored one as stored, even one today's checks would reset", () => {
+  it("keeps a value equal to the stored one as stored, even one today's checks would reset", async () => {
     const oldFont = { stack: '"Retired Font", serif', weight: 400 };
     const stored = themeWith({ "typography.heading_font": oldFont });
 
-    const theme = previewThemeSettings(stored, themeWith({ "typography.heading_font": oldFont }));
+    const theme = await previewThemeSettings(stored, themeWith({ "typography.heading_font": oldFont }));
 
     assert.deepEqual(setting(theme, "typography", "heading_font").value, oldFont);
   });
 
-  it("keeps a value equal to the theme's own default, which is never checked", () => {
+  it("keeps a value equal to the theme's own default, which is never checked", async () => {
     const stored = makeTheme();
     setting(stored, "typography", "heading_font").default = { stack: '"Theme Own Font", serif', weight: 400 };
 
-    const theme = previewThemeSettings(stored, themeWith({ "typography.heading_font": { stack: '"Theme Own Font", serif', weight: 400 } }));
+    const theme = await previewThemeSettings(stored, themeWith({ "typography.heading_font": { stack: '"Theme Own Font", serif', weight: 400 } }));
 
     assert.deepEqual(setting(theme, "typography", "heading_font").value, { stack: '"Theme Own Font", serif', weight: 400 });
   });
 
-  it("does not change the stored theme it was given", () => {
+  it("does not change the stored theme it was given", async () => {
     const stored = makeTheme();
     const before = JSON.stringify(stored);
-    previewThemeSettings(stored, themeWith({ "colors.accent": "#0000ff" }));
+    await previewThemeSettings(stored, themeWith({ "colors.accent": "#0000ff" }));
     assert.equal(JSON.stringify(stored), before);
+  });
+
+  it("stays fast on a theme and a draft with a huge number of settings", async () => {
+    const texts = (value) => Array.from({ length: 20_000 }, (_, i) => ({ id: `s${i}`, type: "text", value }));
+    const start = performance.now();
+    const theme = await previewThemeSettings({ settings: { global: { a: texts("old") } } }, { settings: { global: { b: texts("new") } } });
+    assert.ok(performance.now() - start < 1000);
+    assert.equal(theme.settings.global.a[19_999].value, "new");
+  });
+
+  it("lets other requests in between large rich texts", async () => {
+    const texts = (value) => Array.from({ length: 6 }, (_, i) => ({ id: `text_${i}`, type: "richtext", ...(value && { value }) }));
+    const body = `<p>${"word ".repeat(12_000)}</p>`;
+    let turns = 0;
+    let running = true;
+    const count = () => {
+      if (!running) return;
+      turns += 1;
+      setImmediate(count);
+    };
+    setImmediate(count);
+    const theme = await previewThemeSettings({ settings: { global: { texts: texts() } } }, { settings: { global: { texts: texts(body) } } });
+    running = false;
+    assert.equal(setting(theme, "texts", "text_5").value, body);
+    assert.ok(turns >= 3, `the event loop turned ${turns} times`);
   });
 });
 

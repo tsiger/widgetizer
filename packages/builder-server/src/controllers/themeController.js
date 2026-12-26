@@ -1880,7 +1880,7 @@ export async function saveProjectThemeSettingChanges(req, res) {
       const current = JSON.parse(buf.toString("utf8"));
       if (changes.length === 0) return { theme: current, warnings: [] };
 
-      const { theme, warnings, conflicts } = mergeThemeSettingChanges(current, changes);
+      const { theme, warnings, conflicts } = await mergeThemeSettingChanges(current, changes);
       if (conflicts.length > 0) return { conflicts };
 
       // A favicon picked from the library just before it was deleted must not be

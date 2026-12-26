@@ -34,6 +34,7 @@ const { getProjectDir, getProjectThemeJsonPath } = await import("../config.js");
 const projectRepo = await import("../db/repositories/projectRepository.js");
 const { saveProjectThemeSettingChanges } = await import("../controllers/themeController.js");
 const { mergeThemeSettingChanges, readThemeSettingChanges } = await import("../services/themeSettingChanges.js");
+const { deleteProjectById } = await import("../services/projectService.js");
 const { recordDeletedMediaPaths, clearDeletedMediaPaths } = await import("../services/contentCoordination.js");
 const { closeDb } = await import("../db/index.js");
 const { LocalStorageAdapter } = await import("@widgetizer/adapters-local");
@@ -91,13 +92,17 @@ const writeTheme = (theme) => fs.outputJson(themePath(), theme, { spaces: 2 });
 const readTheme = () => fs.readJson(themePath());
 const item = (theme, id) => Object.values(theme.settings.global).flat().find((s) => s.id === id);
 
-before(async () => {
-  await fs.ensureDir(TEST_THEMES_DIR);
+async function createProject() {
   await projectRepo.writeProjectsData({
     projects: [{ id: PROJECT_ID, folderName: FOLDER, name: "Theme changes", theme: "arch", created: new Date().toISOString() }],
     activeProjectId: PROJECT_ID,
   });
   await fs.ensureDir(getProjectDir(FOLDER, "local"));
+}
+
+before(async () => {
+  await fs.ensureDir(TEST_THEMES_DIR);
+  await createProject();
 });
 
 after(async () => {
@@ -112,9 +117,24 @@ beforeEach(async () => {
   await writeTheme(OLD_THEME);
 });
 
+/** Run `work`, counting the turns the event loop gets meanwhile. */
+async function countTurns(work) {
+  let turns = 0;
+  let running = true;
+  const count = () => {
+    if (!running) return;
+    turns += 1;
+    setImmediate(count);
+  };
+  setImmediate(count);
+  const result = await work();
+  running = false;
+  return { result, turns };
+}
+
 describe("mergeThemeSettingChanges", () => {
-  it("applies a change whose setting still holds its starting value", () => {
-    const { theme, warnings, conflicts } = mergeThemeSettingChanges(OLD_THEME, [
+  it("applies a change whose setting still holds its starting value", async () => {
+    const { theme, warnings, conflicts } = await mergeThemeSettingChanges(OLD_THEME, [
       { group: "colors", id: "accent", baseValue: "#ff0000", value: "#0000ff" },
     ]);
     assert.deepEqual(conflicts, []);
@@ -123,26 +143,26 @@ describe("mergeThemeSettingChanges", () => {
     assert.equal(item(OLD_THEME, "accent").value, "#ff0000", "the input is not mutated");
   });
 
-  it("reports a conflict when the setting was changed elsewhere", () => {
-    const { conflicts } = mergeThemeSettingChanges(OLD_THEME, [
+  it("reports a conflict when the setting was changed elsewhere", async () => {
+    const { conflicts } = await mergeThemeSettingChanges(OLD_THEME, [
       { group: "colors", id: "accent", baseValue: "#00ff00", value: "#0000ff" },
     ]);
     assert.deepEqual(conflicts, ["accent"]);
   });
 
-  it("is not a conflict when the setting was changed elsewhere to the same value", () => {
-    const { theme, conflicts } = mergeThemeSettingChanges(OLD_THEME, [
+  it("is not a conflict when the setting was changed elsewhere to the same value", async () => {
+    const { theme, conflicts } = await mergeThemeSettingChanges(OLD_THEME, [
       { group: "colors", id: "accent", baseValue: "#00ff00", value: "#ff0000" },
     ]);
     assert.deepEqual(conflicts, []);
     assert.equal(item(theme, "accent").value, "#ff0000");
   });
 
-  it("removes the value for a change back to the default, without sanitizing one in", () => {
+  it("removes the value for a change back to the default, without sanitizing one in", async () => {
     const withValues = JSON.parse(JSON.stringify(OLD_THEME));
     item(withValues, "site_logo").value = "/uploads/images/logo.png";
     item(withValues, "photos").value = ["/uploads/images/a.png"];
-    const { theme } = mergeThemeSettingChanges(withValues, [
+    const { theme } = await mergeThemeSettingChanges(withValues, [
       { group: "colors", id: "accent", baseValue: "#ff0000" },
       { group: "general", id: "site_logo", baseValue: "/uploads/images/logo.png" },
       { group: "colors", id: "photos", baseValue: ["/uploads/images/a.png"] },
@@ -152,16 +172,16 @@ describe("mergeThemeSettingChanges", () => {
     }
   });
 
-  it("matches a setting that uses its default against a change that started from the default", () => {
-    const { theme, conflicts } = mergeThemeSettingChanges(OLD_THEME, [
+  it("matches a setting that uses its default against a change that started from the default", async () => {
+    const { theme, conflicts } = await mergeThemeSettingChanges(OLD_THEME, [
       { group: "general", id: "site_logo", value: "/uploads/images/logo.png" },
     ]);
     assert.deepEqual(conflicts, []);
     assert.equal(item(theme, "site_logo").value, "/uploads/images/logo.png");
   });
 
-  it("skips a setting that is gone with a warning and applies the rest", () => {
-    const { theme, warnings, conflicts } = mergeThemeSettingChanges(OLD_THEME, [
+  it("skips a setting that is gone with a warning and applies the rest", async () => {
+    const { theme, warnings, conflicts } = await mergeThemeSettingChanges(OLD_THEME, [
       { group: "general", id: "retired", baseValue: 1, value: 2 },
       { group: "colors", id: "accent", baseValue: "#ff0000", value: "#0000ff" },
     ]);
@@ -170,12 +190,51 @@ describe("mergeThemeSettingChanges", () => {
     assert.equal(item(theme, "accent").value, "#0000ff");
   });
 
-  it("sanitizes only the changed setting and reports a correction", () => {
-    const { theme, warnings } = mergeThemeSettingChanges(OLD_THEME, [
+  it("sanitizes only the changed setting and reports a correction", async () => {
+    const { theme, warnings } = await mergeThemeSettingChanges(OLD_THEME, [
       { group: "colors", id: "accent", baseValue: "#ff0000", value: "not-a-color" },
     ]);
     assert.deepEqual(warnings, [{ code: "VALUE_CORRECTED", id: "accent", label: "Accent" }]);
     assert.notEqual(item(theme, "accent").value, "not-a-color");
+  });
+
+  it("is a conflict when two changes reach the same setting, however their groups are named", async () => {
+    const { theme, conflicts } = await mergeThemeSettingChanges(OLD_THEME, [
+      { group: "colors", id: "accent", baseValue: "#ff0000", value: "#00ff00" },
+      { group: "gone", id: "accent", baseValue: "#00ff00", value: "#0000ff" },
+    ]);
+    assert.deepEqual(conflicts, ["accent"]);
+    assert.equal(item(theme, "accent").value, "#00ff00");
+  });
+
+  it("accepts the same change twice, for two settings a theme update made into one", async () => {
+    const { theme, warnings, conflicts } = await mergeThemeSettingChanges(OLD_THEME, [
+      { group: "colors", id: "accent", baseValue: "#ff0000", value: "#00ff00" },
+      { group: "gone", id: "accent", baseValue: "#ff0000", value: "#00ff00" },
+    ]);
+    assert.deepEqual(conflicts, []);
+    assert.deepEqual(warnings, []);
+    assert.equal(item(theme, "accent").value, "#00ff00");
+  });
+
+  it("stays fast on a theme with a huge number of settings", async () => {
+    const settings = Array.from({ length: 100_000 }, (_, i) => ({ id: `s${i}`, type: "text" }));
+    const changes = Array.from({ length: 1000 }, (_, i) => ({ group: "gone", id: `s${99_999 - i}`, value: "x" }));
+    const start = performance.now();
+    const { theme, conflicts } = await mergeThemeSettingChanges({ settings: { global: { all: settings } } }, changes);
+    assert.ok(performance.now() - start < 1000);
+    assert.deepEqual(conflicts, []);
+    assert.equal(theme.settings.global.all[99_999].value, "x");
+  });
+
+  it("lets other requests in between large rich texts", async () => {
+    const body = `<p>${"word ".repeat(12_000)}</p>`;
+    const ids = Array.from({ length: 6 }, (_, i) => `text_${i}`);
+    const current = { settings: { global: { texts: ids.map((id) => ({ id, type: "richtext" })) } } };
+    const changes = ids.map((id) => ({ group: "texts", id, value: body }));
+    const { result, turns } = await countTurns(() => mergeThemeSettingChanges(current, changes));
+    assert.equal(item(result.theme, "text_5").value, body);
+    assert.ok(turns >= 3, `the event loop turned ${turns} times`);
   });
 });
 
@@ -189,6 +248,12 @@ describe("readThemeSettingChanges", () => {
     for (const body of [null, {}, { changes: {} }, { changes: [null] }, { changes: [{ id: "x" }] }, { changes: [{ group: "a", id: "" }] }, { settings: { global: {} } }]) {
       assert.equal(readThemeSettingChanges(body), null, JSON.stringify(body));
     }
+  });
+
+  it("refuses more than 1,000 changes, far above the settings any theme has", () => {
+    const changes = (count) => ({ changes: Array.from({ length: count }, (_, i) => ({ group: "g", id: `s${i}` })) });
+    assert.equal(readThemeSettingChanges(changes(1000))?.length, 1000);
+    assert.equal(readThemeSettingChanges(changes(1001)), null);
   });
 });
 
@@ -250,6 +315,29 @@ describe("PATCH theme settings", () => {
     assert.equal(res._status, 200);
     assert.deepEqual(res._json.theme, OLD_THEME);
     assert.equal((await fs.stat(themePath())).mtimeMs, before);
+  });
+
+  it("does not bring back the folder of a project deleted while a save is about to write", async () => {
+    const change = (baseValue, value) => ({ changes: [{ group: "colors", id: "accent", baseValue, value }] });
+    const { write } = storage;
+    let deleting;
+    let queued;
+    storage.write = async (...args) => {
+      deleting ??= deleteProjectById(PROJECT_ID);
+      queued ??= call(saveProjectThemeSettingChanges, change("#00ff00", "#0000ff"));
+      // Long enough for a deletion that doesn't wait for this write; one that does can't end here.
+      await Promise.race([deleting, new Promise((resolve) => setTimeout(resolve, 1000))]);
+      return write.apply(storage, args);
+    };
+    try {
+      await call(saveProjectThemeSettingChanges, change("#ff0000", "#00ff00"));
+      assert.equal((await deleting).success, true);
+      await queued;
+      assert.equal(await fs.pathExists(getProjectDir(FOLDER, "local")), false);
+    } finally {
+      storage.write = write;
+      await createProject();
+    }
   });
 
   it("answers a coded 404 when the theme file is missing", async () => {
