@@ -28,9 +28,11 @@ const pages = await import("../controllers/pageController.js");
 const menus = await import("../controllers/menuController.js");
 const collections = await import("../controllers/collectionController.js");
 const { saveGlobalWidget } = await import("../controllers/previewController.js");
+const { withExportOpLock } = await import("../controllers/exportController.js");
+const { deleteProject, updateProject } = await import("../controllers/projectController.js");
 const { saveProjectThemeSettingChanges } = await import("../controllers/themeController.js");
 const { deleteProjectById } = await import("../services/projectService.js");
-const { withContentWriteLock } = await import("../services/contentCoordination.js");
+const { withContentWriteLock, withProjectDeletion } = await import("../services/contentCoordination.js");
 const { closeDb } = await import("../db/index.js");
 const { LocalAssetStorageAdapter, LocalStorageAdapter } = await import("@widgetizer/adapters-local");
 
@@ -148,13 +150,94 @@ describe("a save waiting while its project is deleted", () => {
       const res = await deleteDuring(save);
       const cameBack = await fs.pathExists(dir);
       assert.equal(res._status, 404, JSON.stringify(res._json));
-      assert.match(res._json.message, /This project was deleted/);
+      assert.match(res._json.message, /This project is being deleted, so the change wasn't saved/);
       assert.equal(cameBack, false);
     });
   }
 });
 
+describe("a deletion waiting behind other work on the project", () => {
+  const rename = () => call(updateProject, { params: { id: PROJECT.id }, body: { name: "Renamed", folderName: "renamed" } });
+
+  it("refuses a rename that arrives while it waits for an export", async () => {
+    let deleting;
+    let answer;
+    await withExportOpLock(PROJECT.id, async () => {
+      deleting = deleteProjectById(PROJECT.id);
+      answer = await rename();
+      assert.equal(projectRepo.getProjectById(PROJECT.id).folderName, PROJECT.folderName);
+    });
+    assert.equal(answer._status, 404);
+    assert.match(answer._json.message, /This project is being deleted/);
+    assert.equal((await deleting).success, true);
+    assert.equal(await fs.pathExists(dir), false);
+  });
+
+  it("refuses a save at once, not after the work it waits for itself", async () => {
+    let deleting;
+    let answered = false;
+    await withContentWriteLock(PROJECT.id, async () => {
+      deleting = deleteProjectById(PROJECT.id);
+      const saving = call(menus.createMenu, { body: { name: "New" } }).then((res) => (answered = res._status));
+      await Promise.race([saving, new Promise((resolve) => setTimeout(resolve, 1000))]);
+      assert.equal(answered, 404);
+    });
+    assert.equal((await deleting).success, true);
+  });
+
+  it("refuses a save that was already queued when it started", async () => {
+    let saving;
+    let deleting;
+    await withContentWriteLock(PROJECT.id, async () => {
+      saving = call(menus.createMenu, { body: { name: "New" } });
+      await untilQueued();
+      deleting = deleteProjectById(PROJECT.id);
+    });
+    assert.equal((await saving)._status, 404);
+    assert.equal((await deleting).success, true);
+  });
+
+  /** Start the deletion while the section is held, and run `meanwhile` before letting go. */
+  async function deleteAfter(meanwhile) {
+    let deleting;
+    await withContentWriteLock(PROJECT.id, async () => {
+      deleting = deleteProjectById(PROJECT.id);
+      await meanwhile();
+    });
+    return deleting;
+  }
+  const other = { ...PROJECT, id: "other-uuid", name: "Other", created: new Date().toISOString() };
+
+  it("removes the folder the project has by then, not one that took its old name", async () => {
+    const renamedDir = getProjectDir("renamed");
+    await deleteAfter(async () => {
+      await fs.move(dir, renamedDir);
+      await projectRepo.writeProjectsData({ projects: [{ ...other, id: PROJECT.id, folderName: "renamed" }, other], activeProjectId: PROJECT.id });
+      await fs.outputJson(path.join(dir, "theme.json"), { name: "other's" });
+    });
+    assert.equal(await fs.pathExists(renamedDir), false);
+    assert.equal(await fs.pathExists(path.join(dir, "theme.json")), true);
+  });
+
+  it("answers a second deletion of the same project with a 404", async () => {
+    const request = () => call(deleteProject, { params: { id: PROJECT.id } });
+    const [first, second] = await Promise.all([request(), request()]);
+    assert.deepEqual([first._status, second._status], [200, 404], JSON.stringify(second._json));
+    assert.equal(second._json.message, "This project is already being deleted.");
+    assert.equal(await fs.pathExists(dir), false);
+  });
+});
+
 describe("the content-write section", () => {
+  it("takes saves again after a deletion that failed", async () => {
+    const failing = withProjectDeletion(PROJECT.id, async () => {
+      await assert.rejects(withContentWriteLock(PROJECT.id, async () => "ran"), { code: "PROJECT_NOT_FOUND" });
+      throw new Error("disk trouble");
+    });
+    await assert.rejects(failing, /disk trouble/);
+    assert.equal(await withContentWriteLock(PROJECT.id, async () => "ran"), "ran");
+  });
+
   it("still runs for a key this process never deleted, which an embedding app may use for its own work", async () => {
     assert.equal(await withContentWriteLock("not-a-project-here", async () => "ran"), "ran");
   });

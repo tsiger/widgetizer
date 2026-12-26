@@ -130,7 +130,7 @@ See [multilingual domain rules](domain/multilingual.md), [theme strings](domain/
 | `utils/slugHelpers.js` | `sanitizeSlug()`, `generateUniqueSlug()` |
 | `utils/linkEnrichment.js` | Stable-reference enrichment, remapping on duplicate/clone, and cleanup of links to deleted pages/items/menus |
 | `utils/themeSeedRoots.js` | Resolves bundled seed theme folders (`resolveSeedThemeDir`, `listSeedThemeIds`) |
-| `services/contentCoordination.js` | `withContentWriteLock()` — the per-project section content writes, media deletion, language removal and project deletion share; refuses a write to a project deleted while it waited (404), and re-checks language (`assertLanguageStillEnabled`) and referenced media (`assertIntroducedMediaExists`, `verifyFileUnused`) inside it |
+| `services/contentCoordination.js` | `withContentWriteLock()` — the per-project section content writes, media deletion, language removal and project deletion share; refuses a write to a project from the moment its deletion starts (`withProjectDeletion`, 404), and re-checks language (`assertLanguageStillEnabled`) and referenced media (`assertIntroducedMediaExists`, `verifyFileUnused`) inside it |
 | `services/themeSettingChanges.js` | `readThemeSettingChanges()` / `mergeThemeSettingChanges()` — change-only theme-settings saves |
 | `services/siteStringsService.js` | `loadSiteStrings()` — core + theme visitor dictionaries per language |
 | `utils/semver.js` | `parseVersion()`, `compareVersions()`, `isNewerVersion()`, `sortVersions()`, `getLatestVersion()` |

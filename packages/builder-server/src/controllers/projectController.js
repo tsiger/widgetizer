@@ -836,6 +836,7 @@ export async function deleteProject(req, res) {
 
     const { deleteProjectById } = await import("../services/projectService.js");
     const result = await deleteProjectById(id);
+    if (!result) return res.status(404).json({ error: "Project not found" });
 
     res.json({
       success: true,
@@ -846,6 +847,7 @@ export async function deleteProject(req, res) {
       folderLeftBehind: result.folderLeftBehind,
     });
   } catch (error) {
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error deleting project:", error);
     res.status(500).json({ error: "Failed to delete project" });
   }
