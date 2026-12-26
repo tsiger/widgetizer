@@ -499,12 +499,25 @@ test("applyThemeUpdateToDir: refuses to take theme.json past what a backup can r
 
   await assert.rejects(applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj }), (error) => {
     assert.match(error.message, /past 16 MB, the most a backup can restore.*This update was not applied/s);
+    // The theme's own data counts too, and the owner can't shorten that.
+    assert.match(error.message, /ask the theme's author/);
     assert.equal(error.statusCode, 409);
     return true;
   });
   assert.equal(await fs.readFile(path.join(proj, "assets", "old.css"), "utf8"), "stale", "the project is untouched");
   assert.equal((await fs.readJson(path.join(proj, "theme.json"))).version, "1.0.0");
   assert.equal(await fs.pathExists(path.join(proj, ".theme-update-stage")), false, "the staged copy is removed");
+});
+
+// Some Windows editors put this mark at the start of a file they save.
+test("applyThemeUpdateToDir: reads a theme.json that starts with a byte order mark", async () => {
+  const { src, proj } = await makeFixture();
+  const file = path.join(proj, "theme.json");
+  await fs.writeFile(file, `\uFEFF${await fs.readFile(file, "utf8")}`);
+
+  const { newVersion } = await applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj });
+  assert.equal(newVersion, "1.3.0");
+  assert.equal((await fs.readJson(file)).settings.global.colors[0].value, "#123456", "the owner's value is kept");
 });
 
 test("applyThemeUpdateToDir: a theme.json already past the limit can still be updated without growing", async () => {

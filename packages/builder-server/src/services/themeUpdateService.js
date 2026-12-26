@@ -502,11 +502,11 @@ async function swapInThemeUpdate({ themeSourceDir, projectDir, languages = [], p
     applyPresetSettings(newThemeJson, await readUpdatePresetSettings(themeSourceDir, preset));
     await enrichThemeUpdateAdditions({ pagesDir: path.join(projectDir, "pages"), additions, themeJson: newThemeJson });
 
-    const currentThemeJson = await fs.readFile(path.join(projectDir, "theme.json"));
-    mergedThemeJson = contentJson(mergeThemeSettings(JSON.parse(currentThemeJson.toString("utf8")), newThemeJson));
+    const projectThemeJson = path.join(projectDir, "theme.json");
+    mergedThemeJson = contentJson(mergeThemeSettings(await fs.readJson(projectThemeJson), newThemeJson));
     // As when settings are saved: past this size a backup couldn't be restored.
     const size = Buffer.byteLength(mergedThemeJson);
-    tooLarge = size > MAX_JSON_BYTES && size > currentThemeJson.length;
+    tooLarge = size > MAX_JSON_BYTES && size > (await fs.stat(projectThemeJson)).size;
 
     // Read from the staged copy, so what is checked is exactly what would be
     // applied, even if the theme source changes meanwhile. A theme without
@@ -522,7 +522,7 @@ async function swapInThemeUpdate({ themeSourceDir, projectDir, languages = [], p
   if (tooLarge) {
     await fs.remove(stageDir).catch(() => {});
     const error = new Error(
-      "This update would take the theme's settings past 16 MB, the most a backup can restore. This update was not applied. Shorten the longest text in the site settings, then update again.",
+      "This update would take the theme's settings past 16 MB, the most a backup can restore. This update was not applied. If the site settings contain very long text, shorten it and update again. If not, ask the theme's author for a smaller version.",
     );
     error.statusCode = 409;
     throw error;
