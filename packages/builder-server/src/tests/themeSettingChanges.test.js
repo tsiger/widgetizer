@@ -301,6 +301,29 @@ describe("PATCH theme settings", () => {
     assert.equal(await fs.readFile(themePath(), "utf8"), before);
   });
 
+  it("refuses a save that makes the file larger than a backup can restore, writing nothing", async () => {
+    const theme = updated();
+    theme.settings.global.texts = Array.from({ length: 10 }, (_, i) => ({ id: `t${i}`, type: "code", label: "Text" }));
+    await writeTheme(theme);
+    const change = (i, value, baseValue) => ({ changes: [{ group: "texts", id: `t${i}`, baseValue, value }] });
+    // Characters of two bytes each, since it is the bytes that count.
+    const text = "é".repeat(1024 * 1024);
+    for (let i = 0; i < 7; i += 1) assert.equal((await call(saveProjectThemeSettingChanges, change(i, text)))._status, 200);
+
+    const before = await fs.readFile(themePath(), "utf8");
+    const res = await call(saveProjectThemeSettingChanges, change(7, text));
+    assert.equal(res._status, 400);
+    assert.equal(res._json.code, "THEME_SETTINGS_TOO_LARGE");
+    assert.match(res._json.message, /16 MB/);
+    assert.equal(await fs.readFile(themePath(), "utf8"), before);
+
+    // A file already past it can still be made smaller, one setting at a time.
+    for (let i = 7; i < 10; i += 1) theme.settings.global.texts[i].value = text;
+    for (let i = 0; i < 7; i += 1) theme.settings.global.texts[i].value = text;
+    await writeTheme(theme);
+    assert.equal((await call(saveProjectThemeSettingChanges, change(9, "short", text)))._status, 200);
+  });
+
   it("refuses a malformed body with nothing written", async () => {
     const before = await fs.readFile(themePath(), "utf8");
     const res = await call(saveProjectThemeSettingChanges, OLD_THEME);

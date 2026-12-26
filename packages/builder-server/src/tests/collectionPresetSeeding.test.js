@@ -39,6 +39,7 @@ const { getProjectDir, getProjectMenusDir, getProjectPagesDir, getThemePresetDir
   await import("../config.js");
 const { resolvePresetPaths } = await import("../controllers/themeController.js");
 const { seedPresetCollections } = await import("../controllers/projectController.js");
+const { scaffoldProjectContent } = await import("../utils/projectScaffold.js");
 const { closeDb } = await import("../db/index.js");
 
 const FOLDER = "preset-coll-seed-project";
@@ -90,6 +91,43 @@ describe("resolvePresetPaths — collections", () => {
     const result = await resolvePresetPaths("seed-theme", "plain");
     assert.equal(result.collectionsDir, null);
     assert.ok(!("collectionTypesDir" in result), "must never expose a collectionTypesDir");
+  });
+});
+
+describe("a theme with deeply nested content", () => {
+  // Under 0.1 MB as it is, and about 16 MB when every line is indented to its depth.
+  const NESTED = Array.from({ length: 200 }).reduce((inner) => [inner], Array.from({ length: 40_000 }, () => 1));
+  const files = (dir) =>
+    fs.readdirSync(dir, { recursive: true }).map((name) => path.join(dir, name)).filter((file) => file.endsWith(".json"));
+
+  it("doesn't make huge files in the project made from it", async () => {
+    const preset = getThemePresetDir("nested-theme", "p");
+    const theme = path.join(preset, "../..");
+    const widgets = { w: { type: "text", settings: { value: NESTED } } };
+    await fs.outputJson(path.join(theme, "theme.json"), {
+      name: "N", version: "1.0.0", settings: { global: { custom: [{ id: "script", type: "code", label: "Script" }] } },
+    });
+    await fs.outputJson(path.join(theme, "templates/global/areas/extra.json"), { widgets });
+    await fs.outputJson(path.join(preset, "templates/index.json"), { name: "Home", widgets });
+    await fs.outputJson(path.join(preset, "templates/global/areas/promo.json"), { widgets });
+    await fs.outputJson(path.join(preset, "preset.json"), { settings: { script: NESTED } });
+    await fs.outputJson(path.join(preset, "collections/posts/hello.json"), { settings: { title: "Hello", value: NESTED } });
+    await fs.outputJson(path.join(preset, "collections/posts/_order.json"), { order: ["hello"], value: NESTED });
+
+    const projectDir = getProjectDir(FOLDER);
+    await fs.remove(projectDir);
+    await scaffoldProjectContent({ projectDir, theme: "nested-theme", preset: "p" });
+    await fs.outputJson(schemaPath(FOLDER, "posts"), { type: "posts", schemaVersion: 1, slugPrefix: "blog", settings: [] });
+    await seedPresetCollections(FOLDER, path.join(preset, "collections"));
+
+    const nested = files(projectDir).filter((file) => fs.statSync(file).size > 50_000 && !file.includes("presets"));
+    const names = nested.map((file) => path.relative(projectDir, file)).sort();
+    for (const name of ["collections/posts/_order.json", "collections/posts/hello.json", "pages/index.json", "theme.json"]) {
+      assert.ok(names.includes(path.normalize(name)), `${name} is missing from ${names}`);
+    }
+    assert.equal(names.filter((name) => name.includes("areas")).length >= 2, true, `${names}`);
+    const large = nested.filter((file) => fs.statSync(file).size > 1024 * 1024);
+    assert.deepEqual(large.map((file) => path.relative(projectDir, file)), []);
   });
 });
 

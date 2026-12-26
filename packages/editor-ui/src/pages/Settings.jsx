@@ -13,6 +13,12 @@ import useGuardedFormPage from "../hooks/useGuardedFormPage";
 import { useThemeLocale } from "../hooks/useThemeLocale";
 import { describeThemeSaveWarning } from "../utils/themeSaveWarnings";
 
+// Refusals that trying again can't fix.
+const SAVE_REFUSALS = {
+  MEDIA_REFERENCE_MISSING: "themeSettings.toasts.mediaMissing",
+  THEME_SETTINGS_TOO_LARGE: "themeSettings.toasts.tooLarge",
+};
+
 export default function Settings() {
   const { t } = useTranslation();
   const { tTheme } = useThemeLocale();
@@ -102,10 +108,7 @@ export default function Settings() {
     } catch (error) {
       if (useProjectStore.getState().activeProject?.id !== projectAtSaveStart.id) return;
       console.error("Failed to save theme settings:", error);
-      // Retrying can't fix a refusal for an image deleted from the library.
-      const message =
-        error?.code === "MEDIA_REFERENCE_MISSING" ? "themeSettings.toasts.mediaMissing" : "themeSettings.toasts.saveError";
-      showToast(t(message), "error");
+      showToast(t(SAVE_REFUSALS[error?.code] ?? "themeSettings.toasts.saveError"), "error");
     }
   };
 

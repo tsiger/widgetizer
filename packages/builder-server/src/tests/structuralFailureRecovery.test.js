@@ -328,22 +328,22 @@ describe("a theme update that cannot be applied", () => {
     await fs.outputJson(path.join(getThemeDir(THEME), "menus", "added-menu.json"), { name: "Added", items: [] });
     await writeTheme("2.0.0");
 
-    const realOutputJson = fs.outputJson;
+    const realOutputFile = fs.outputFile;
     let broke = false;
-    fs.outputJson = async (file, data, options) => {
+    fs.outputFile = async (file, ...rest) => {
       if (!broke && String(file).endsWith("added-menu.json")) {
         broke = true;
-        await fs.outputFile(file, '{ "half written'); // the file now exists, truncated
+        await realOutputFile(file, '{ "half written'); // the file now exists, truncated
         throw new Error("disk went away");
       }
-      return realOutputJson(file, data, options);
+      return realOutputFile(file, ...rest);
     };
 
     const res = mockRes();
     try {
       await applyProjectThemeUpdate(mockReq({ params: { id: project.id } }), res);
     } finally {
-      fs.outputJson = realOutputJson;
+      fs.outputFile = realOutputFile;
       await fs.remove(path.join(getThemeDir(THEME), "menus"));
     }
 

@@ -26,9 +26,15 @@ const MAX_METADATA_BYTES = 16 * 1024 * 1024;
  * on every path, so a small ZIP with very deep paths, or with thousands of
  * files in folders of their own, would fill the server's memory just by being
  * opened. A theme is up to 7 folders deep with about 850 folders and paths of
- * about 100 bytes; each image in a project is up to five files.
+ * about 100 bytes.
  */
 const MAX_ENTRIES = 50_000;
+/**
+ * A project backup has room for 33,000 images of five files each, about as many
+ * as the app can list. Each entry takes about 11 KB of memory, so this many
+ * take 1.8 GB while the import runs.
+ */
+const MAX_BACKUP_ENTRIES = 165_000;
 const MAX_FOLDERS = 20_000;
 const MAX_FOLDER_DEPTH = 20;
 const MAX_NAME_BYTES = 500;
@@ -38,9 +44,9 @@ const MB = 1024 * 1024;
  * The most one unpacked JSON file may hold, not counting its indentation: the
  * app reads it into memory whole. A page save is at most 10 MB.
  */
-const MAX_JSON_BYTES = 16 * MB;
+export const MAX_JSON_BYTES = 16 * MB;
 /** The image list describes the whole library, about 1.5 KB for each image. */
-const MAX_MEDIA_LIST_BYTES = 24 * MB;
+const MAX_MEDIA_LIST_BYTES = 64 * MB;
 /** The most either may hold with its indentation. */
 const MAX_INDENTED_BYTES = 128 * MB;
 
@@ -156,14 +162,18 @@ function limitedNameDecoder() {
  * files is past the limits above, is refused rather than failing as a server
  * error.
  * @param {string} zipPath
+ * @param {{ projectBackup?: boolean }} [options]
  */
-export async function openZip(zipPath) {
+export async function openZip(zipPath, { projectBackup = false } = {}) {
   const AdmZip = (await import("adm-zip")).default;
   try {
     const decoder = limitedNameDecoder();
     const zip = new AdmZip(zipPath, { decoder });
-    if (zip.getEntryCount() > MAX_ENTRIES) {
-      throw new UnsafeZipError("This ZIP file contains more than 50,000 files and folders. Nothing was unpacked from it.");
+    const maxEntries = projectBackup ? MAX_BACKUP_ENTRIES : MAX_ENTRIES;
+    if (zip.getEntryCount() > maxEntries) {
+      throw new UnsafeZipError(
+        `This ZIP file contains more than ${maxEntries.toLocaleString("en")} files and folders. Nothing was unpacked from it.`,
+      );
     }
     // adm-zip reads the entry list lazily; read it here so a bad one is refused here.
     zip.getEntries();

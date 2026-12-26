@@ -16,7 +16,13 @@ const MAX_RICH_TEXT_LENGTH = 200_000;
 // Characters cleaned between two pauses: about a tenth of a second of work for
 // ordinary text. The largest texts each get a pause of their own.
 const CHARACTERS_BETWEEN_PAUSES = 50_000;
+// What cleaning even the shortest value costs, in characters of ordinary text.
+const LEAST_PER_VALUE = 500;
 let charactersSincePause = 0;
+
+function countCleaned(value) {
+  charactersSincePause += Math.max(value.length, LEAST_PER_VALUE);
+}
 
 /**
  * Let other requests run once enough text has been cleaned. Every loop that cleans many
@@ -69,7 +75,7 @@ function stripToFixedPoint(value) {
  */
 export function stripHtmlToText(value) {
   if (typeof value !== "string") return value;
-  charactersSincePause += value.length;
+  countCleaned(value);
   // Sanitize to a fixed point. Removing a tag can splice its neighbours into NEW markup
   // (`Use <<b>name</b>> here` -> `Use <name> here`), so one pass is not stable — and every
   // field here is sanitized twice (route validator, then controller) and again on each save.
@@ -138,7 +144,7 @@ function richTextAsPlainText(value) {
  */
 export function sanitizeRichText(value, { allowImages = false, allowHeadings = false } = {}) {
   if (typeof value !== "string") return value;
-  charactersSincePause += value.length;
+  countCleaned(value);
   const tags = [...RICHTEXT_BASE_TAGS];
   if (allowHeadings) tags.push(...RICHTEXT_HEADING_TAGS);
   if (allowImages) tags.push("img");

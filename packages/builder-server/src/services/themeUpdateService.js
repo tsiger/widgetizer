@@ -22,6 +22,8 @@ import { AREA_TEMPLATES_DIR, areaFromTemplate } from "@widgetizer/core/sharedAre
 import { findThemeSetting } from "@widgetizer/core/themeSettingChanges";
 import { projectLanguages } from "../utils/contentLanguage.js";
 import { loadableCollectionSchemas } from "./collectionService.js";
+import { contentJson } from "../utils/contentJson.js";
+import { MAX_JSON_BYTES } from "../utils/zipSafety.js";
 import { forgetProjectRenderCaches } from "@widgetizer/render-engine";
 
 /**
@@ -423,6 +425,7 @@ async function swapInThemeUpdate({ themeSourceDir, projectDir, languages = [], p
   const staged = [];
   const additions = [];
   let mergedThemeJson;
+  let tooLarge;
   let clash;
   const newThemeJsonPath = path.join(themeSourceDir, "theme.json");
 
@@ -499,7 +502,11 @@ async function swapInThemeUpdate({ themeSourceDir, projectDir, languages = [], p
     applyPresetSettings(newThemeJson, await readUpdatePresetSettings(themeSourceDir, preset));
     await enrichThemeUpdateAdditions({ pagesDir: path.join(projectDir, "pages"), additions, themeJson: newThemeJson });
 
-    mergedThemeJson = mergeThemeSettings(await fs.readJson(path.join(projectDir, "theme.json")), newThemeJson);
+    const currentThemeJson = await fs.readFile(path.join(projectDir, "theme.json"));
+    mergedThemeJson = contentJson(mergeThemeSettings(JSON.parse(currentThemeJson.toString("utf8")), newThemeJson));
+    // As when settings are saved: past this size a backup couldn't be restored.
+    const size = Buffer.byteLength(mergedThemeJson);
+    tooLarge = size > MAX_JSON_BYTES && size > currentThemeJson.length;
 
     // Read from the staged copy, so what is checked is exactly what would be
     // applied, even if the theme source changes meanwhile. A theme without
@@ -510,6 +517,15 @@ async function swapInThemeUpdate({ themeSourceDir, projectDir, languages = [], p
     await fs.remove(stageDir).catch(() => {});
     console.error(`[applyThemeUpdate] Could not prepare the update: ${error.message}`);
     throw new Error("The update could not be prepared, so nothing in the project was changed.", { cause: error });
+  }
+
+  if (tooLarge) {
+    await fs.remove(stageDir).catch(() => {});
+    const error = new Error(
+      "This update would take the theme's settings past 16 MB, the most a backup can restore. This update was not applied. Shorten the longest text in the site settings, then update again.",
+    );
+    error.statusCode = 409;
+    throw error;
   }
 
   if (clash) {
@@ -550,10 +566,10 @@ async function swapInThemeUpdate({ themeSourceDir, projectDir, languages = [], p
 
     const projectThemeJsonPath = path.join(projectDir, "theme.json");
     await movePath(projectThemeJsonPath, path.join(backupDir, "theme.json"));
-    await fs.writeJson(projectThemeJsonPath, mergedThemeJson, { spaces: 2 });
+    await fs.writeFile(projectThemeJsonPath, mergedThemeJson);
 
     for (const { rel, content } of additions) {
-      await fs.outputJson(path.join(projectDir, rel), content, { spaces: 2 });
+      await fs.outputFile(path.join(projectDir, rel), contentJson(content));
     }
 
     // Last: from here on the backup is spare, and a crash must not undo this.

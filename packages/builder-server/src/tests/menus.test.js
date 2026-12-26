@@ -600,6 +600,31 @@ describe("updateMenu with many long labels", () => {
     );
     assert.ok(turns >= 3, `the event loop turned ${turns} times`);
   });
+
+  it("lets them run with many very short labels too", async () => {
+    const storage = {
+      read: async () => Buffer.from(JSON.stringify({ id: "main", uuid: "menu-uuid", items: [] })),
+      write: async () => {},
+    };
+    const items = Array.from({ length: 900 }, (_, i) => ({ id: `i${i}`, label: "x", link: "/a" }));
+    const req = { ...mockReq({ params: { id: "main" }, body: { name: "Main", items } }), adapters: { storage } };
+    const res = mockRes();
+    let turns = 0;
+    let running = true;
+    const count = () => {
+      turns++;
+      if (running) setImmediate(count);
+    };
+    setImmediate(count);
+    try {
+      await updateMenu(req, res);
+    } finally {
+      running = false;
+    }
+    assert.equal(res._status, 200);
+    assert.equal(res._json.items.length, 900);
+    assert.ok(turns >= 10, `the event loop turned ${turns} times`);
+  });
 });
 
 // ============================================================================

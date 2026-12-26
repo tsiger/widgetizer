@@ -1,4 +1,5 @@
 import fs from "fs-extra";
+import { contentJson } from "../utils/contentJson.js";
 import { isSafePathSegment } from "../utils/pathSecurity.js";
 import { DuplicateZipEntryError, extractZipSafely, openZip, readZipEntry, UnsafeZipError } from "../utils/zipSafety.js";
 import { mediaLibraryProblem, contentFilesProblem } from "../utils/backupContentChecks.js";
@@ -228,7 +229,7 @@ export async function seedPresetCollections(folderName, presetCollectionsDir) {
       const newUuid = randomUUID();
       if (raw.uuid) oldToNewItemUuid.set(raw.uuid, newUuid);
       const seeded = { ...raw, id: slug, slug, uuid: newUuid, created: now, updated: now };
-      await fs.outputFile(path.join(destTypeDir, `${slug}.json`), JSON.stringify(seeded, null, 2));
+      await fs.outputFile(path.join(destTypeDir, `${slug}.json`), contentJson(seeded));
     }
 
     // Carry over a manual order file if the preset shipped one, minus any slug
@@ -240,7 +241,7 @@ export async function seedPresetCollections(folderName, presetCollectionsDir) {
       if (Array.isArray(orderData?.order)) {
         orderData.order = orderData.order.filter((s) => !isReservedItemSlug(s));
       }
-      await fs.outputFile(path.join(destTypeDir, "_order.json"), JSON.stringify(orderData, null, 2));
+      await fs.outputFile(path.join(destTypeDir, "_order.json"), contentJson(orderData));
     }
   }
 
@@ -1491,7 +1492,7 @@ export async function importProject(req, res) {
 
     let zip;
     try {
-      zip = await openZip(uploadedFilePath);
+      zip = await openZip(uploadedFilePath, { projectBackup: true });
     } catch (error) {
       // A backup made before media metadata became SQLite-only can carry two
       // entries named `uploads/media.json`: the file that was on disk and the

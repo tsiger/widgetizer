@@ -179,6 +179,15 @@ describe("Site settings save", () => {
     await waitFor(() => expect(showToast).toHaveBeenCalledWith("themeSettings.toasts.mediaMissing", "error"));
   });
 
+  it("says the settings are too large", async () => {
+    saveThemeSettingChanges.mockRejectedValueOnce(
+      Object.assign(new Error("too large"), { status: 400, code: "THEME_SETTINGS_TOO_LARGE" }),
+    );
+    fireEvent.click(await openAndEdit());
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("themeSettings.toasts.tooLarge", "error"));
+  });
+
   it("keeps the generic message for any other failed save", async () => {
     saveThemeSettingChanges.mockRejectedValueOnce(Object.assign(new Error("boom"), { status: 500 }));
     fireEvent.click(await openAndEdit());

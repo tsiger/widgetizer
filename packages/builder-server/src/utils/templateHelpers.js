@@ -1,5 +1,6 @@
 import fs from "fs-extra";
 import path from "node:path";
+import { contentJson } from "./contentJson.js";
 import { isSafePathSegment } from "./pathSecurity.js";
 
 /**
@@ -64,7 +65,7 @@ export async function copyMissingAreaTemplates(themeTemplatesDir, pagesDir, toAr
     if (!name.endsWith(".json")) continue;
     const target = path.join(pagesDir, "global", "areas", name);
     if (await fs.pathExists(target)) continue;
-    await fs.outputFile(target, JSON.stringify(toArea(await fs.readJson(path.join(sourceDir, name))), null, 2));
+    await fs.outputFile(target, contentJson(toArea(await fs.readJson(path.join(sourceDir, name)))));
     written.push(path.join("global", "areas", name));
   }
   return written;

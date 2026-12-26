@@ -14,7 +14,7 @@ describe("hasReachedMaxBlocks", () => {
     expect(hasReachedMaxBlocks(widget, schema)).toBe(false);
   });
 
-  it("returns false when maxBlocks is 0 (unlimited)", () => {
+  it("returns false when maxBlocks is 0, which sets no limit of its own", () => {
     const widget = { blocksOrder: ["a", "b"] };
     const schema = { maxBlocks: 0 };
     expect(hasReachedMaxBlocks(widget, schema)).toBe(false);

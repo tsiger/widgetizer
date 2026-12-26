@@ -368,13 +368,29 @@ function zipOfNames(names) {
     offset += local.length + bytes.length;
   }
   const directory = Buffer.concat(central);
+  // The end record counts up to 65,535 files; past that a ZIP64 record before it holds the count.
+  const counted = Math.min(names.length, 0xffff);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(names.length, 8);
-  end.writeUInt16LE(names.length, 10);
+  end.writeUInt16LE(counted, 8);
+  end.writeUInt16LE(counted, 10);
   end.writeUInt32LE(directory.length, 12);
   end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, directory, end]);
+  if (counted === names.length) return Buffer.concat([...locals, directory, end]);
+  const zip64 = Buffer.alloc(56);
+  zip64.writeUInt32LE(0x06064b50, 0);
+  zip64.writeBigUInt64LE(44n, 4);
+  zip64.writeUInt16LE(45, 12);
+  zip64.writeUInt16LE(45, 14);
+  zip64.writeBigUInt64LE(BigInt(names.length), 24);
+  zip64.writeBigUInt64LE(BigInt(names.length), 32);
+  zip64.writeBigUInt64LE(BigInt(directory.length), 40);
+  zip64.writeBigUInt64LE(BigInt(offset), 48);
+  const locator = Buffer.alloc(20);
+  locator.writeUInt32LE(0x07064b50, 0);
+  locator.writeBigUInt64LE(BigInt(offset + directory.length), 8);
+  locator.writeUInt32LE(1, 16);
+  return Buffer.concat([...locals, directory, zip64, locator, end]);
 }
 
 describe("a ZIP with more folders or files than any project or theme has", () => {
@@ -399,6 +415,17 @@ describe("a ZIP with more folders or files than any project or theme has", () =>
   it("is refused for too many files", async () => {
     assert.equal((await opened(Array.from({ length: 50_000 }, (_, i) => `${i}`))).getEntries().length, 50_000);
     await assert.rejects(() => opened(Array.from({ length: 50_001 }, (_, i) => `${i}`)), /more than 50,000 files and folders/);
+  });
+
+  it("has room in a project backup for the largest image library, five files an image", async () => {
+    const names = Array.from({ length: 33_000 * 5 }, (_, i) => `uploads/images/${i}.jpg`);
+    const { path: zipPath } = await toUpload(zipOfNames(names));
+    const zip = await openZip(zipPath, { projectBackup: true });
+    assert.equal(zip.getEntries().filter((entry) => !entry.isDirectory).length, names.length);
+    await assert.rejects(() => openZip(zipPath), /more than 50,000 files and folders/);
+
+    const larger = await toUpload(zipOfNames([...names, "one-more.jpg"]));
+    await assert.rejects(() => openZip(larger.path, { projectBackup: true }), /more than 165,000 files and folders/);
   });
 
   it("limits only the paths, not the comments a ZIP may carry", async () => {
@@ -538,9 +565,9 @@ describe("a content file too large to read", () => {
       const buffer = zip.toBuffer();
       await extractZipSafely(new AdmZip(buffer), buffer.length, path.join(TEST_ROOT, `sized-${crypto.randomUUID()}`), { projectBackup: true });
     };
-    await unpacked("uploads/media.json", json(17 * MB));
+    await unpacked("uploads/media.json", json(60 * MB));
     await unpacked("uploads/files/data.json", json(17 * MB));
-    await assert.rejects(() => unpacked("uploads/media.json", json(25 * MB)), /media\.json in this ZIP file is larger than 24 MB/);
+    await assert.rejects(() => unpacked("uploads/media.json", json(65 * MB)), /media\.json in this ZIP file is larger than 64 MB/);
   });
 });
 

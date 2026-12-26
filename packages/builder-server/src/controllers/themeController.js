@@ -23,7 +23,7 @@ import { hasAvailableUpdate } from "../utils/updateStatus.js";
 import { themeTextProblemsByFile } from "../utils/themeTextChecks.js";
 import { isSafePathSegment } from "../utils/pathSecurity.js";
 import { readPresetSettings } from "../utils/presetSettings.js";
-import { extractZipSafely, openZip, readZipEntry, UnsafeZipError } from "../utils/zipSafety.js";
+import { extractZipSafely, MAX_JSON_BYTES, openZip, readZipEntry, UnsafeZipError } from "../utils/zipSafety.js";
 import { ZIP_MIME_TYPES } from "../utils/mimeTypes.js";
 import { updateThemeSettingsMediaUsage, extractMediaPathsFromThemeSettings } from "../services/mediaUsageService.js";
 import { withContentWriteLock, assertIntroducedMediaExists } from "../services/contentCoordination.js";
@@ -1892,7 +1892,11 @@ export async function saveProjectThemeSettingChanges(req, res) {
         previousPaths: extractMediaPathsFromThemeSettings(current),
         nextPaths: extractMediaPathsFromThemeSettings(theme),
       });
-      await storage.write(scope, "theme.json", contentJson(theme));
+      const content = contentJson(theme);
+      // Saves add up in this one file, and a backup with a larger one can't be restored.
+      const size = Buffer.byteLength(content);
+      if (size > MAX_JSON_BYTES && size > buf.length) return { tooLarge: true };
+      await storage.write(scope, "theme.json", content);
 
       // The settings ARE saved; this says only that the derived image-usage rows are behind.
       try {
@@ -1908,6 +1912,12 @@ export async function saveProjectThemeSettingChanges(req, res) {
       return res.status(404).json({
         message: `Theme settings file not found for project ${scope.projectId}.`,
         code: "THEME_SETTINGS_NOT_FOUND",
+      });
+    }
+    if (outcome.tooLarge) {
+      return res.status(400).json({
+        message: "These settings would take the theme's settings past 16 MB, the most a backup can restore. Shorten the longest text and save again.",
+        code: "THEME_SETTINGS_TOO_LARGE",
       });
     }
     if (outcome.conflicts) {
