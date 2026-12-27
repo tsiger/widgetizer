@@ -3,7 +3,6 @@
  *
  * Tests the export HTML processing utilities:
  *  - formatHtml   — Prettier-based HTML formatting
- *  - formatXml    — Prettier-based XML formatting (sitemap)
  *  - validateHtml — html-validate based validation with source snippets
  *  - generateIssuesReport — HTML report from validation results
  *
@@ -15,7 +14,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { formatHtml, formatXml, validateHtml, generateIssuesReport } from "../utils/htmlProcessor.js";
+import { formatHtml, validateHtml, generateIssuesReport } from "../utils/htmlProcessor.js";
 
 // ============================================================================
 // formatHtml
@@ -81,45 +80,6 @@ describe("formatHtml", () => {
     const result = await formatHtml(input);
     assert.equal(result.success, true);
     assert.ok(result.html.includes("color: red"));
-  });
-});
-
-// ============================================================================
-// formatXml
-// ============================================================================
-
-describe("formatXml", () => {
-  it("returns success: true for valid XML", async () => {
-    const input = '<?xml version="1.0" encoding="UTF-8"?><urlset><url><loc>https://example.com</loc></url></urlset>';
-    const result = await formatXml(input);
-    assert.equal(result.success, true);
-  });
-
-  it("returns formatted XML string", async () => {
-    const input = '<?xml version="1.0"?><urlset><url><loc>https://example.com</loc></url></urlset>';
-    const result = await formatXml(input);
-    assert.ok(result.xml.includes("<loc>"));
-    assert.ok(result.xml.includes("\n"));
-  });
-
-  it("formats sitemap-like XML with indentation", async () => {
-    const input =
-      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/</loc><lastmod>2026-01-01</lastmod></url><url><loc>https://example.com/about</loc></url></urlset>';
-    const result = await formatXml(input);
-    assert.equal(result.success, true);
-    assert.ok(result.xml.includes("example.com/about"));
-  });
-
-  it("returns success: false and original XML on failure", async () => {
-    // formatXml uses parser: "html", so most things won't fail
-    // But verify the error contract
-    const result = await formatXml("<valid>content</valid>");
-    assert.equal(result.success, true);
-  });
-
-  it("handles empty XML", async () => {
-    const result = await formatXml("");
-    assert.equal(result.success, true);
   });
 });
 

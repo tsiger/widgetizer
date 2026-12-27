@@ -2,7 +2,6 @@
 // site. Extracted from exportController so both the OSS export pipeline and
 // hosted's cloud render loop produce identical output from one source.
 
-import { formatXml } from "../utils/htmlProcessor.js";
 import { isHomeSlug, siteUrlBase, absoluteSiteUrl, siteUrlPathname } from "@widgetizer/core/internalHref";
 import { pageOutputPath, publicPath, itemOutputPath, languageFolder } from "@widgetizer/core/contentAddress";
 import { itemUrlAt } from "@widgetizer/core/publishedUrls";
@@ -116,12 +115,10 @@ export async function buildSitemap(
   // The xhtml namespace is declared only when something uses it, so a
   // single-language sitemap is byte-identical to the one before languages.
   const xhtmlNs = multilingual ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : "";
-  const sitemapContent = `<?xml version="1.0" encoding="UTF-8"?>
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"${xhtmlNs}>${sitemapUrls.join("")}${collectionSitemapUrls.join("")}
-</urlset>`;
-
-  const sitemapResult = await formatXml(sitemapContent);
-  return sitemapResult.xml;
+</urlset>
+`;
 }
 
 /**

@@ -122,6 +122,30 @@ before(async () => {
       widgetsOrder: ["w1", "w2"],
     }),
   );
+  // Markup a theme builds around a stored path and hands to a script as JSON, which escapes the quotes around the path.
+  const scriptDir = path.join(projectDir, "widgets", "scripted");
+  await fs.outputFile(
+    path.join(scriptDir, "schema.json"),
+    JSON.stringify({ type: "scripted", displayName: "Scripted", settings: [{ type: "text", id: "banner", label: "Banner" }] }),
+  );
+  await fs.outputFile(
+    path.join(scriptDir, "widget.liquid"),
+    `{% capture slide %}<img src="{{ widget.settings.banner }}" alt="">{% endcapture %}` +
+      `<script>window.slide = {{ slide | json | raw }};</script>\n` +
+      `<script type="application/json">{"slide":{{ slide | json | raw }}}</script>`,
+  );
+  await fs.outputFile(
+    path.join(getProjectPagesDir(PROJECT_FOLDER), "scripts.json"),
+    JSON.stringify({
+      id: "scripts",
+      uuid: "p-scripts",
+      slug: "scripts",
+      name: "Scripts",
+      seo: { title: "Scripts" },
+      widgets: { w1: { type: "scripted", settings: { banner: "/uploads/images/hero.jpg" } } },
+      widgetsOrder: ["w1"],
+    }),
+  );
   await storage.write(scope, "collection-types/news/schema.json", JSON.stringify(NEWS_SCHEMA));
   await storage.write(scope, "collection-types/news/template.liquid", `<article>{{ item.settings.body | raw }}</article>`);
   await storage.write(
@@ -164,6 +188,19 @@ describe("a path in content that names an image's original", () => {
     const html = await read("index.html");
     assert.match(html, /url\((&quot;|&#39;|')assets\/images\/hero-large\.jpg(&quot;|&#39;|')\)/);
   });
+
+  for (const [kind, opening] of [
+    ["a script", "<script>window.slide = "],
+    ["a JSON script", '<script type="application/json">{"slide":'],
+  ]) {
+    it(`is renamed in ${kind} that holds markup as JSON`, async () => {
+      const html = await read("scripts.html");
+      const start = html.indexOf(opening);
+      assert.ok(start >= 0, html);
+      const script = html.slice(start, html.indexOf("</script>", start));
+      assert.ok(script.includes('src=\\"assets/images/hero-large.jpg\\"'), script);
+    });
+  }
 
   it("is renamed on a collection item's page too, one folder down", async () => {
     const html = await read("news/hello.html");

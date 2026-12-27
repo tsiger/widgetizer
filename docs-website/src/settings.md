@@ -160,6 +160,7 @@ Activates additional developer tools and diagnostics throughout the application.
 - **Default:** Disabled
 - **When enabled:**
   - **HTML Validation:** During [site export](export.html), all generated HTML is validated against best practices and accessibility standards
+  - **Formatted HTML:** Exported pages are neatly indented, so they are easier to read
   - **Issues Report:** If validation finds problems, an `__export__issues.html` file is created with detailed diagnostics including line numbers and source code snippets
 
 > **Tip:** Keep Developer Mode disabled for faster exports in production. Enable it when developing themes or troubleshooting HTML issues.

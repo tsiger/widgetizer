@@ -47,7 +47,7 @@ Export versioning and import sizing are documented in [core-export.md](core-expo
 
 ### Developer Tools
 
-- **Enable Developer Mode** (`developer.enabled`, default `false`): shows additional developer tools throughout the application and enables export-time HTML validation (generation of `__export__issues.html` during static site exports).
+- **Enable Developer Mode** (`developer.enabled`, default `false`): shows additional developer tools throughout the application, formats the HTML of exported pages with Prettier (a normal export writes it as rendered), and enables export-time HTML validation (generation of `__export__issues.html` during static site exports).
 
 ## Architecture Overview
 
