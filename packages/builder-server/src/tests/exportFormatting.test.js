@@ -39,10 +39,11 @@ async function exportWith(developerMode, body) {
   const res = await runExport(body);
   assert.equal(res._status, 200, JSON.stringify(res._json));
   const dir = latestExportDir();
+  const reportPath = path.join(dir, "__export__issues.html");
   return {
     page: await fs.readFile(path.join(dir, "index.html"), "utf8"),
     item: await fs.readFile(path.join(dir, "news", "alpha.html"), "utf8"),
-    hasReport: await fs.pathExists(path.join(dir, "__export__issues.html")),
+    report: (await fs.pathExists(reportPath)) ? await fs.readFile(reportPath, "utf8") : null,
   };
 }
 
@@ -80,16 +81,17 @@ after(cleanup);
 
 describe("export formatting", () => {
   it("writes pages and item pages as rendered when developer mode is off", async () => {
-    const { page, item, hasReport } = await exportWith(false);
+    const { page, item, report } = await exportWith(false);
     assert.ok(page.includes(UNFORMATTED), page);
     assert.ok(item.includes(UNFORMATTED), item);
-    assert.equal(hasReport, false);
+    assert.equal(report, null);
   });
 
   it("formats pages and item pages, and writes the issues report, when developer mode is on", async () => {
-    const { page, item, hasReport } = await exportWith(true);
+    const { page, item, report } = await exportWith(true);
     for (const html of [page, item]) assert.match(html, /<main>\n\s+<p>One<\/p>\n\s+<p>Two<\/p>\n\s+<\/main>/);
-    assert.equal(hasReport, true);
+    // The layout's <html> has no lang: one HTML issue on each page. Structured data warnings alone also write a report.
+    assert.equal(report?.match(/element-required-attributes<\/a>/g)?.length, 2, report);
   });
 
   it("links the markdown copy from an unformatted page whose layout writes </HEAD>", async () => {
