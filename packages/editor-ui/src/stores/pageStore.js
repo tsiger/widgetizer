@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { temporal } from "zundo";
+import { isEqual } from "lodash";
 import { getPage } from "../queries/pageManager";
 import { getGlobalWidgets } from "../queries/previewManager";
 import { getSharedAreas } from "../queries/sharedAreaManager";
@@ -131,6 +132,30 @@ function repairIncoming({ sharedAreas, globalWidgets, usedIds }) {
     sharedAreas,
     declaredAreaIds: Object.keys(sharedAreas),
     globalWidgets,
+  });
+}
+
+/**
+ * Drop the undo and redo steps that no longer change anything, once a theme update
+ * was taken into the history: an edit to a setting or area the theme no longer has
+ * leaves a step with nothing in it, and Undo would do nothing. Both lists end with
+ * the entry nearest to what is on screen, so each entry is compared with the next.
+ */
+function dropEmptySteps() {
+  const history = usePageStore.temporal.getState();
+  const keepSteps = (entries) => {
+    const kept = [];
+    let next = selectTemporalState(usePageStore.getState());
+    for (const entry of [...entries].reverse()) {
+      if (isEqual(entry, next)) continue;
+      kept.unshift(entry);
+      next = entry;
+    }
+    return kept;
+  };
+  usePageStore.temporal.setState({
+    pastStates: keepSteps(history.pastStates),
+    futureStates: keepSteps(history.futureStates),
   });
 }
 
@@ -476,6 +501,7 @@ const usePageStore = create(
           history.pause();
           set({ themeSettingsSnapshot: draft ? JSON.parse(JSON.stringify(draft)) : null });
           history.resume();
+          dropEmptySteps();
           return;
         }
         get().applyThemeCorrections(expected, baseline);
@@ -563,6 +589,7 @@ const usePageStore = create(
           themeRevision: state.themeRevision + 1,
         });
         history.resume();
+        dropEmptySteps();
       },
     }),
     {

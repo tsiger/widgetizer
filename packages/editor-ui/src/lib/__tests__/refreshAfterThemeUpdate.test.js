@@ -248,6 +248,29 @@ describe("undo history", () => {
     expect(Object.keys(live().sharedAreas)).toEqual(["side", "before_footer"]);
   });
 
+  it("has no step left for an edit that went with its area or setting", async () => {
+    editPage("First");
+    live().setSharedArea("side", area("s1", "Mine"));
+    editTheme("banner", "Mine");
+    getSharedAreas.mockResolvedValue({ declared: [], retained: [], areas: {} });
+    await refreshAfterThemeUpdate("p1");
+    expect(temporal().pastStates).toHaveLength(1);
+    undo();
+    expect(live().page.widgets.w1.settings.text).toBe("Hi");
+  });
+
+  it("has nothing to redo for an undone edit that went with its area, and keeps the redo of another", async () => {
+    live().setSharedArea("side", area("s1", "Mine"));
+    editPage("First");
+    undo();
+    undo();
+    getSharedAreas.mockResolvedValue({ declared: [], retained: [], areas: {} });
+    await refreshAfterThemeUpdate("p1");
+    expect(temporal().futureStates).toHaveLength(1);
+    temporal().redo();
+    expect(live().page.widgets.w1.settings.text).toBe("First");
+  });
+
   it("does not bring back an area that is gone", async () => {
     live().setSharedArea("side", area("s1", "Mine"));
     editPage("First");
