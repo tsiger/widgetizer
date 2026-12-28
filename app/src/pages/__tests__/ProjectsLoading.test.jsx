@@ -74,4 +74,12 @@ describe("the projects list while it loads", () => {
     await act(async () => pending[1].resolve([{ ...project("p2", "Brewline"), themeVersion: "1.1.0" }]));
     expect(screen.getByText("v1.1.0")).toBeTruthy();
   });
+
+  it("shows the refreshed list at once, though the first load has not answered", async () => {
+    render(<Projects />, { wrapper: MemoryRouter });
+    await act(async () => notifyThemeUpdated("p2"));
+    await act(async () => pending[1].resolve([project("p2", "Brewline")]));
+    expect(screen.queryByText("spinner")).toBeNull();
+    expect(screen.getByText("Brewline")).toBeTruthy();
+  });
 });

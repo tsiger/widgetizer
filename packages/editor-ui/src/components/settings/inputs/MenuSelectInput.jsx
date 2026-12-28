@@ -34,6 +34,7 @@ export default function MenuSelectInput({ id, value = "", onChange }) {
         const menuData = await getAllMenus();
         if (isNewest()) setMenus(menuData);
       } catch (err) {
+        if (isNewest.superseded()) return;
         console.error("Failed to load menus:", err);
         setError("Failed to load menus.");
       } finally {
@@ -52,6 +53,7 @@ export default function MenuSelectInput({ id, value = "", onChange }) {
       if (!isNewest()) return;
       setMenus(menuData);
       setError(null);
+      setLoading(false);
     } catch (err) {
       console.error("Failed to load menus after a theme update:", err);
     }

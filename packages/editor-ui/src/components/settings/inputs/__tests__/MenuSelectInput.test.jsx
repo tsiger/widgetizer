@@ -104,4 +104,24 @@ describe("MenuSelectInput across languages", () => {
     expect(optionLabels()).toEqual(["Select a menu...", "Main", "Footer links"]);
     expect(screen.getByRole("combobox").value).toBe("u-en-main");
   });
+
+  it("keeps the refreshed menus when the first load fails after them", async () => {
+    setSiteLanguages([]);
+    let failFirst;
+    getAllMenus.mockImplementationOnce(() => new Promise((_, reject) => (failFirst = reject)));
+    renderFor("en");
+    getAllMenus.mockResolvedValue([EN_MAIN]);
+    await act(async () => notifyThemeUpdated("p1"));
+    await act(async () => failFirst(new Error("offline")));
+    expect(optionLabels()).toEqual(["Select a menu...", "Main"]);
+  });
+
+  it("shows the refreshed menus at once, though the first load has not answered", async () => {
+    setSiteLanguages([]);
+    getAllMenus.mockReturnValueOnce(new Promise(() => {}));
+    renderFor("en");
+    getAllMenus.mockResolvedValue([EN_MAIN]);
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(optionLabels()).toEqual(["Select a menu...", "Main"]);
+  });
 });

@@ -138,4 +138,12 @@ describe("useMediaState loading the library", () => {
     await answerLast([{ ...pic, usedIn: ["page:u-1"] }]);
     expect(result.current.files[0].usedIn).toEqual(["page:u-1"]);
   });
+
+  it("shows the refreshed files at once, though the first load has not answered", async () => {
+    const { result } = renderHook(() => useMediaState());
+    await act(async () => notifyThemeUpdated("p1"));
+    await answerLast([pic]);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.files).toHaveLength(1);
+  });
 });

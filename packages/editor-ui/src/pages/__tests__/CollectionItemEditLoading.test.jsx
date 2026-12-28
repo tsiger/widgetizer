@@ -149,4 +149,31 @@ describe("the edit-item form while its item loads", () => {
     expect(screen.getByText("editing Launch day")).toBeInTheDocument();
     expect(getCollectionItem).toHaveBeenCalledTimes(1);
   });
+
+  it("ignores the first read of the schema when it answers after the refreshed one, and still loads the item", async () => {
+    useProjectStore.setState({ activeProject: { id: "p1" } });
+    let answerFirst;
+    getCollectionSchema.mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)));
+    open();
+    getCollectionSchema.mockResolvedValue({ ...SCHEMA, displayName: "Articles" });
+    await act(async () => notifyThemeUpdated("p1"));
+    await act(async () => answerFirst(SCHEMA));
+    await answer("launch|", "Launch day");
+    expect(screen.getByText("schema Articles")).toBeInTheDocument();
+    expect(screen.getByText("editing Launch day")).toBeInTheDocument();
+  });
+
+  it("opens the item when only the first read of the schema failed, after the refreshed one arrived", async () => {
+    useProjectStore.setState({ activeProject: { id: "p1" } });
+    let failFirst;
+    getCollectionSchema.mockImplementationOnce(() => new Promise((_, reject) => (failFirst = reject)));
+    open();
+    getCollectionSchema.mockResolvedValue({ ...SCHEMA, displayName: "Articles" });
+    await act(async () => notifyThemeUpdated("p1"));
+    await answer("launch|", "Launch day");
+    await act(async () => failFirst(new Error("offline")));
+    expect(screen.getByText("editing Launch day")).toBeInTheDocument();
+    expect(screen.getByText("schema Articles")).toBeInTheDocument();
+    expect(showToast).not.toHaveBeenCalled();
+  });
 });

@@ -69,7 +69,7 @@ export default function Projects() {
       const projectsData = await getAllProjects();
       if (isNewest()) setProjects(projectsData);
     } catch (err) {
-      showToast(err.message, "error");
+      if (!isNewest.superseded()) showToast(err.message, "error");
     } finally {
       setLoading(false);
     }
@@ -108,7 +108,7 @@ export default function Projects() {
         const projectsData = await getAllProjects();
         if (isNewest()) setProjects(projectsData);
       } catch (err) {
-        showToast(err.message, "error");
+        if (!isNewest.superseded()) showToast(err.message, "error");
       } finally {
         setLoading(false);
       }
@@ -122,7 +122,9 @@ export default function Projects() {
       const isNewest = loads.start();
       try {
         const projectsData = await getAllProjects();
-        if (isNewest()) setProjects(projectsData);
+        if (!isNewest()) return;
+        setProjects(projectsData);
+        setLoading(false);
       } catch (err) {
         console.error("Failed to load projects after a theme update:", err);
       }

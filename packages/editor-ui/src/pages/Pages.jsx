@@ -78,6 +78,7 @@ export default function Pages() {
       // Site-preview gate) so they re-check after an in-place create/delete.
       usePageListStore.getState().notifyPagesChanged();
     } catch (error) {
+      if (isNewest.superseded()) return;
       console.error("Error loading pages:", error);
       setLoadFailed(true);
       showToast(t("pages.toasts.loadError"), "error");
@@ -177,6 +178,7 @@ export default function Pages() {
         setLoadFailed(false);
         usePageListStore.getState().notifyPagesChanged();
       } catch (error) {
+        if (isNewest.superseded()) return;
         console.error("Error loading pages:", error);
         setLoadFailed(true);
         showToast(t("pages.toasts.loadError"), "error");
@@ -195,6 +197,7 @@ export default function Pages() {
       if (!isNewest()) return;
       setPages(data);
       setLoadFailed(false);
+      setLoading(false);
     } catch (error) {
       console.error("Error loading pages after a theme update:", error);
     }

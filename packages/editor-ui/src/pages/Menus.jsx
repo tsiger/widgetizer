@@ -48,6 +48,7 @@ export default function Menus() {
       if (!isNewest()) return;
       setMenus(menuData);
     } catch (error) {
+      if (isNewest.superseded()) return;
       console.error("Failed to load menus:", error);
       showToast(t("menus.toasts.loadError"), "error");
     } finally {
@@ -71,7 +72,9 @@ export default function Menus() {
     const isNewest = loads.start();
     try {
       const menuData = await getAllMenus();
-      if (isNewest()) setMenus(menuData);
+      if (!isNewest()) return;
+      setMenus(menuData);
+      setLoading(false);
     } catch (error) {
       console.error("Failed to load menus after a theme update:", error);
     }

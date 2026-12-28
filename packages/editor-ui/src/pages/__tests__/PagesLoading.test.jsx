@@ -147,4 +147,21 @@ describe("the pages list while it loads", () => {
     expect(screen.getByText("Careers")).toBeTruthy();
     expect(spinnerShown()).toBe(false);
   });
+
+  it("says nothing about an older load that fails after the refreshed list arrived", async () => {
+    renderList();
+    await act(async () => notifyThemeUpdated("p1"));
+    await act(async () => pending[1].resolve([EN_ABOUT, EN_CAREERS]));
+    await act(async () => pending[0].reject(new Error("offline")));
+    expect(screen.getByText("Careers")).toBeTruthy();
+    expect(showToast).not.toHaveBeenCalledWith("pages.toasts.loadError", "error");
+  });
+
+  it("shows a refreshed list at once, though the first load has not answered", async () => {
+    renderList();
+    await act(async () => notifyThemeUpdated("p1"));
+    await act(async () => pending[1].resolve([EN_ABOUT]));
+    expect(screen.getByText("About")).toBeTruthy();
+    expect(spinnerShown()).toBe(false);
+  });
 });

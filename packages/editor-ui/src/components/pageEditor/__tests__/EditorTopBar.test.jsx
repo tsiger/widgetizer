@@ -328,6 +328,18 @@ describe("EditorTopBar language menu before it knows the versions", () => {
     fireEvent.click(unknown);
     expect(createPageLanguageVersion).not.toHaveBeenCalled();
   });
+
+  it("offers it when a refresh after a theme update loaded the list before the first load failed", async () => {
+    let failFirst;
+    getAllPages.mockReset().mockImplementationOnce(() => new Promise((_, reject) => (failFirst = reject)));
+    renderFor(EN_ABOUT);
+    openMenu();
+    getAllPages.mockResolvedValue([EN_ABOUT]);
+    await act(async () => notifyThemeUpdated("p1"));
+    await act(async () => failFirst(new Error("offline")));
+    expect(screen.queryByRole("button", { name: "common.languages.unknown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "common.languages.checking" })).toBeNull();
+  });
 });
 
 // The pages list keeps its language tab in the URL; going back from the editor

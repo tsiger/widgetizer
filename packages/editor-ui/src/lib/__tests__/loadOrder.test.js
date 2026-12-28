@@ -16,3 +16,13 @@ it("applies the earlier load when the later one never answers", () => {
   loads.start();
   expect(first()).toBe(true);
 });
+
+it("says whether a newer load was applied, for a failure that then has nothing to report", () => {
+  const loads = createLoadOrder();
+  const first = loads.start();
+  const second = loads.start();
+  expect(first.superseded()).toBe(false);
+  second();
+  expect(first.superseded()).toBe(true);
+  expect(second.superseded()).toBe(false);
+});

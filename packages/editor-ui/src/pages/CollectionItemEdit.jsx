@@ -14,6 +14,7 @@ import { invalidateMediaCache } from "../queries/mediaManager";
 import { invalidateLinkTargetsCache } from "../hooks/useLinkTargets";
 import useGuardedFormPage from "../hooks/useGuardedFormPage";
 import useOnThemeUpdate from "../hooks/useOnThemeUpdate";
+import { createLoadOrder } from "../lib/loadOrder";
 import { itemEditHref, itemsListHref } from "../lib/contentRoutes";
 import { useEditorPath } from "../lib/routeBase.jsx";
 
@@ -48,14 +49,23 @@ export default function CollectionItemEdit() {
   const { navigateSafely, getDirtyTitle } = useGuardedFormPage(isDirty);
   const editorPath = useEditorPath();
 
+  const [schemaLoads] = useState(createLoadOrder);
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getCollectionSchema(type), getCollectionItem(type, slug, language)])
-      .then(([schemaData, itemData]) => {
-        if (cancelled) return;
-        setSchema(schemaData);
-        setItem(itemData);
-      })
+    const isNewestSchema = schemaLoads.start();
+    const schemaRead = getCollectionSchema(type).then(
+      (schemaData) => {
+        if (!cancelled && isNewestSchema()) setSchema(schemaData);
+      },
+      (err) => {
+        // A theme update's own read already brought a newer schema.
+        if (!isNewestSchema.superseded()) throw err;
+      },
+    );
+    const itemRead = getCollectionItem(type, slug, language).then((itemData) => {
+      if (!cancelled) setItem(itemData);
+    });
+    Promise.all([schemaRead, itemRead])
       .catch((err) => {
         if (!cancelled) showToast(err.message || t("collectionsForm.loadError"), "error");
       })
@@ -75,13 +85,16 @@ export default function CollectionItemEdit() {
   // A theme update can change the collection's fields. The form keeps what was
   // typed, and keeps the schema it has if this read fails.
   useOnThemeUpdate(() => {
+    const isNewestSchema = schemaLoads.start();
     getCollectionSchema(type)
       .then((data) => {
-        if (currentType.current === type) setSchema(data);
+        if (currentType.current === type && isNewestSchema()) setSchema(data);
       })
       .catch((err) => {
         // Gone from the theme: nothing typed here can be saved any more.
-        if (err?.status === 404 && currentType.current === type) showToast(err.message || t("collectionsForm.loadError"), "error");
+        if (err?.status === 404 && currentType.current === type && !isNewestSchema.superseded()) {
+          showToast(err.message || t("collectionsForm.loadError"), "error");
+        }
       });
   });
 

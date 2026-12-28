@@ -80,7 +80,7 @@ export default function useMediaState() {
       const loaded = await readMediaFiles(activeProject.id, forceRefresh);
       if (isNewest()) setFiles(loaded);
     } catch {
-      showToast("Failed to load media files", "error");
+      if (!isNewest.superseded()) showToast("Failed to load media files", "error");
     } finally {
       setLoading(false);
     }
@@ -105,7 +105,7 @@ export default function useMediaState() {
         const loaded = await readMediaFiles(activeProject.id, false);
         if (isNewest()) setFiles(loaded);
       } catch {
-        showToast("Failed to load media files", "error");
+        if (!isNewest.superseded()) showToast("Failed to load media files", "error");
       } finally {
         setLoading(false);
       }
@@ -119,7 +119,9 @@ export default function useMediaState() {
     const isNewest = loads.start();
     try {
       const loaded = await readMediaFiles(projectId, false);
-      if (isNewest()) setFiles(loaded);
+      if (!isNewest()) return;
+      setFiles(loaded);
+      setLoading(false);
     } catch (error) {
       console.error("Failed to load media files after a theme update:", error);
     }

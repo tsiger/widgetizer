@@ -110,6 +110,7 @@ export default function EditorTopBar({
         setAllPages(pages);
         setAllPagesState("ready");
       } catch (error) {
+        if (isNewest.superseded()) return;
         console.error("Failed to load pages:", error);
         setAllPagesState("unknown");
       }
