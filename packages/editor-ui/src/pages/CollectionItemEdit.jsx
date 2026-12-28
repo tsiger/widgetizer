@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft } from "lucide-react";
@@ -13,6 +13,7 @@ import { getCollectionSchema, getCollectionItem, updateCollectionItem } from "..
 import { invalidateMediaCache } from "../queries/mediaManager";
 import { invalidateLinkTargetsCache } from "../hooks/useLinkTargets";
 import useGuardedFormPage from "../hooks/useGuardedFormPage";
+import useOnThemeUpdate from "../hooks/useOnThemeUpdate";
 import { itemEditHref, itemsListHref } from "../lib/contentRoutes";
 import { useEditorPath } from "../lib/routeBase.jsx";
 
@@ -66,6 +67,23 @@ export default function CollectionItemEdit() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type, slug, language]);
+
+  const currentType = useRef(type);
+  useEffect(() => {
+    currentType.current = type;
+  }, [type]);
+  // A theme update can change the collection's fields. The form keeps what was
+  // typed, and keeps the schema it has if this read fails.
+  useOnThemeUpdate(() => {
+    getCollectionSchema(type)
+      .then((data) => {
+        if (currentType.current === type) setSchema(data);
+      })
+      .catch((err) => {
+        // Gone from the theme: nothing typed here can be saved any more.
+        if (err?.status === 404 && currentType.current === type) showToast(err.message || t("collectionsForm.loadError"), "error");
+      });
+  });
 
   const handleSubmit = async (formData) => {
     setIsSubmitting(true);

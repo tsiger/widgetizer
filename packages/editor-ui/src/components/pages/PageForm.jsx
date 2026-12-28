@@ -1,5 +1,5 @@
 /* eslint-disable react-hooks/incompatible-library */
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Controller, useForm } from "react-hook-form";
 import { ChevronDown, ChevronUp } from "lucide-react";
@@ -18,6 +18,8 @@ import {
   translationGroupIdOf,
 } from "@widgetizer/core/contentAddress";
 import { getAllPages } from "../../queries/pageManager";
+import { createLoadOrder } from "../../lib/loadOrder";
+import useOnThemeUpdate from "../../hooks/useOnThemeUpdate";
 import ParentPagePicker from "./ParentPagePicker";
 import { usePageSettingsFields } from "../../extension/PluginProvider.jsx";
 
@@ -109,19 +111,20 @@ export default function PageForm({
   // Candidates for the parent picker. Loaded here so both callers (add + edit)
   // get the field without threading a prop through each.
   const [allPages, setAllPages] = useState([]);
-  useEffect(() => {
-    let cancelled = false;
+  const [pageLoads] = useState(createLoadOrder);
+  const loadPages = useCallback(() => {
+    const isNewest = pageLoads.start();
     getAllPages()
       .then((pages) => {
-        if (!cancelled) setAllPages(Array.isArray(pages) ? pages : []);
+        if (isNewest()) setAllPages(Array.isArray(pages) ? pages : []);
       })
       .catch(() => {
-        // A failed load just leaves the picker empty; the field is optional.
+        // A failed load leaves the picker as it is (empty at first); the field is optional.
       });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  }, [pageLoads]);
+  useEffect(() => loadPages(), [loadPages]);
+  // A theme update can add pages.
+  useOnThemeUpdate(loadPages);
 
   // A page cannot parent itself, its own descendants (that is a cycle), or be
   // parented by the homepage — every trail already starts there. Nor by its own

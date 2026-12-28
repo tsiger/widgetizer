@@ -38,10 +38,17 @@ vi.mock("../../lib/routeBase.jsx", () => ({ useEditorPath: () => (path) => path 
 vi.mock("../../components/layout/PageLayout", () => ({ default: ({ children }) => <div>{children}</div> }));
 vi.mock("../../components/ui/LoadingSpinner", () => ({ default: () => <p>spinner</p> }));
 vi.mock("../../components/collections/CollectionItemForm", () => ({
-  default: ({ initialData }) => <p>editing {initialData.title}</p>,
+  default: ({ initialData, schema }) => (
+    <>
+      <p>editing {initialData.title}</p>
+      <p>schema {schema.displayName}</p>
+    </>
+  ),
 }));
 
 const { default: CollectionItemEdit } = await import("../CollectionItemEdit.jsx");
+const { default: useProjectStore } = await import("../../stores/projectStore");
+const { notifyThemeUpdated } = await import("../../lib/themeUpdateListeners.js");
 
 const SCHEMA = { type: "news", displayName: "News" };
 let pending;
@@ -130,5 +137,16 @@ describe("the edit-item form while its item loads", () => {
     // StrictMode runs the load twice; only the second, still-current one may answer.
     await act(async () => replies.forEach((resolve, i) => resolve({ slug: "launch", title: `Launch day #${i + 1}` })));
     expect(screen.getByText(`editing Launch day #${replies.length}`)).toBeInTheDocument();
+  });
+
+  it("takes the schema a theme update brought without loading the item again", async () => {
+    useProjectStore.setState({ activeProject: { id: "p1" } });
+    open();
+    await answer("launch|", "Launch day");
+    getCollectionSchema.mockResolvedValue({ ...SCHEMA, displayName: "Articles" });
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(screen.getByText("schema Articles")).toBeInTheDocument();
+    expect(screen.getByText("editing Launch day")).toBeInTheDocument();
+    expect(getCollectionItem).toHaveBeenCalledTimes(1);
   });
 });

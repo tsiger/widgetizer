@@ -51,8 +51,12 @@ function readSchemas(projectId, force) {
   return promise;
 }
 
-/** Show a read's answer, unless a later read was started (or the screen moved on) since. */
-async function applyRead(promise, latestRead, { setSchemas, setError, setLoading }) {
+/**
+ * Show a read's answer, unless a later read was started (or the screen moved on)
+ * since. `keepOnFailure`: a refresh in the background, whose failure leaves the
+ * schemas already loaded on screen.
+ */
+async function applyRead(promise, latestRead, { setSchemas, setError, setLoading }, keepOnFailure = () => false) {
   const readId = ++latestRead.current;
   const isLatest = () => readId === latestRead.current;
   try {
@@ -62,7 +66,7 @@ async function applyRead(promise, latestRead, { setSchemas, setError, setLoading
       setError(null);
     }
   } catch (err) {
-    if (isLatest()) {
+    if (isLatest() && !keepOnFailure()) {
       setError(err);
       setSchemas([]);
     }
@@ -100,8 +104,17 @@ export default function useCollections() {
   // An invalidation reads again while the current schemas stay on screen.
   useEffect(() => {
     if (!activeProjectId) return;
+    let loaded = false; // this project's schemas are on screen
     const read = () =>
-      applyRead(readSchemas(activeProjectId, false), latestRead, { setSchemas, setError, setLoading });
+      applyRead(
+        readSchemas(activeProjectId, false).then((data) => {
+          loaded = true;
+          return data;
+        }),
+        latestRead,
+        { setSchemas, setError, setLoading },
+        () => loaded,
+      );
     read();
     const onInvalidate = (projectId) => {
       if (projectId === activeProjectId) read();

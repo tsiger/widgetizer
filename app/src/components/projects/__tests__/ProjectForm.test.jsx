@@ -324,3 +324,15 @@ describe("after a save", () => {
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
   });
 });
+
+describe("ProjectForm when only the theme version changes", () => {
+  it("shows the new version and keeps what was typed", async () => {
+    const { rerender } = render(<ProjectForm initialData={PROJECT} onSubmit={vi.fn()} submitLabel="Save" />);
+    await screen.findByRole("tablist");
+    const name = document.getElementById("name");
+    fireEvent.change(name, { target: { value: "Typed" } });
+    rerender(<ProjectForm initialData={{ ...PROJECT, themeVersion: "0.9.11" }} onSubmit={vi.fn()} submitLabel="Save" />);
+    expect(screen.getByText("v0.9.11")).toBeInTheDocument();
+    expect(name.value).toBe("Typed");
+  });
+});

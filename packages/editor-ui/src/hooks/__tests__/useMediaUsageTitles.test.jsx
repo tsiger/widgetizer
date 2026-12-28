@@ -5,7 +5,7 @@
  * says so, instead of quietly showing `page:<uuid>`.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 
 const getAllPages = vi.fn();
 const getCollectionSchemas = vi.fn();
@@ -17,6 +17,8 @@ vi.mock("../../queries/collectionManager", () => ({
 }));
 
 const { default: useMediaUsageTitles } = await import("../useMediaUsageTitles.js");
+const { default: useProjectStore } = await import("../../stores/projectStore");
+const { notifyThemeUpdated } = await import("../../lib/themeUpdateListeners.js");
 
 beforeEach(() => {
   getAllPages.mockReset();
@@ -48,5 +50,22 @@ describe("useMediaUsageTitles", () => {
     const { result } = renderHook(() => useMediaUsageTitles({ ...args, project: null, onError: vi.fn() }));
     expect(result.current).toEqual({});
     expect(getAllPages).not.toHaveBeenCalled();
+  });
+
+  it("names a page a theme update added, and keeps the titles when that read fails", async () => {
+    useProjectStore.setState({ activeProject: { id: "p1" } });
+    getAllPages.mockResolvedValue([{ id: "about", uuid: "u-1", name: "About", language: "en" }]);
+    const onError = vi.fn();
+    const { result } = renderHook(() => useMediaUsageTitles({ ...args, onError }));
+    await waitFor(() => expect(result.current["page:u-1"]).toBe("About"));
+
+    getAllPages.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(result.current["page:u-1"]).toBe("About");
+    expect(onError).not.toHaveBeenCalled();
+
+    getAllPages.mockResolvedValue([{ id: "events", uuid: "u-2", name: "Events", language: "en" }]);
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(result.current["page:u-2"]).toBe("Events");
   });
 });

@@ -18,6 +18,7 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }), T
 import PageForm from "../PageForm.jsx";
 import { PluginProvider } from "../../../extension/PluginProvider.jsx";
 import useProjectStore from "../../../stores/projectStore";
+import { notifyThemeUpdated } from "../../../lib/themeUpdateListeners.js";
 
 const PAGE = { id: "about", uuid: "u-about", name: "About", slug: "about", parentPageUuid: "u-parent" };
 
@@ -361,3 +362,22 @@ describe("PageForm address prefix", () => {
   });
 });
 
+describe("PageForm after a theme update", () => {
+  it("offers an added page as parent and keeps what was typed", async () => {
+    useProjectStore.setState({ activeProject: { id: "p1", defaultLanguage: "en", languages: [] } });
+    allPages = [{ uuid: "u-parent", slug: "services", name: "Services" }];
+    const { container } = render(<PageForm initialData={PAGE} onSubmit={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /forms\.project\.moreSettings/ }));
+    await waitFor(() => expect(container.querySelector("#parent-page").textContent).toContain("Services"));
+    fireEvent.change(container.querySelector("#name"), { target: { value: "Typed" } });
+
+    fireEvent.click(container.querySelector("#parent-page"));
+    expect(container.textContent).not.toContain("Events");
+
+    allPages = [...allPages, { uuid: "u-events", slug: "events", name: "Events" }];
+    notifyThemeUpdated("p1");
+    await waitFor(() => expect(container.textContent).toContain("Events"));
+    expect(container.querySelector("#name").value).toBe("Typed");
+    expect(container.querySelector("#parent-page").textContent).toContain("Services");
+  });
+});

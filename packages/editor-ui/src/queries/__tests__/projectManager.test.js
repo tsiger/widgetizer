@@ -206,11 +206,17 @@ describe("projectManager applyThemeUpdate", () => {
     const { invalidateThemeLocale } = await import("../../hooks/useThemeLocale");
     const { invalidateCollectionSchemas } = await import("../../hooks/useCollections");
     const { invalidateLinkTargetsCache } = await import("../../hooks/useLinkTargets");
-    const { applyThemeUpdate, dropThemeDerivedData } = await import("../projectManager");
+    const { applyThemeUpdate, dropThemeDerivedData, getAllProjects } = await import("../projectManager");
     const { default: useIconsStore } = await import("../../stores/iconsStore");
     const clearIcons = vi.spyOn(useIconsStore.getState(), "invalidate");
     const { invalidateMediaCache } = await import("../mediaManager");
+    // Mounted screens and the sidebar read again; the projects list shows the version.
+    const notified = vi.fn();
+    const { onThemeUpdated } = await import("../../lib/themeUpdateListeners.js");
+    onThemeUpdated(notified);
+    const { default: usePageListStore } = await import("../../stores/pageListStore");
     const invalidations = [
+      notified,
       invalidateThemeLocale,
       invalidateCollectionSchemas,
       invalidateLinkTargetsCache,
@@ -229,7 +235,13 @@ describe("projectManager applyThemeUpdate", () => {
     expect(announceThemeUpdate.mock.calls).toEqual([["p1"]]);
 
     // What a tab that was told runs: the same refresh, without telling the others again.
+    const pagesVersion = usePageListStore.getState().version;
+    apiFetchJson.mockResolvedValueOnce([{ id: "p1", themeVersion: "1.0.0" }]);
+    await getAllProjects();
     dropThemeDerivedData("p2");
+    expect(usePageListStore.getState().version).toBe(pagesVersion + 1);
+    apiFetchJson.mockResolvedValueOnce([{ id: "p1", themeVersion: "1.1.0" }]);
+    expect((await getAllProjects())[0].themeVersion).toBe("1.1.0");
     for (const invalidate of invalidations) expect(invalidate).toHaveBeenCalledWith("p2");
     expect(announceThemeUpdate).toHaveBeenCalledTimes(1);
     vi.doUnmock("../../hooks/useThemeLocale");

@@ -5,13 +5,14 @@
  * pointing a Greek header at the English menu renders English labels.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const getAllMenus = vi.fn();
 vi.mock("../../../../queries/menuManager", () => ({ getAllMenus: (...args) => getAllMenus(...args) }));
 
 const { default: MenuSelectInput } = await import("../MenuSelectInput.jsx");
 const { default: useProjectStore } = await import("../../../../stores/projectStore");
+const { notifyThemeUpdated } = await import("../../../../lib/themeUpdateListeners.js");
 const { EditingLanguageProvider } = await import("../../../../lib/editingLanguage.jsx");
 
 const EN_MAIN = { id: "main", uuid: "u-en-main", name: "Main", language: "en" };
@@ -86,5 +87,21 @@ describe("MenuSelectInput across languages", () => {
     await waitFor(() => expect(screen.queryByRole("combobox")).toBeTruthy());
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "u-el-main" } });
     expect(onChange).toHaveBeenCalledWith("u-el-main");
+  });
+
+  it("offers the menus a theme update added, keeping the choice and the old list if the read fails", async () => {
+    setSiteLanguages([]);
+    getAllMenus.mockResolvedValue([EN_MAIN]);
+    renderFor("en", "u-en-main");
+    await waitFor(() => expect(screen.queryByRole("combobox")).toBeTruthy());
+
+    getAllMenus.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(optionLabels()).toEqual(["Select a menu...", "Main"]);
+
+    getAllMenus.mockResolvedValue([EN_MAIN, { ...EN_MAIN, id: "links", uuid: "u-links", name: "Footer links" }]);
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(optionLabels()).toEqual(["Select a menu...", "Main", "Footer links"]);
+    expect(screen.getByRole("combobox").value).toBe("u-en-main");
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getAllPages } from "../queries/pageManager";
 import { getCollectionSchemas, getCollectionItems } from "../queries/collectionManager";
+import useOnThemeUpdate from "./useOnThemeUpdate";
 import { buildUsageTitleMap } from "../utils/mediaUsageDisplay";
 
 /**
@@ -22,8 +23,16 @@ export default function useMediaUsageTitles({ project, defaultLanguage, language
     onErrorRef.current = onError;
   });
 
+  // Bumped by a theme update, which can add pages and change item titles: the
+  // titles load again, and stay as they are if that fails.
+  const [refresh, setRefresh] = useState(0);
+  const loadedRefresh = useRef(0);
+  useOnThemeUpdate(() => setRefresh((count) => count + 1));
+
   useEffect(() => {
     let cancelled = false;
+    const isRefresh = loadedRefresh.current !== refresh;
+    loadedRefresh.current = refresh;
     async function loadUsageTitles() {
       if (!project) {
         setUsageTitleMap({});
@@ -53,6 +62,10 @@ export default function useMediaUsageTitles({ project, defaultLanguage, language
         if (!cancelled) setUsageTitleMap(buildUsageTitleMap({ pages, collections, defaultLanguage }));
       } catch (error) {
         if (cancelled) return;
+        if (isRefresh) {
+          console.error("Failed to load usage titles after a theme update:", error);
+          return;
+        }
         setUsageTitleMap(buildUsageTitleMap());
         onErrorRef.current?.(error);
       }
@@ -62,7 +75,7 @@ export default function useMediaUsageTitles({ project, defaultLanguage, language
     return () => {
       cancelled = true;
     };
-  }, [project, defaultLanguage, languages]);
+  }, [project, defaultLanguage, languages, refresh]);
 
   return usageTitleMap;
 }

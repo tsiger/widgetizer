@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getCollectionItems } from "../queries/collectionManager";
+import useOnThemeUpdate from "./useOnThemeUpdate";
 import useProjectStore, { useDefaultLanguage, useExtraLanguages } from "../stores/projectStore";
 
 /**
@@ -126,6 +127,27 @@ export default function useCollectionItems(type, params) {
       latestLoad.current += 1;
     };
   }, [activeProjectId, type, paramsKey, languageKey]);
+
+  // Titles and the invalid mark come from the collection's schema, which a theme
+  // update can change. This read stays in the background: the items on screen
+  // stay until it answers, and if it fails, and a load already running carries on.
+  const latestRefresh = useRef(0);
+  useOnThemeUpdate(async () => {
+    if (!type) return;
+    const refresh = ++latestRefresh.current;
+    const load = latestLoad.current;
+    const superseded = () => refresh !== latestRefresh.current || load !== latestLoad.current;
+    try {
+      const merged = await readItems(type, paramsKey, languageKey, superseded);
+      if (merged === null || superseded()) return;
+      latestLoad.current += 1; // a load still running read the items before this
+      setItems(merged);
+      setError(null);
+      setLoading(false);
+    } catch (err) {
+      console.error("Failed to load the items after a theme update:", err);
+    }
+  });
 
   // `refetch` keeps one identity and always loads for the current collection,
   // project and languages: a caller holding it from an earlier render (an edit

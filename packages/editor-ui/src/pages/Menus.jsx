@@ -13,6 +13,8 @@ import useFormatDate from "../hooks/useFormatDate";
 import { hasIncompleteReferenceCleanup } from "../lib/referenceCleanupWarning";
 
 import { getAllMenus, deleteMenu, duplicateMenu } from "../queries/menuManager";
+import { createLoadOrder } from "../lib/loadOrder";
+import useOnThemeUpdate from "../hooks/useOnThemeUpdate";
 import { sortItemsByCopyName } from "../utils/copyNameSort";
 
 import useToastStore from "../stores/toastStore";
@@ -38,9 +40,12 @@ export default function Menus() {
   const defaultLanguage = useDefaultLanguage();
   const [activeLanguage, setActiveLanguage] = useListLanguage();
 
+  const [loads] = useState(createLoadOrder);
   const loadMenus = async () => {
+    const isNewest = loads.start();
     try {
       const menuData = await getAllMenus();
+      if (!isNewest()) return;
       setMenus(menuData);
     } catch (error) {
       console.error("Failed to load menus:", error);
@@ -60,6 +65,17 @@ export default function Menus() {
     loadMenus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.key, activeProject?.id]);
+
+  // A theme update can add menus. The list stays as it is if this read fails.
+  useOnThemeUpdate(async () => {
+    const isNewest = loads.start();
+    try {
+      const menuData = await getAllMenus();
+      if (isNewest()) setMenus(menuData);
+    } catch (error) {
+      console.error("Failed to load menus after a theme update:", error);
+    }
+  });
 
   useEffect(() => {
     function handleClickOutside(event) {

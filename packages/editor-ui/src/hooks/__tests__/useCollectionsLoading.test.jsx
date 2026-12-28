@@ -184,4 +184,12 @@ describe("useCollections", () => {
     expect(view(result)).toEqual({ schemas: NEWS, loading: false, error: null });
     expect(getCollectionSchemas).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps the schemas on screen when the read after an invalidation fails", async () => {
+    const { result } = renderHook(() => useCollections());
+    await answerLast(NEWS);
+    act(() => invalidateCollectionSchemas("p1"));
+    await act(async () => pending[1].reject(new Error("offline")));
+    expect(view(result)).toEqual({ schemas: NEWS, loading: false, error: null });
+  });
 });

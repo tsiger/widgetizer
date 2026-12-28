@@ -1,6 +1,8 @@
 import { hreflangCase } from "@widgetizer/core/languages";
 import { useState, useEffect, useMemo } from "react";
 import { getAllMenus } from "../../../queries/menuManager";
+import { createLoadOrder } from "../../../lib/loadOrder";
+import useOnThemeUpdate from "../../../hooks/useOnThemeUpdate";
 import { useDefaultLanguage, useIsMultilang } from "../../../stores/projectStore";
 import { useEditingLanguage } from "../../../lib/editingLanguage.jsx";
 
@@ -23,12 +25,14 @@ export default function MenuSelectInput({ id, value = "", onChange }) {
   const defaultLanguage = useDefaultLanguage();
   const editingLanguage = useEditingLanguage();
 
+  const [loads] = useState(createLoadOrder);
   useEffect(() => {
     const loadMenus = async () => {
+      const isNewest = loads.start();
       try {
         setLoading(true);
         const menuData = await getAllMenus();
-        setMenus(menuData);
+        if (isNewest()) setMenus(menuData);
       } catch (err) {
         console.error("Failed to load menus:", err);
         setError("Failed to load menus.");
@@ -38,7 +42,20 @@ export default function MenuSelectInput({ id, value = "", onChange }) {
     };
 
     loadMenus();
-  }, []);
+  }, [loads]);
+
+  // A theme update can add menus. The choices stay as they are if this read fails.
+  useOnThemeUpdate(async () => {
+    const isNewest = loads.start();
+    try {
+      const menuData = await getAllMenus();
+      if (!isNewest()) return;
+      setMenus(menuData);
+      setError(null);
+    } catch (err) {
+      console.error("Failed to load menus after a theme update:", err);
+    }
+  });
 
   const inLanguage = useMemo(
     () => (isMultilang ? menus.filter((m) => (m.language || defaultLanguage) === editingLanguage) : menus),
