@@ -8,10 +8,8 @@ import { render, screen, act, waitFor, fireEvent } from "@testing-library/react"
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 vi.mock("../../../hooks/useThemeLocale", () => ({ useThemeLocale: () => ({ tTheme: (key) => key }) }));
-vi.mock("../../../stores/pageStore", () => {
-  const state = { globalWidgets: {}, sharedAreas: {}, loadedProjectId: "proj" };
-  return { default: (selector) => (selector ? selector(state) : state) };
-});
+const pageState = { globalWidgets: {}, sharedAreas: {}, loadedProjectId: "proj", themeRevision: 0 };
+vi.mock("../../../stores/pageStore", () => ({ default: (selector) => (selector ? selector(pageState) : pageState) }));
 vi.mock("../../../stores/projectStore", () => {
   const state = { activeProject: { id: "proj" } };
   return { default: (selector) => (selector ? selector(state) : state) };
@@ -48,6 +46,7 @@ const capacity = () =>
 
 let errorSpy;
 beforeEach(() => {
+  pageState.themeRevision = 0;
   fetchPreviewToken.mockReset();
   editorFetchJson.mockReset();
   errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -176,5 +175,48 @@ describe("PreviewPanel page switch during the first load", () => {
     await waitFor(() => expect(view.container.querySelector("iframe")?.getAttribute("src")).toContain("/render/t2"));
     expect(fetchPreviewToken).toHaveBeenCalledTimes(2);
     expect(fetchPreviewToken.mock.calls[1][0].id).toBe("p2");
+  });
+});
+
+describe("PreviewPanel after a theme update applied in another tab", () => {
+  const ready = (view) =>
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "PREVIEW_READY", payload: {} },
+          origin: window.location.origin,
+          source: view.container.querySelector("iframe").contentWindow,
+        }),
+      );
+    });
+  const wait = (ms) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+
+  it("renders the same content again, once", async () => {
+    const view = await loaded();
+    ready(view);
+    fetchPreviewToken.mockResolvedValue({ token: "t2" });
+    pageState.themeRevision = 1;
+    view.rerender(<Panel ids={["w1"]} />);
+    await waitFor(() => expect(view.container.querySelector("iframe").getAttribute("src")).toContain("/render/t2"), {
+      timeout: 2000,
+    });
+    ready(view);
+    await wait(500);
+    expect(fetchPreviewToken).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders again when the update arrives while the first document is being made", async () => {
+    let answer;
+    fetchPreviewToken.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    fetchPreviewToken.mockResolvedValue({ token: "t2" });
+    const view = render(<Panel ids={["w1"]} />);
+    await waitFor(() => expect(fetchPreviewToken).toHaveBeenCalledTimes(1));
+    pageState.themeRevision = 1;
+    view.rerender(<Panel ids={["w1"]} />);
+    await act(async () => answer({ token: "t1" }));
+    await waitFor(() => expect(view.container.querySelector("iframe").getAttribute("src")).toContain("/render/t2"));
+    ready(view);
+    await wait(500);
+    expect(fetchPreviewToken).toHaveBeenCalledTimes(2);
   });
 });

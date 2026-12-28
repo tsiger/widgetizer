@@ -30,7 +30,7 @@ const asSaved = (value) => (value === undefined ? undefined : JSON.parse(JSON.st
 const matchesSaved = (current, saved) => isEqual(asSaved(current), saved);
 
 /** Ids of the shared areas whose content differs from their saved copy. */
-function changedAreaIds({ sharedAreas, originalSharedAreas }) {
+export function changedAreaIds({ sharedAreas, originalSharedAreas }) {
   return Object.keys(sharedAreas || {}).filter((id) => !matchesSaved(sharedAreas[id], originalSharedAreas?.[id]));
 }
 

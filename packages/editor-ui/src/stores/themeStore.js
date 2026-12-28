@@ -363,6 +363,18 @@ const useThemeStore = create((set, get) => {
     },
 
     /**
+     * Take the theme a theme update left on the server, under the user's unsaved
+     * changes, for a store that has settings loaded. The caller read it after the
+     * update and after any save that ran since.
+     * @returns {Array<{ id: string, code: string }>} unsaved changes that could not
+     *   be kept, because the theme no longer has that setting
+     */
+    adoptUpdatedTheme: (serverTheme) => {
+      const { originalSettings, settings } = get();
+      return adoptServerTheme(serverTheme, diffThemeSettings(originalSettings, settings), originalSettings);
+    },
+
+    /**
      * After a successful external save, snapshot the current settings as
      * the new "original" baseline so dirty detection resets.
      */

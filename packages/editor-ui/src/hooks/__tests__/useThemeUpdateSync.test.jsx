@@ -15,6 +15,14 @@ vi.mock("../../queries/projectManager.js", () => ({
   dropThemeDerivedData: (id) => dropThemeDerivedData(id),
 }));
 
+const refreshAfterThemeUpdate = vi.fn();
+vi.mock("../../lib/refreshAfterThemeUpdate.js", () => ({
+  refreshAfterThemeUpdate: (id) => refreshAfterThemeUpdate(id),
+}));
+const showToast = vi.fn();
+vi.mock("../../stores/toastStore.js", () => ({ default: { getState: () => ({ showToast }) } }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+
 const { useThemeUpdateSync } = await import("../useThemeUpdateSync.js");
 const { announceThemeUpdate } = await import("../../lib/themeUpdateChannel.js");
 const { announceActiveProjectChange } = await import("../../lib/activeProjectChannel.js");
@@ -27,6 +35,8 @@ beforeEach(() => {
   vi.stubGlobal("BroadcastChannel", MockBroadcastChannel);
   getActiveProject.mockReset().mockResolvedValue({ id: "p1" });
   dropThemeDerivedData.mockReset();
+  refreshAfterThemeUpdate.mockReset().mockResolvedValue({ complete: true, settingRemoved: false, areaRemoved: false });
+  showToast.mockReset();
   useProjectStore.setState({ activeProject: { id: "p1" } });
 });
 afterEach(() => {
@@ -89,5 +99,32 @@ describe("useThemeUpdateSync", () => {
     getActiveProject.mockClear();
     window.dispatchEvent(new Event("focus"));
     expect(getActiveProject).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the open editor and settings too, and says what could not be kept", async () => {
+    refreshAfterThemeUpdate.mockResolvedValue({ complete: true, settingRemoved: true, areaRemoved: true });
+    renderHook(() => useThemeUpdateSync());
+    announceThemeUpdate("p1");
+    await waitFor(() =>
+      expect(showToast.mock.calls).toEqual([
+        ["themeSettings.toasts.settingRemoved", "warning"],
+        ["pageEditor.sharedAreaRemoved", "warning"],
+      ]),
+    );
+    expect(refreshAfterThemeUpdate).toHaveBeenCalledWith("p1");
+  });
+
+  it("tries again on focus when part of the refresh could not be read", async () => {
+    refreshAfterThemeUpdate.mockResolvedValueOnce({ complete: false, settingRemoved: false, areaRemoved: false });
+    renderHook(() => useThemeUpdateSync());
+    announceThemeUpdate("p1");
+    await waitFor(() => expect(refreshAfterThemeUpdate).toHaveBeenCalledTimes(1));
+    await settle();
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(refreshAfterThemeUpdate).toHaveBeenCalledTimes(2));
+    await settle();
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(refreshAfterThemeUpdate).toHaveBeenCalledTimes(2);
   });
 });

@@ -3,6 +3,7 @@ import { temporal } from "zundo";
 import { getPage } from "../queries/pageManager";
 import { getGlobalWidgets } from "../queries/previewManager";
 import { getSharedAreas } from "../queries/sharedAreaManager";
+import { applyThemeSettingChanges, diffThemeSettings } from "@widgetizer/core/themeSettingChanges";
 import { uniqueBlockOrder, uniqueBlockOrders, uniqueWidgetOrder } from "@widgetizer/core/widgetOrder";
 import { getActiveProjectId } from "../lib/activeProjectId";
 import { repairWidgetIds } from "../lib/repairWidgetIds";
@@ -53,24 +54,29 @@ const valueAt = (source, path) => path.reduce((node, key) => node?.[key], source
 
 let lastEdit = null;
 
+/** A language's header and footer in the shape the editor holds. Throws when the read fails. */
+export async function fetchGlobalWidgets(language) {
+  const data = await getGlobalWidgets(language);
+  const shape = (type) =>
+    data[type]
+      ? {
+          type,
+          settings: data[type].settings || {},
+          blocks: data[type].blocks || {},
+          // Each block once, as it renders.
+          blocksOrder: uniqueWidgetOrder(data[type].blocksOrder) || [],
+        }
+      : null;
+  return { header: shape("header"), footer: shape("footer") };
+}
+
 /**
  * Read a language's header/footer. Returns them rather than storing them: the
  * caller decides whether its load is still the current one before committing.
  */
 async function readGlobalWidgets(language) {
   try {
-    const data = await getGlobalWidgets(language);
-    const shape = (type) =>
-      data[type]
-        ? {
-            type,
-            settings: data[type].settings || {},
-            blocks: data[type].blocks || {},
-            // Each block once, as it renders.
-            blocksOrder: uniqueWidgetOrder(data[type].blocksOrder) || [],
-          }
-        : null;
-    return { header: shape("header"), footer: shape("footer") };
+    return await fetchGlobalWidgets(language);
   } catch (err) {
     console.error("Failed to load global widgets:", err);
     return { header: null, footer: null };
@@ -84,7 +90,7 @@ const NO_AREAS = { declaredAreas: [], retainedAreas: [], sharedAreas: {}, origin
  * areas and records the error: nothing is shown as an empty area, so nothing can
  * be saved over the real one.
  */
-async function readSharedAreas(language) {
+export async function readSharedAreas(language) {
   try {
     const data = await getSharedAreas(language);
     const declaredAreas = Array.isArray(data?.declared) ? data.declared : [];
@@ -108,6 +114,24 @@ async function readSharedAreas(language) {
     console.error("Failed to load shared areas:", err);
     return { declaredAreas: [], retainedAreas: [], sharedAreas: {}, sharedAreasError: err.message || "error" };
   }
+}
+
+const isEmptyArea = (area) => Object.keys(area?.widgets || {}).length === 0;
+
+/**
+ * Rename the ids of areas and global widgets a theme update brings, wherever they
+ * clash with an id already in use on this page or in its undo history. Only what
+ * arrives is renamed: what the editor holds keeps its ids, so its selection and
+ * its history still find them.
+ */
+function repairIncoming({ sharedAreas, globalWidgets, usedIds }) {
+  const used = Object.fromEntries([...usedIds].map((id) => [id, { type: "used" }]));
+  return repairWidgetIds({
+    page: { widgets: used, widgetsOrder: [...usedIds] },
+    sharedAreas,
+    declaredAreaIds: Object.keys(sharedAreas),
+    globalWidgets,
+  });
 }
 
 const usePageStore = create(
@@ -136,6 +160,10 @@ const usePageStore = create(
 
       // Thin proxy snapshot — NOT the canonical copy. themeStore owns the truth.
       themeSettingsSnapshot: null,
+
+      // Counts the theme updates taken into the open page. The previews render the
+      // page again when it moves: templates can change with no content changing.
+      themeRevision: 0,
 
       loadedProjectId: null,
       activeLoadId: 0,
@@ -421,19 +449,120 @@ const usePageStore = create(
        *
        * A different theme version means the history holds snapshots of an older
        * theme structure; undoing into one would bring that structure back on
-       * screen. The history is cleared then. Within one version the existing
-       * correction rewrite brings history and the live snapshot into step.
+       * screen. Each snapshot becomes the new theme with the values the snapshot
+       * had changed on top, so undo still brings the user's earlier values back.
+       * Within one version the existing correction rewrite brings history and the
+       * live snapshot into step.
        */
       rebaseThemeHistory: (expected, baseline, draft) => {
         if (expected?.version !== baseline?.version) {
           const history = usePageStore.temporal.getState();
+          const rebase = (entries) =>
+            entries.map((entry) =>
+              entry.themeSettingsSnapshot
+                ? {
+                    ...entry,
+                    themeSettingsSnapshot: applyThemeSettingChanges(
+                      baseline,
+                      diffThemeSettings(expected, entry.themeSettingsSnapshot),
+                    ).theme,
+                  }
+                : entry,
+            );
+          usePageStore.temporal.setState({
+            pastStates: rebase(history.pastStates),
+            futureStates: rebase(history.futureStates),
+          });
           history.pause();
           set({ themeSettingsSnapshot: draft ? JSON.parse(JSON.stringify(draft)) : null });
           history.resume();
-          history.clear();
           return;
         }
         get().applyThemeCorrections(expected, baseline);
+      },
+
+      /**
+       * Take what a theme update changed around the open page, as read from the
+       * server after it: the areas the theme declares, and a header or footer the
+       * site had none of. An update never changes the content of an area, header or
+       * footer that exists, so what the editor holds stays, edits included. Not an
+       * undo step; every history entry gets the same areas and globals, so undo
+       * neither brings a removed area back nor takes a new one away.
+       *
+       * @param {{ areas?: object, globalWidgets?: { header: object|null, footer: object|null } }} read
+       *   readSharedAreas' and fetchGlobalWidgets' answers; one that failed is left out
+       */
+      applyThemeUpdate: ({ areas, globalWidgets: serverGlobals }) => {
+        const state = get();
+        const history = usePageStore.temporal.getState();
+        const entries = [...history.pastStates, ...history.futureStates];
+
+        // Content to take: a new area's, and the starting content of an area that is
+        // empty here and never held anything in this session.
+        const incomingAreas = {};
+        for (const { id } of areas?.declaredAreas ?? []) {
+          const known = Object.hasOwn(state.sharedAreas, id);
+          const neverFilled =
+            isEmptyArea(state.sharedAreas[id]) &&
+            isEmptyArea(state.originalSharedAreas[id]) &&
+            entries.every((entry) => isEmptyArea(entry.sharedAreas?.[id]));
+          if (!known || neverFilled) incomingAreas[id] = areas.sharedAreas[id];
+        }
+        const incomingGlobals = { header: null, footer: null };
+        for (const key of ["header", "footer"]) {
+          if (!state.globalWidgets[key] && serverGlobals?.[key]) incomingGlobals[key] = serverGlobals[key];
+        }
+
+        const usedIds = new Set(
+          [state, ...entries].flatMap((entry) => [
+            ...Object.keys(entry.page?.widgets || {}),
+            ...Object.entries(entry.sharedAreas || {})
+              .filter(([id]) => !Object.hasOwn(incomingAreas, id))
+              .flatMap(([, area]) => Object.keys(area?.widgets || {})),
+          ]),
+        );
+        const repair = repairIncoming({ sharedAreas: incomingAreas, globalWidgets: incomingGlobals, usedIds });
+
+        // One set of areas: what `held` has for each declared area, else what arrived.
+        const mergeAreas = (held, incoming) =>
+          Object.fromEntries(areas.declaredAreas.map(({ id }) => [id, incoming[id] ?? held[id]]));
+        const mergeGlobals = (held, incoming) => ({
+          header: held?.header ?? incoming.header,
+          footer: held?.footer ?? incoming.footer,
+        });
+        const updated = (held) => ({
+          ...held,
+          globalWidgets: mergeGlobals(held.globalWidgets, repair.globalWidgets),
+          ...(areas ? { sharedAreas: mergeAreas(held.sharedAreas || {}, repair.sharedAreas) } : {}),
+        });
+
+        usePageStore.temporal.setState({
+          pastStates: history.pastStates.map(updated),
+          futureStates: history.futureStates.map(updated),
+        });
+        history.pause();
+        set({
+          globalWidgets: mergeGlobals(state.globalWidgets, repair.globalWidgets),
+          originalGlobalWidgets: JSON.parse(
+            JSON.stringify(mergeGlobals(state.originalGlobalWidgets, incomingGlobals)),
+          ),
+          ...(areas
+            ? {
+                declaredAreas: areas.declaredAreas,
+                retainedAreas: areas.retainedAreas,
+                sharedAreasError: null,
+                sharedAreas: mergeAreas(state.sharedAreas, repair.sharedAreas),
+                // The stored content is the saved copy, so a renamed id reads as unsaved
+                // and the next save writes it, as after a page load.
+                originalSharedAreas: JSON.parse(JSON.stringify(mergeAreas(state.originalSharedAreas, incomingAreas))),
+              }
+            : {}),
+          ...(repair.report.widgets.some(({ owner }) => owner !== "page") || repair.report.blocks.length
+            ? { idRepairs: { ...repair.report, widgets: repair.report.widgets.filter(({ owner }) => owner !== "page") } }
+            : {}),
+          themeRevision: state.themeRevision + 1,
+        });
+        history.resume();
       },
     }),
     {

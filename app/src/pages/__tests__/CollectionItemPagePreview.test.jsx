@@ -24,8 +24,9 @@ vi.mock("@widgetizer/editor-ui/queries/collectionManager", () => ({
 import CollectionItemPagePreview from "../CollectionItemPagePreview.jsx";
 
 let reports;
+const setPreview = (s) => reports.push(s); // one identity, as the layout's own
 function CaptureLayout() {
-  return <Outlet context={{ setPreview: (s) => reports.push(s) }} />;
+  return <Outlet context={{ setPreview }} />;
 }
 
 function renderAt(prefix, slug) {
@@ -94,5 +95,45 @@ describe("CollectionItemPagePreview", () => {
     renderAt("rooms", "deluxe");
 
     await waitFor(() => expect(reports.at(-1)).toEqual({ src: null, loading: false, notFound: true }));
+  });
+});
+
+describe("CollectionItemPagePreview when the collections are read again", () => {
+  const rooms = () => ({ schemas: [{ slugPrefix: "rooms", hasItemPages: true, type: "accommodation" }], loading: false });
+  const tree = () => (
+    <MemoryRouter initialEntries={["/preview/collection/rooms/deluxe"]}>
+      <Routes>
+        <Route path="/preview" element={<CaptureLayout />}>
+          <Route path="collection/:prefix/:slug" element={<CollectionItemPagePreview />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>
+  );
+  async function shown() {
+    collectionsState = rooms();
+    getCollectionItem.mockResolvedValue({ slug: "deluxe", settings: {} });
+    previewCollectionItem.mockResolvedValueOnce({ token: "t1" });
+    const view = render(tree());
+    await waitFor(() => expect(reports.at(-1).src).toContain("/render/t1"));
+    reports = [];
+    collectionsState = rooms();
+    return view;
+  }
+
+  it("shows the item again without a loader in between", async () => {
+    const view = await shown();
+    previewCollectionItem.mockResolvedValueOnce({ token: "t2" });
+    view.rerender(tree());
+    await waitFor(() => expect(reports.at(-1)?.src).toContain("/render/t2"));
+    expect(reports.every((report) => report.src && !report.loading)).toBe(true);
+  });
+
+  it("keeps the item on show when it can't be rendered again", async () => {
+    const view = await shown();
+    previewCollectionItem.mockRejectedValueOnce(new Error("offline"));
+    view.rerender(tree());
+    await waitFor(() => expect(previewCollectionItem).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reports.filter((report) => !report.src)).toEqual([]);
   });
 });
