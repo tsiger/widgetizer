@@ -194,19 +194,21 @@ describe("projectManager getAllProjects caching", () => {
 });
 
 describe("projectManager applyThemeUpdate", () => {
-  it("refreshes the project's theme labels, collection types, link targets, icons and media only when the update applied", async () => {
+  it("refreshes the project's theme labels, collection types, link targets, icons and media, and tells the other tabs, only when the update applied", async () => {
     vi.resetModules();
     vi.doMock("../mediaManager", () => ({ invalidateMediaCache: vi.fn() }));
     vi.doMock("../../hooks/useThemeLocale", () => ({ invalidateThemeLocale: vi.fn() }));
     vi.doMock("../../hooks/useCollections", () => ({ invalidateCollectionSchemas: vi.fn() }));
     vi.doMock("../../hooks/useLinkTargets", () => ({ invalidateLinkTargetsCache: vi.fn() }));
+    vi.doMock("../../lib/themeUpdateChannel.js", () => ({ announceThemeUpdate: vi.fn() }));
+    const { announceThemeUpdate } = await import("../../lib/themeUpdateChannel.js");
     const { apiFetchJson } = await import("../../lib/apiFetch");
     const { invalidateThemeLocale } = await import("../../hooks/useThemeLocale");
     const { invalidateCollectionSchemas } = await import("../../hooks/useCollections");
     const { invalidateLinkTargetsCache } = await import("../../hooks/useLinkTargets");
-    const { applyThemeUpdate } = await import("../projectManager");
+    const { applyThemeUpdate, dropThemeDerivedData } = await import("../projectManager");
     const { default: useIconsStore } = await import("../../stores/iconsStore");
-    const clearIcons = vi.spyOn(useIconsStore.getState(), "clearCache");
+    const clearIcons = vi.spyOn(useIconsStore.getState(), "invalidate");
     const { invalidateMediaCache } = await import("../mediaManager");
     const invalidations = [
       invalidateThemeLocale,
@@ -219,13 +221,21 @@ describe("projectManager applyThemeUpdate", () => {
     apiFetchJson.mockResolvedValueOnce({ success: false, message: "No update available" });
     await applyThemeUpdate("p1");
     for (const invalidate of invalidations) expect(invalidate).not.toHaveBeenCalled();
+    expect(announceThemeUpdate).not.toHaveBeenCalled();
 
     apiFetchJson.mockResolvedValueOnce({ success: true, previousVersion: "0.9.9", newVersion: "0.9.10" });
     await applyThemeUpdate("p1");
     for (const invalidate of invalidations) expect(invalidate).toHaveBeenCalledWith("p1");
+    expect(announceThemeUpdate.mock.calls).toEqual([["p1"]]);
+
+    // What a tab that was told runs: the same refresh, without telling the others again.
+    dropThemeDerivedData("p2");
+    for (const invalidate of invalidations) expect(invalidate).toHaveBeenCalledWith("p2");
+    expect(announceThemeUpdate).toHaveBeenCalledTimes(1);
     vi.doUnmock("../../hooks/useThemeLocale");
     vi.doUnmock("../../hooks/useCollections");
     vi.doUnmock("../../hooks/useLinkTargets");
+    vi.doUnmock("../../lib/themeUpdateChannel.js");
     vi.doUnmock("../mediaManager");
   });
 });

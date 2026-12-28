@@ -54,6 +54,7 @@
     "./hooks/useMediaState": "./src/hooks/useMediaState.js",
     "./hooks/useNavigationGuard": "./src/hooks/useNavigationGuard.js",
     "./hooks/useStaleActiveProjectDetection": "./src/hooks/useStaleActiveProjectDetection.js",
+    "./hooks/useThemeUpdateSync": "./src/hooks/useThemeUpdateSync.js",
     "./hooks/usePageSelection": "./src/hooks/usePageSelection.js",
     "./hooks/useThemeLocale": "./src/hooks/useThemeLocale.js",
     "./hooks/useAppSettings": "./src/hooks/useAppSettings.js",

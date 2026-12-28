@@ -36,10 +36,13 @@ let generation = 0;
 const KEY_SEPARATOR = "\n";
 const cacheKey = (projectId, languageKey) => `${projectId}${KEY_SEPARATOR}${languageKey}`;
 
+const invalidateListeners = new Set(); // every mounted picker: (projectId) => void
+
 /**
- * Drop cached link targets so the next load refetches. Call after creating,
- * renaming, or deleting a page or collection item, so a new target shows in the
- * picker immediately instead of after the cache TTL.
+ * Drop cached link targets so the next load refetches, and have the mounted
+ * pickers of that project load again, keeping their options on screen meanwhile.
+ * Call after creating, renaming, or deleting a page or collection item, or after
+ * a theme update, so a new target shows immediately instead of after the cache TTL.
  * @param {string} [projectId] - Clear only this project, or all when omitted.
  */
 export function invalidateLinkTargetsCache(projectId) {
@@ -55,6 +58,7 @@ export function invalidateLinkTargetsCache(projectId) {
     cache.clear();
     inflight.clear();
   }
+  for (const listener of invalidateListeners) listener(projectId);
 }
 
 // Every mounted picker, so Try again in one refreshes them all: they share one
@@ -172,6 +176,9 @@ export default function useLinkTargets() {
   const [loading, setLoading] = useState(Boolean(activeProjectId));
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Bumped by an invalidation. Not part of loadKey below: the reload it starts
+  // isn't shown as loading.
+  const [refresh, setRefresh] = useState(0);
 
   // Another project, language set or Try again loads anew; without a project
   // there is nothing to offer. Reset while rendering, so loading shows as soon
@@ -196,6 +203,14 @@ export default function useLinkTargets() {
   }, []);
 
   useEffect(() => {
+    const listener = (projectId) => {
+      if (!projectId || projectId === activeProjectId) setRefresh((n) => n + 1);
+    };
+    invalidateListeners.add(listener);
+    return () => invalidateListeners.delete(listener);
+  }, [activeProjectId]);
+
+  useEffect(() => {
     if (!activeProjectId) return undefined;
     let cancelled = false;
 
@@ -218,7 +233,7 @@ export default function useLinkTargets() {
     return () => {
       cancelled = true;
     };
-  }, [activeProjectId, languageKey, attempt]);
+  }, [activeProjectId, languageKey, attempt, refresh]);
 
   return { options, loading, failed, retry: retryAll };
 }

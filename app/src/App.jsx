@@ -31,6 +31,7 @@ import useAutoSave from "@widgetizer/editor-ui/stores/saveStore";
 import usePageStore from "@widgetizer/editor-ui/stores/pageStore";
 import { registerProjectStore } from "@widgetizer/editor-ui/lib/activeProjectId";
 import { useStaleActiveProjectDetection } from "@widgetizer/editor-ui/hooks/useStaleActiveProjectDetection";
+import { useThemeUpdateSync } from "@widgetizer/editor-ui/hooks/useThemeUpdateSync";
 import { handleActiveProjectChange } from "./lib/projectSwitchCoordinator";
 import { initLoginSession } from "./lib/loginSession";
 import "./i18n";
@@ -136,6 +137,7 @@ function AppWithToast() {
 function App() {
   const activeProjectId = useProjectStore((state) => state.activeProject?.id);
   const prevProjectIdRef = useRef(activeProjectId);
+  useThemeUpdateSync();
 
   // Bootstrap stores on mount. The login watch goes first so it sees the
   // very first reply too.

@@ -5,7 +5,7 @@
  * listing is per language, so it is asked once per language.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const getAllPages = vi.fn();
 const getCollectionSchemas = vi.fn();
@@ -158,16 +158,16 @@ describe("useLinkTargets across languages", () => {
             // Still loading when the stale reply lands.
           }),
       );
-    render(<Probe />);
+    const first = render(<Probe />);
     await waitFor(() => expect(getAllPages).toHaveBeenCalledTimes(1));
+    first.unmount();
 
     // A page is created mid-load; a picker opened now starts a fresh load.
     invalidateLinkTargetsCache("p1");
     render(<Probe />);
     await waitFor(() => expect(getAllPages).toHaveBeenCalledTimes(2));
 
-    releaseStale();
-    await waitFor(() => expect(screen.getAllByTestId("targets").length).toBe(1));
+    await act(async () => releaseStale());
 
     // A third picker joins the newer load instead of reading the stale reply from
     // the cache or starting a load of its own.
@@ -179,6 +179,52 @@ describe("useLinkTargets across languages", () => {
     render(<Probe />);
     expect(screen.getByText("loading")).toBeTruthy();
     expect(getAllPages).toHaveBeenCalledTimes(2);
+  });
+
+  // A theme update can add pages while a picker is on screen.
+  it("reloads a mounted picker when its project is invalidated, keeping its options meanwhile", async () => {
+    setSiteLanguages([]);
+    render(<Probe />);
+    await waitFor(() => expect(targets()).toEqual(["About:en", "Launch day:en"]));
+
+    let release;
+    getAllPages.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve([{ uuid: "u-new", name: "New", slug: "new", language: "en" }]);
+        }),
+    );
+    act(() => invalidateLinkTargetsCache("p1"));
+    expect(getAllPages).toHaveBeenCalledTimes(2);
+    expect(targets()).toEqual(["About:en", "Launch day:en"]);
+
+    await act(async () => release());
+    await waitFor(() => expect(targets()).toEqual(["New:en", "Launch day:en"]));
+  });
+
+  it("a mounted picker shows the reload, not the load an invalidation overtook", async () => {
+    setSiteLanguages([]);
+    let releaseStale;
+    getAllPages.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseStale = () => resolve([{ uuid: "u-old", name: "Old", slug: "old", language: "en" }]);
+        }),
+    );
+    render(<Probe />);
+    act(() => invalidateLinkTargetsCache("p1"));
+    await waitFor(() => expect(targets()).toEqual(["About:en", "Launch day:en"]));
+
+    await act(async () => releaseStale());
+    expect(targets()).toEqual(["About:en", "Launch day:en"]);
+  });
+
+  it("leaves a mounted picker alone when another project is invalidated", async () => {
+    setSiteLanguages([]);
+    render(<Probe />);
+    await waitFor(() => expect(targets()).toEqual(["About:en", "Launch day:en"]));
+    act(() => invalidateLinkTargetsCache("p2"));
+    expect(getAllPages).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the other languages when one language's items cannot be read", async () => {

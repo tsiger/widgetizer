@@ -1,6 +1,7 @@
 import { apiFetch, apiFetchJson, rethrowQueryError, throwApiError } from "../lib/apiFetch";
 import { uploadFormData } from "../lib/uploadRequest";
 import { announceActiveProjectChange } from "../lib/activeProjectChannel.js";
+import { announceThemeUpdate } from "../lib/themeUpdateChannel.js";
 import { invalidateThemeLocale } from "../hooks/useThemeLocale";
 import { invalidateCollectionSchemas } from "../hooks/useCollections";
 import { invalidateLinkTargetsCache } from "../hooks/useLinkTargets";
@@ -369,19 +370,29 @@ export async function applyThemeUpdate(projectId) {
 }
 
 /**
- * Drop what the editor keeps from a project's theme, after a theme update was
- * applied to it: the theme's labels, its collection types (mounted screens such
- * as the sidebar read them again), the link targets (the update can add pages),
- * its icons, and the media list, whose usage the update recounts (new pages and
- * settings can use files). A shell that applies updates through its own request
- * calls this on success. Theme settings are the shell's to drop, as only it
- * knows whether the updated project is the one open.
+ * After a theme update was applied to a project, drop what the editor keeps from
+ * its theme, in this tab and in the browser's other tabs (useThemeUpdateSync).
+ * A shell that applies updates through its own request calls this on success.
+ * Theme settings are the shell's to drop, as only it knows whether the updated
+ * project is the one open.
  * @param {string} projectId
  */
 export function forgetThemeDerivedData(projectId) {
+  dropThemeDerivedData(projectId);
+  announceThemeUpdate(projectId);
+}
+
+/**
+ * This tab's part of forgetThemeDerivedData: the theme's labels, its collection
+ * types, the link targets (the update can add pages) and its icons, all of which
+ * mounted screens read again, and the media list, whose usage the update recounts
+ * (new pages and settings can use files).
+ * @param {string} projectId
+ */
+export function dropThemeDerivedData(projectId) {
   invalidateThemeLocale(projectId);
   invalidateCollectionSchemas(projectId);
   invalidateLinkTargetsCache(projectId);
-  useIconsStore.getState().clearCache(projectId);
+  useIconsStore.getState().invalidate(projectId);
   invalidateMediaCache(projectId);
 }

@@ -232,6 +232,10 @@ Groups a list holding every language's pages or items into translation groups (b
 
 OSS single-tenant only, mounted by the shell in the editor scope. On every focus/visibility regain it asks the server for the active project and sets or clears the "project" warning in `staleProjectStore` (rendered by `StaleProjectCurtain`), so re-activating this project elsewhere and returning dismisses the curtain. No polling. A removed-language warning (raised by `saveStore`, shown by `StaleLanguageBanner`) is left alone by the probe, and comes back when a project warning covering it clears. `isActiveProjectStale` is exported for tests.
 
+### `useThemeUpdateSync` (`packages/editor-ui/src/hooks/useThemeUpdateSync.js`)
+
+Mounted once by the shell, above every route. When another tab of the same browser applies a theme update (`lib/themeUpdateChannel.js`), it drops what this tab keeps from that project's theme (`dropThemeDerivedData`), and the sidebar, link pickers and icon fields on screen read it again ([Theme updates](theme-updates.md)). The server answers those reads for its active project, so while another project is the active one, or the check fails, the update waits and is tried again when the active project changes or the tab regains focus.
+
 ## Selection & Shortcut Hooks
 
 ### `usePageSelection` (`packages/editor-ui/src/hooks/usePageSelection.js`)
@@ -398,7 +402,7 @@ Powers the link picker in `LinkInput.jsx`, the richtext internal-link picker (`R
 
 **Named export:**
 
-- `invalidateLinkTargetsCache(projectId?)` — drops the cached targets so the next load refetches. Call after creating, renaming, or deleting a page or collection item so a new target appears in the picker immediately instead of after the TTL. Clears one project when given an id, or all projects when omitted.
+- `invalidateLinkTargetsCache(projectId?)` — drops the cached targets so the next load refetches, and has that project's mounted pickers load again, keeping their options on screen meanwhile. Call after creating, renaming, or deleting a page or collection item, or after a theme update, so a new target appears in the picker immediately instead of after the TTL. Clears one project when given an id, or all projects when omitted.
 
 #### Caching
 

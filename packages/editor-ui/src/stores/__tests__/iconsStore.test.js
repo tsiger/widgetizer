@@ -1,5 +1,5 @@
 /**
- * A project's icon set is fetched once and kept; clearing it (after a theme
+ * A project's icon set is fetched once and kept; invalidating it (after a theme
  * update replaced the set) makes the next fetch read the new one, and a fetch
  * that was already running cannot put the old set back.
  */
@@ -28,15 +28,15 @@ const NEW = { icons: { star: "new" } };
 const icons = (projectId) => useIconsStore.getState().getIcons(projectId).icons;
 
 describe("iconsStore", () => {
-  it("keeps a fetched set until it is cleared, then reads it again", async () => {
-    const { fetchIcons, clearCache } = useIconsStore.getState();
+  it("keeps a fetched set until it is invalidated, then reads it again", async () => {
+    const { fetchIcons, invalidate } = useIconsStore.getState();
     const first = fetchIcons("p1");
     pending[0](OLD);
     await first;
     await fetchIcons("p1");
     expect(editorFetch).toHaveBeenCalledTimes(1);
 
-    clearCache("p1");
+    invalidate("p1");
     const second = fetchIcons("p1");
     pending[1](NEW);
     await second;
@@ -44,10 +44,10 @@ describe("iconsStore", () => {
     expect(icons("p1")).toEqual(NEW.icons);
   });
 
-  it("does not let a fetch from before the clear put the old set back", async () => {
-    const { fetchIcons, clearCache } = useIconsStore.getState();
+  it("does not let a fetch from before the invalidation put the old set back", async () => {
+    const { fetchIcons, invalidate } = useIconsStore.getState();
     const before = fetchIcons("p1");
-    clearCache("p1");
+    invalidate("p1");
     const after = fetchIcons("p1");
     expect(editorFetch).toHaveBeenCalledTimes(2);
     pending[1](NEW);
@@ -58,12 +58,32 @@ describe("iconsStore", () => {
     expect(useIconsStore.getState().loading.p1).toBe(false);
   });
 
+  it("keeps the old set to show until the new one arrives, also when reading it fails", async () => {
+    const { fetchIcons, invalidate } = useIconsStore.getState();
+    const first = fetchIcons("p1");
+    pending[0](OLD);
+    await first;
+
+    invalidate("p1");
+    expect(icons("p1")).toEqual(OLD.icons);
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    editorFetch.mockRejectedValueOnce(new Error("offline"));
+    await fetchIcons("p1");
+    expect(icons("p1")).toEqual(OLD.icons);
+    consoleErrorSpy.mockRestore();
+
+    const third = fetchIcons("p1");
+    pending[1](NEW);
+    await third;
+    expect(icons("p1")).toEqual(NEW.icons);
+  });
+
   it("leaves other projects' sets alone", async () => {
-    const { fetchIcons, clearCache } = useIconsStore.getState();
+    const { fetchIcons, invalidate } = useIconsStore.getState();
     const p2 = fetchIcons("p2");
     pending[0](OLD);
     await p2;
-    clearCache("p1");
+    invalidate("p1");
     expect(icons("p2")).toEqual(OLD.icons);
   });
 });
