@@ -54,7 +54,7 @@ vi.mock("../../components/projects/ProjectForm.jsx", () => ({
 
 import ProjectsEdit from "../ProjectsEdit.jsx";
 import useToastStore from "@widgetizer/editor-ui/stores/toastStore";
-import { notifyThemeUpdated } from "@widgetizer/editor-ui/lib/themeUpdateListeners";
+import { notifyThemeUpdated, onThemeRefreshFailed } from "@widgetizer/editor-ui/lib/themeUpdateListeners";
 
 function openDetails(id) {
   render(
@@ -290,6 +290,22 @@ describe("ProjectsEdit — the update banner after a save", () => {
 });
 
 describe("ProjectsEdit — a theme update applied in another tab", () => {
+  it.each([
+    ["the project", () => getAllProjects.mockRejectedValueOnce(new Error("offline"))],
+    ["the update status", () => checkThemeUpdates.mockRejectedValueOnce(new Error("offline"))],
+  ])("says the refresh failed when %s could not be read", async (_, fail) => {
+    storeState = { activeProject: { id: "p1" }, loading: false, setActiveProject: vi.fn() };
+    checkThemeUpdates.mockResolvedValue({ hasUpdate: true, currentVersion: "1.0.0", latestVersion: "1.1.0" });
+    getAllProjects.mockResolvedValue([{ id: "p1", name: "Bakery", themeVersion: "1.0.0" }]);
+    openDetails("p1");
+    await screen.findByRole("button", { name: /apply update/i });
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
+    fail();
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
+  });
+
   it("shows the new version and takes the update offer away, leaving the project's other details as they are", async () => {
     storeState = { activeProject: { id: "p1" }, loading: false, setActiveProject: vi.fn() };
     checkThemeUpdates.mockResolvedValue({ hasUpdate: true, currentVersion: "1.0.0", latestVersion: "1.1.0" });

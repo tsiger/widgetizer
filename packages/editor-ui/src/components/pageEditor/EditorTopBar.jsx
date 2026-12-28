@@ -128,6 +128,7 @@ export default function EditorTopBar({
       setAllPagesState("ready");
     } catch (error) {
       console.error("Failed to load pages after a theme update:", error);
+      return false;
     }
   });
 

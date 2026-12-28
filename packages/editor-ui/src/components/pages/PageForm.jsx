@@ -114,15 +114,18 @@ export default function PageForm({
   const [pageLoads] = useState(createLoadOrder);
   const loadPages = useCallback(() => {
     const isNewest = pageLoads.start();
-    getAllPages()
+    return getAllPages()
       .then((pages) => {
         if (isNewest()) setAllPages(Array.isArray(pages) ? pages : []);
       })
       .catch(() => {
         // A failed load leaves the picker as it is (empty at first); the field is optional.
+        return false;
       });
   }, [pageLoads]);
-  useEffect(() => loadPages(), [loadPages]);
+  useEffect(() => {
+    loadPages();
+  }, [loadPages]);
   // A theme update can add pages.
   useOnThemeUpdate(loadPages);
 

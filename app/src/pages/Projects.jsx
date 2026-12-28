@@ -127,6 +127,7 @@ export default function Projects() {
         setLoading(false);
       } catch (err) {
         console.error("Failed to load projects after a theme update:", err);
+        return false;
       }
     },
     { anyProject: true },

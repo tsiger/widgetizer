@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getAllPages } from "../queries/pageManager";
 import { getCollectionSchemas, getCollectionItems } from "../queries/collectionManager";
+import { reportThemeRefreshFailed } from "../lib/themeUpdateListeners.js";
 import useOnThemeUpdate from "./useOnThemeUpdate";
 import { buildUsageTitleMap } from "../utils/mediaUsageDisplay";
 
@@ -24,7 +25,7 @@ export default function useMediaUsageTitles({ project, defaultLanguage, language
   });
 
   // Bumped by a theme update, which can add pages and change item titles: the
-  // titles load again, and stay as they are if that fails.
+  // titles load again, and stay as they are if part of that fails.
   const [refresh, setRefresh] = useState(0);
   const loadedRefresh = useRef(0);
   useOnThemeUpdate(() => setRefresh((count) => count + 1));
@@ -39,6 +40,11 @@ export default function useMediaUsageTitles({ project, defaultLanguage, language
         return;
       }
 
+      const failed = [];
+      const orNone = (error) => {
+        failed.push(error);
+        return [];
+      };
       try {
         // Pages + collections feed the "Used in" labels. A collections failure
         // must not blank the page titles, so it degrades to [] independently.
@@ -49,8 +55,8 @@ export default function useMediaUsageTitles({ project, defaultLanguage, language
             .then((items) =>
               Array.isArray(items) ? items.map((item) => ({ ...item, language: item.language || language })) : [],
             )
-            .catch(() => []);
-        const [pages, schemas] = await Promise.all([getAllPages(), getCollectionSchemas().catch(() => [])]);
+            .catch(orNone);
+        const [pages, schemas] = await Promise.all([getAllPages(), getCollectionSchemas().catch(orNone)]);
         const collections = await Promise.all(
           schemas.map(async (schema) => ({
             schema,
@@ -59,11 +65,13 @@ export default function useMediaUsageTitles({ project, defaultLanguage, language
             ).flat(),
           })),
         );
+        if (isRefresh && failed.length) throw failed[0];
         if (!cancelled) setUsageTitleMap(buildUsageTitleMap({ pages, collections, defaultLanguage }));
       } catch (error) {
         if (cancelled) return;
         if (isRefresh) {
           console.error("Failed to load usage titles after a theme update:", error);
+          reportThemeRefreshFailed(project.id);
           return;
         }
         setUsageTitleMap(buildUsageTitleMap());

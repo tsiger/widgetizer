@@ -8,7 +8,7 @@ import useAutoSave from "../../../stores/saveStore.js";
 import usePageStore from "../../../stores/pageStore.js";
 import useProjectStore from "../../../stores/projectStore.js";
 import useToastStore from "../../../stores/toastStore.js";
-import { notifyThemeUpdated } from "../../../lib/themeUpdateListeners.js";
+import { notifyThemeUpdated, onThemeRefreshFailed } from "../../../lib/themeUpdateListeners.js";
 
 const getAllPages = vi.fn().mockResolvedValue([]);
 const createPageLanguageVersion = vi.fn();
@@ -403,6 +403,8 @@ describe("EditorTopBar save refusals", () => {
 
 describe("EditorTopBar page switcher after a theme update", () => {
   it("lists the pages the update added, and keeps the list when that read fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
     setSiteLanguages([]);
     getAllPages.mockResolvedValue([{ id: "home", slug: "home", name: "Home", language: "en" }]);
     renderTopBar();
@@ -411,6 +413,7 @@ describe("EditorTopBar page switcher after a theme update", () => {
 
     getAllPages.mockRejectedValueOnce(new Error("offline"));
     await act(async () => notifyThemeUpdated("p1"));
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
     getAllPages.mockResolvedValue([
       { id: "home", slug: "home", name: "Home", language: "en" },
       { id: "events", slug: "events", name: "Events", language: "en" },

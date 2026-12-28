@@ -540,6 +540,7 @@
     },
     "linkTargets": {
       "loadFailed": "Some pages and items couldn't be loaded, so they're missing from this list. You can still type a URL.",
+      "refreshFailed": "This list couldn't be refreshed and may be out of date.",
       "retry": "Try again"
     }
   },

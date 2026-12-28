@@ -17,7 +17,7 @@ vi.mock("../../queries/projectManager.js", () => ({
 
 const refreshAfterThemeUpdate = vi.fn();
 vi.mock("../../lib/refreshAfterThemeUpdate.js", () => ({
-  refreshAfterThemeUpdate: (id) => refreshAfterThemeUpdate(id),
+  refreshAfterThemeUpdate: (...args) => refreshAfterThemeUpdate(...args),
 }));
 const showToast = vi.fn();
 vi.mock("../../stores/toastStore.js", () => ({ default: { getState: () => ({ showToast }) } }));
@@ -26,6 +26,7 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) })
 const { useThemeUpdateSync } = await import("../useThemeUpdateSync.js");
 const { announceThemeUpdate } = await import("../../lib/themeUpdateChannel.js");
 const { announceActiveProjectChange } = await import("../../lib/activeProjectChannel.js");
+const { reportThemeRefreshFailed } = await import("../../lib/themeUpdateListeners.js");
 const { default: useProjectStore } = await import("../../stores/projectStore.js");
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -111,7 +112,7 @@ describe("useThemeUpdateSync", () => {
         ["pageEditor.sharedAreaRemoved", "warning"],
       ]),
     );
-    expect(refreshAfterThemeUpdate).toHaveBeenCalledWith("p1");
+    expect(refreshAfterThemeUpdate).toHaveBeenCalledWith("p1", { retry: false });
   });
 
   it("tries again on focus when part of the refresh could not be read", async () => {
@@ -122,9 +123,45 @@ describe("useThemeUpdateSync", () => {
     await settle();
     window.dispatchEvent(new Event("focus"));
     await waitFor(() => expect(refreshAfterThemeUpdate).toHaveBeenCalledTimes(2));
+    expect(refreshAfterThemeUpdate).toHaveBeenLastCalledWith("p1", { retry: true });
     await settle();
     window.dispatchEvent(new Event("focus"));
     await settle();
     expect(refreshAfterThemeUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it("has the screens read again on focus when one of them could not, leaving the editor as it is", async () => {
+    renderHook(() => useThemeUpdateSync());
+    announceThemeUpdate("p1");
+    await waitFor(() => expect(refreshAfterThemeUpdate).toHaveBeenCalledTimes(1));
+    reportThemeRefreshFailed("p1");
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(dropThemeDerivedData).toHaveBeenCalledTimes(2));
+    await settle();
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(dropThemeDerivedData).toHaveBeenCalledTimes(2);
+    expect(refreshAfterThemeUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("still refreshes the editor again when a screen's read failed as well", async () => {
+    refreshAfterThemeUpdate.mockImplementationOnce(async () => {
+      reportThemeRefreshFailed("p1");
+      return { complete: false, settingRemoved: false, areaRemoved: false };
+    });
+    renderHook(() => useThemeUpdateSync());
+    announceThemeUpdate("p1");
+    await waitFor(() => expect(refreshAfterThemeUpdate).toHaveBeenCalledTimes(1));
+    await settle();
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(refreshAfterThemeUpdate).toHaveBeenCalledTimes(2));
+  });
+
+  it("does nothing about a read that failed without a theme update", async () => {
+    renderHook(() => useThemeUpdateSync());
+    reportThemeRefreshFailed("p1");
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(getActiveProject).not.toHaveBeenCalled();
   });
 });

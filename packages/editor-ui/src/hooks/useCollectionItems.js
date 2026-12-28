@@ -146,6 +146,7 @@ export default function useCollectionItems(type, params) {
       setLoading(false);
     } catch (err) {
       console.error("Failed to load the items after a theme update:", err);
+      return false;
     }
   });
 

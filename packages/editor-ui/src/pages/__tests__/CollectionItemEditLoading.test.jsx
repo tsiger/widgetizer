@@ -48,7 +48,7 @@ vi.mock("../../components/collections/CollectionItemForm", () => ({
 
 const { default: CollectionItemEdit } = await import("../CollectionItemEdit.jsx");
 const { default: useProjectStore } = await import("../../stores/projectStore");
-const { notifyThemeUpdated } = await import("../../lib/themeUpdateListeners.js");
+const { notifyThemeUpdated, onThemeRefreshFailed } = await import("../../lib/themeUpdateListeners.js");
 
 const SCHEMA = { type: "news", displayName: "News" };
 let pending;
@@ -148,6 +148,18 @@ describe("the edit-item form while its item loads", () => {
     expect(screen.getByText("schema Articles")).toBeInTheDocument();
     expect(screen.getByText("editing Launch day")).toBeInTheDocument();
     expect(getCollectionItem).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the form and says the refresh failed when that read fails", async () => {
+    useProjectStore.setState({ activeProject: { id: "p1" } });
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
+    open();
+    await answer("launch|", "Launch day");
+    getCollectionSchema.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(screen.getByText("editing Launch day")).toBeInTheDocument();
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
   });
 
   it("ignores the first read of the schema when it answers after the refreshed one, and still loads the item", async () => {

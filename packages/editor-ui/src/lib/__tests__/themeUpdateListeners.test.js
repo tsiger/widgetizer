@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { notifyThemeUpdated, onThemeUpdated } from "../themeUpdateListeners.js";
+import { notifyThemeUpdated, onThemeRefreshFailed, onThemeUpdated, reportThemeRefreshFailed } from "../themeUpdateListeners.js";
 
 it("tells every listener which project was updated, until it stops listening", () => {
   const a = vi.fn();
@@ -12,4 +12,13 @@ it("tells every listener which project was updated, until it stops listening", (
   stopB();
   expect(a.mock.calls).toEqual([["p1"]]);
   expect(b.mock.calls).toEqual([["p1"], ["p2"]]);
+});
+
+it("tells which project's refresh failed, until it stops listening", () => {
+  const listener = vi.fn();
+  const stop = onThemeRefreshFailed(listener);
+  reportThemeRefreshFailed("p1");
+  stop();
+  reportThemeRefreshFailed("p2");
+  expect(listener.mock.calls).toEqual([["p1"]]);
 });

@@ -60,7 +60,7 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 }));
 
 import Menus from "../Menus.jsx";
-import { notifyThemeUpdated } from "../../lib/themeUpdateListeners.js";
+import { notifyThemeUpdated, onThemeRefreshFailed } from "../../lib/themeUpdateListeners.js";
 
 const EN_MAIN = { id: "main", uuid: "u-en-main", name: "Main", language: "en", updated: "2026-01-01" };
 const EL_MAIN = { id: "main", uuid: "u-el-main", name: "Kyrio", language: "el", updated: "2026-01-01" };
@@ -188,12 +188,15 @@ describe("menus list after a theme update", () => {
   });
 
   it("keeps the list when the read fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
     getAllMenus.mockResolvedValue([EN_MAIN]);
     renderList();
     await screen.findByText("Main");
     getAllMenus.mockRejectedValue(new Error("offline"));
     notifyThemeUpdated("p1");
     await waitFor(() => expect(getAllMenus).toHaveBeenCalledTimes(2));
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
     expect(screen.getByText("Main")).toBeTruthy();
     expect(showToast).not.toHaveBeenCalledWith("menus.toasts.loadError", "error");
   });

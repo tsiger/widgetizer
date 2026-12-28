@@ -200,6 +200,7 @@ export default function Pages() {
       setLoading(false);
     } catch (error) {
       console.error("Error loading pages after a theme update:", error);
+      return false;
     }
   });
 

@@ -20,7 +20,7 @@ vi.mock("../../stores/toastStore", () => ({ default: (selector) => selector({ sh
 
 const { default: useMediaState } = await import("../useMediaState.js");
 const { default: useProjectStore } = await import("../../stores/projectStore");
-const { notifyThemeUpdated } = await import("../../lib/themeUpdateListeners.js");
+const { notifyThemeUpdated, onThemeRefreshFailed } = await import("../../lib/themeUpdateListeners.js");
 
 const P1 = { id: "p1" };
 const P2 = { id: "p2" };
@@ -126,11 +126,14 @@ describe("useMediaState loading the library", () => {
   });
 
   it("reads the files again after a theme update without the spinner, and keeps them if that fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
     const { result } = renderHook(() => useMediaState());
     await answerLast([pic]);
     await act(async () => notifyThemeUpdated("p1"));
     expect(result.current.loading).toBe(false);
     await act(async () => pending[1].reject(new Error("offline")));
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
     expect(result.current.files).toHaveLength(1);
     expect(showToast).not.toHaveBeenCalled();
 

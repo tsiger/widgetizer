@@ -43,7 +43,7 @@ vi.mock("../../components/collections/CollectionItemForm", () => ({
 
 const { default: CollectionItemAdd } = await import("../CollectionItemAdd.jsx");
 const { default: useProjectStore } = await import("../../stores/projectStore");
-const { notifyThemeUpdated } = await import("../../lib/themeUpdateListeners.js");
+const { notifyThemeUpdated, onThemeRefreshFailed } = await import("../../lib/themeUpdateListeners.js");
 
 let pending;
 beforeEach(() => {
@@ -108,12 +108,15 @@ describe("the add-item form while its schema loads", () => {
   });
 
   it("takes the schema a theme update brought, without the spinner, and keeps the form if that read fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
     useProjectStore.setState({ activeProject: { id: "p1" } });
     render(<CollectionItemAdd />, { wrapper: MemoryRouter });
     await answer("news", news);
     await act(async () => notifyThemeUpdated("p1"));
     expect(screen.queryByText("spinner")).toBeNull();
     await act(async () => pending.news.reject(new Error("offline")));
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
     expect(screen.getByText("form for News")).toBeInTheDocument();
 
     await act(async () => notifyThemeUpdated("p1"));
@@ -126,7 +129,10 @@ describe("the add-item form while its schema loads", () => {
     render(<CollectionItemAdd />, { wrapper: MemoryRouter });
     await answer("news", news);
     await act(async () => notifyThemeUpdated("p1"));
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
     await act(async () => pending.news.reject(Object.assign(new Error("Collection type not found"), { status: 404 })));
+    expect(refreshFailed).not.toHaveBeenCalled();
     expect(showToast).toHaveBeenCalledWith("Collection type not found", "error");
     expect(screen.getByText("form for News")).toBeInTheDocument();
   });

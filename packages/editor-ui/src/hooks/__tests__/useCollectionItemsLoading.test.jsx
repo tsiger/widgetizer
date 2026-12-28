@@ -15,7 +15,7 @@ vi.mock("../../queries/collectionManager", () => ({
 
 const { default: useCollectionItems } = await import("../useCollectionItems");
 const { default: useProjectStore } = await import("../../stores/projectStore");
-const { notifyThemeUpdated } = await import("../../lib/themeUpdateListeners.js");
+const { notifyThemeUpdated, onThemeRefreshFailed } = await import("../../lib/themeUpdateListeners.js");
 
 let lastRefetch;
 function Probe({ type }) {
@@ -110,6 +110,8 @@ describe("useCollectionItems loading", () => {
 
   // Titles and the "needs attention" mark come from the collection's schema.
   it("reads the items again after a theme update without the spinner, and keeps them if that fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
     const replies = deferredReplies();
     render(<Probe type="news" />);
     await replies.settle("news", [{ slug: "launch-day" }]);
@@ -117,6 +119,7 @@ describe("useCollectionItems loading", () => {
     await act(async () => notifyThemeUpdated("p1"));
     expect(screen.getByTestId("items").textContent).toBe("launch-day");
     await replies.fail("news", "offline");
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
     expect(screen.getByTestId("items").textContent).toBe("launch-day");
 
     await act(async () => notifyThemeUpdated("p1"));

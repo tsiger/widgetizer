@@ -173,6 +173,19 @@ describe("unsaved work", () => {
     expect(settingIds()).toEqual(["accent", "tagline"]);
   });
 
+  it("leaves nothing unsaved when the only edit was to a setting that is gone", async () => {
+    editTheme("banner", "Mine");
+    await refreshAfterThemeUpdate("p1");
+    expect(useAutoSave.getState().hasUnsavedChanges()).toBe(false);
+  });
+
+  it("stays unsaved when another edited setting is still there", async () => {
+    editTheme("banner", "Mine");
+    editTheme("accent", "#222222");
+    await refreshAfterThemeUpdate("p1");
+    expect(useAutoSave.getState().themeSettingsModified).toBe(true);
+  });
+
   it("drops an area the theme no longer has, and says so only when it had unsaved changes", async () => {
     getSharedAreas.mockResolvedValue({ declared: [], retained: [{ id: "side" }], areas: { side: area("s1") } });
     expect((await refreshAfterThemeUpdate("p1")).areaRemoved).toBe(false);
@@ -301,6 +314,18 @@ describe("a read that fails", () => {
     expect(settingIds()).toEqual(["accent", "banner"]);
     expect(Object.keys(useWidgetStore.getState().schemas)).toEqual(["rich-text"]);
     expect(useWidgetStore.getState().error).toBeNull();
+  });
+});
+
+describe("trying again after a failed read", () => {
+  it("renders the previews again only once everything could be read", async () => {
+    getSharedAreas.mockRejectedValue(new Error("offline"));
+    await refreshAfterThemeUpdate("p1");
+    await refreshAfterThemeUpdate("p1", { retry: true });
+    expect(live().themeRevision).toBe(1);
+    getSharedAreas.mockResolvedValue({ declared: declare("side"), retained: [], areas: { side: area("s1") } });
+    expect((await refreshAfterThemeUpdate("p1", { retry: true })).complete).toBe(true);
+    expect(live().themeRevision).toBe(2);
   });
 });
 

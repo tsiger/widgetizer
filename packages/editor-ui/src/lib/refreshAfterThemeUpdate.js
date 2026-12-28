@@ -77,11 +77,14 @@ async function readAreas(language) {
  * for it, and are made again if one ran while they were under way.
  *
  * @param {string} projectId
+ * @param {{ retry?: boolean }} [options] - `retry`: an earlier refresh for this update
+ *   could read only part of it. The previews already rendered then, so they
+ *   aren't made to again until nothing is missing (content that arrives still shows).
  * @returns {Promise<{ complete: boolean, settingRemoved: boolean, areaRemoved: boolean }>}
  *   `complete` is false when part of it could not be read; the removed flags say an
  *   unsaved edit was lost because the theme no longer has that setting or area
  */
-export async function refreshAfterThemeUpdate(projectId) {
+export async function refreshAfterThemeUpdate(projectId, { retry = false } = {}) {
   let now;
   let read;
   for (;;) {
@@ -111,11 +114,20 @@ export async function refreshAfterThemeUpdate(projectId) {
   let settingRemoved = false;
   let areaRemoved = false;
   if (read.schemas) useWidgetStore.getState().adoptSchemas(read.schemas);
-  if (read.theme) settingRemoved = useThemeStore.getState().adoptUpdatedTheme(read.theme).length > 0;
+  if (read.theme) {
+    settingRemoved = useThemeStore.getState().adoptUpdatedTheme(read.theme).length > 0;
+    // The only edits may have been to settings that are gone. No save is running here,
+    // so with nothing left that differs there is nothing to save.
+    if (!useThemeStore.getState().hasUnsavedThemeChanges()) useAutoSave.getState().setThemeSettingsModified(false);
+  }
   if (now.page) {
     const before = usePageStore.getState();
     const unsavedAreas = new Set(changedAreaIds(before));
-    before.applyThemeUpdate({ areas: read.areas, globalWidgets: read.globalWidgets });
+    before.applyThemeUpdate({
+      areas: read.areas,
+      globalWidgets: read.globalWidgets,
+      renderPreviews: !retry || complete,
+    });
     const { sharedAreas } = usePageStore.getState();
     for (const areaId of Object.keys(before.sharedAreas)) {
       if (Object.hasOwn(sharedAreas, areaId)) continue;

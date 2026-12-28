@@ -12,7 +12,7 @@ vi.mock("../../../../queries/menuManager", () => ({ getAllMenus: (...args) => ge
 
 const { default: MenuSelectInput } = await import("../MenuSelectInput.jsx");
 const { default: useProjectStore } = await import("../../../../stores/projectStore");
-const { notifyThemeUpdated } = await import("../../../../lib/themeUpdateListeners.js");
+const { notifyThemeUpdated, onThemeRefreshFailed } = await import("../../../../lib/themeUpdateListeners.js");
 const { EditingLanguageProvider } = await import("../../../../lib/editingLanguage.jsx");
 
 const EN_MAIN = { id: "main", uuid: "u-en-main", name: "Main", language: "en" };
@@ -90,6 +90,8 @@ describe("MenuSelectInput across languages", () => {
   });
 
   it("offers the menus a theme update added, keeping the choice and the old list if the read fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
     setSiteLanguages([]);
     getAllMenus.mockResolvedValue([EN_MAIN]);
     renderFor("en", "u-en-main");
@@ -97,6 +99,7 @@ describe("MenuSelectInput across languages", () => {
 
     getAllMenus.mockRejectedValueOnce(new Error("offline"));
     await act(async () => notifyThemeUpdated("p1"));
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
     expect(optionLabels()).toEqual(["Select a menu...", "Main"]);
 
     getAllMenus.mockResolvedValue([EN_MAIN, { ...EN_MAIN, id: "links", uuid: "u-links", name: "Footer links" }]);

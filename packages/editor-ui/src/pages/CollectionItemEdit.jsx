@@ -86,13 +86,14 @@ export default function CollectionItemEdit() {
   // typed, and keeps the schema it has if this read fails.
   useOnThemeUpdate(() => {
     const isNewestSchema = schemaLoads.start();
-    getCollectionSchema(type)
+    return getCollectionSchema(type)
       .then((data) => {
         if (currentType.current === type && isNewestSchema()) setSchema(data);
       })
       .catch((err) => {
         // Gone from the theme: nothing typed here can be saved any more.
-        if (err?.status === 404 && currentType.current === type && !isNewestSchema.superseded()) {
+        if (err?.status !== 404) return false;
+        if (currentType.current === type && !isNewestSchema.superseded()) {
           showToast(err.message || t("collectionsForm.loadError"), "error");
         }
       });

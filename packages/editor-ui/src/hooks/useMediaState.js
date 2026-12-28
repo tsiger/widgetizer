@@ -124,6 +124,7 @@ export default function useMediaState() {
       setLoading(false);
     } catch (error) {
       console.error("Failed to load media files after a theme update:", error);
+      return false;
     }
   });
 

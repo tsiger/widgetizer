@@ -9,11 +9,13 @@ const editorFetch = vi.fn();
 vi.mock("../../lib/apiFetch", () => ({ editorFetch: (...args) => editorFetch(...args) }));
 
 let useIconsStore;
+let onThemeRefreshFailed;
 let pending;
 
 beforeEach(async () => {
   vi.resetModules();
   ({ default: useIconsStore } = await import("../iconsStore.js"));
+  ({ onThemeRefreshFailed } = await import("../../lib/themeUpdateListeners.js"));
   pending = [];
   editorFetch.mockReset().mockImplementation(
     () =>
@@ -64,6 +66,8 @@ describe("iconsStore", () => {
     pending[0](OLD);
     await first;
 
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
     invalidate("p1");
     expect(icons("p1")).toEqual(OLD.icons);
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -71,6 +75,7 @@ describe("iconsStore", () => {
     await fetchIcons("p1");
     expect(icons("p1")).toEqual(OLD.icons);
     consoleErrorSpy.mockRestore();
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
 
     const third = fetchIcons("p1");
     pending[1](NEW);

@@ -518,7 +518,7 @@ const usePageStore = create(
        * @param {{ areas?: object, globalWidgets?: { header: object|null, footer: object|null } }} read
        *   readSharedAreas' and fetchGlobalWidgets' answers; one that failed is left out
        */
-      applyThemeUpdate: ({ areas, globalWidgets: serverGlobals }) => {
+      applyThemeUpdate: ({ areas, globalWidgets: serverGlobals, renderPreviews = true }) => {
         const state = get();
         const history = usePageStore.temporal.getState();
         const entries = [...history.pastStates, ...history.futureStates];
@@ -586,7 +586,7 @@ const usePageStore = create(
           ...(repair.report.widgets.some(({ owner }) => owner !== "page") || repair.report.blocks.length
             ? { idRepairs: { ...repair.report, widgets: repair.report.widgets.filter(({ owner }) => owner !== "page") } }
             : {}),
-          themeRevision: state.themeRevision + 1,
+          themeRevision: state.themeRevision + (renderPreviews ? 1 : 0),
         });
         history.resume();
         dropEmptySteps();

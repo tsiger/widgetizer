@@ -70,7 +70,7 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 }));
 
 import Pages from "../Pages.jsx";
-import { notifyThemeUpdated } from "../../lib/themeUpdateListeners.js";
+import { notifyThemeUpdated, onThemeRefreshFailed } from "../../lib/themeUpdateListeners.js";
 
 const EN_ABOUT = { id: "about", slug: "about", uuid: "u-about", name: "About", language: "en", updated: "2026-01-01" };
 const EN_CAREERS = { id: "careers", slug: "careers", uuid: "u-careers", name: "Careers", language: "en", updated: "2026-01-01" };
@@ -131,10 +131,13 @@ describe("the pages list while it loads", () => {
   });
 
   it("keeps the list when the read after a theme update fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
     renderList();
     await answerLast([EN_ABOUT]);
     await act(async () => notifyThemeUpdated("p1"));
     await act(async () => pending[1].reject(new Error("offline")));
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
     expect(screen.getByText("About")).toBeTruthy();
     expect(showToast).not.toHaveBeenCalledWith("pages.toasts.loadError", "error");
   });

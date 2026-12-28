@@ -36,7 +36,7 @@ vi.mock("@widgetizer/editor-ui/components/ui/LoadingSpinner.jsx", () => ({ defau
 vi.mock("../../components/projects/ProjectImportModal", () => ({ default: () => null }));
 
 const { default: Projects } = await import("../Projects.jsx");
-const { notifyThemeUpdated } = await import("@widgetizer/editor-ui/lib/themeUpdateListeners");
+const { notifyThemeUpdated, onThemeRefreshFailed } = await import("@widgetizer/editor-ui/lib/themeUpdateListeners");
 
 let pending;
 beforeEach(() => {
@@ -73,6 +73,17 @@ describe("the projects list while it loads", () => {
     expect(screen.queryByText("spinner")).toBeNull();
     await act(async () => pending[1].resolve([{ ...project("p2", "Brewline"), themeVersion: "1.1.0" }]));
     expect(screen.getByText("v1.1.0")).toBeTruthy();
+  });
+
+  it("keeps the list and says the refresh failed when that read fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
+    render(<Projects />, { wrapper: MemoryRouter });
+    await act(async () => pending[0].resolve([project("p2", "Brewline")]));
+    await act(async () => notifyThemeUpdated("p2"));
+    await act(async () => pending[1].reject(new Error("offline")));
+    expect(screen.getByText("Brewline")).toBeTruthy();
+    expect(refreshFailed.mock.calls).toEqual([["p2"]]);
   });
 
   it("shows the refreshed list at once, though the first load has not answered", async () => {

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { editorFetch } from "../lib/apiFetch";
+import { reportThemeRefreshFailed } from "../lib/themeUpdateListeners.js";
 
 /**
  * Zustand store for caching project icon sets.
@@ -83,6 +84,7 @@ const useIconsStore = create((set, get) => ({
     } catch (err) {
       console.error(`Failed to fetch icons for project ${projectId}:`, err);
       if (superseded()) return { icons: {} };
+      reportThemeRefreshFailed(projectId);
       set((state) => ({
         loading: { ...state.loading, [projectId]: false },
         error: { ...state.error, [projectId]: err.message },

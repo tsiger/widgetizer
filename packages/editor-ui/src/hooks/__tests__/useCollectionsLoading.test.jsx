@@ -13,6 +13,7 @@ vi.mock("../../queries/collectionManager", () => ({ getCollectionSchemas: (...ar
 let useCollections;
 let invalidateCollectionSchemas;
 let useProjectStore;
+let onThemeRefreshFailed;
 let pending;
 
 beforeEach(async () => {
@@ -20,6 +21,7 @@ beforeEach(async () => {
   vi.resetModules();
   ({ default: useCollections, invalidateCollectionSchemas } = await import("../useCollections.js"));
   ({ default: useProjectStore } = await import("../../stores/projectStore"));
+  ({ onThemeRefreshFailed } = await import("../../lib/themeUpdateListeners.js"));
   pending = [];
   getCollectionSchemas.mockReset().mockImplementation(() => new Promise((resolve, reject) => pending.push({ resolve, reject })));
   act(() => useProjectStore.setState({ activeProject: { id: "p1" } }));
@@ -125,6 +127,36 @@ describe("useCollections", () => {
     await answerLast(SERVICES);
     expect(a.result.current.schemas).toEqual(SERVICES);
     expect(b.result.current.schemas).toEqual(SERVICES);
+  });
+
+  it("reports the failure when only a read the invalidation overtook succeeded", async () => {
+    const { result } = renderHook(() => useCollections());
+    act(() => invalidateCollectionSchemas("p1"));
+    const [before, after] = pending;
+    await act(async () => before.resolve(NEWS));
+    await act(async () => after.reject(new Error("offline")));
+    expect(view(result)).toEqual({ schemas: [], loading: false, error: "offline" });
+  });
+
+  it("keeps the schemas a retry brought when a read after an invalidation fails", async () => {
+    const { result } = renderHook(() => useCollections());
+    await act(async () => pending[0].reject(new Error("offline")));
+    act(() => void result.current.refetch());
+    await answerLast(NEWS);
+    act(() => invalidateCollectionSchemas("p1"));
+    await act(async () => pending[2].reject(new Error("offline")));
+    expect(view(result)).toEqual({ schemas: NEWS, loading: false, error: null });
+  });
+
+  it("keeps the schemas when a read after an invalidation fails, and says the refresh failed", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
+    const { result } = renderHook(() => useCollections());
+    await answerLast(NEWS);
+    act(() => invalidateCollectionSchemas("p1"));
+    await act(async () => pending[1].reject(new Error("offline")));
+    expect(view(result)).toEqual({ schemas: NEWS, loading: false, error: null });
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
   });
 
   it("ignores another project's invalidation", async () => {

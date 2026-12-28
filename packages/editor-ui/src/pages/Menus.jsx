@@ -77,6 +77,7 @@ export default function Menus() {
       setLoading(false);
     } catch (error) {
       console.error("Failed to load menus after a theme update:", error);
+      return false;
     }
   });
 

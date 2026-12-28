@@ -56,6 +56,7 @@ export default function MenuSelectInput({ id, value = "", onChange }) {
       setLoading(false);
     } catch (err) {
       console.error("Failed to load menus after a theme update:", err);
+      return false;
     }
   });
 

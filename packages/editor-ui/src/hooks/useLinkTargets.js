@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { getAllPages } from "../queries/pageManager";
 import { getCollectionSchemas, getCollectionItems } from "../queries/collectionManager";
+import { reportThemeRefreshFailed } from "../lib/themeUpdateListeners.js";
 import useProjectStore, { useDefaultLanguage, useExtraLanguages } from "../stores/projectStore";
 
 /**
@@ -17,9 +18,11 @@ import useProjectStore, { useDefaultLanguage, useExtraLanguages } from "../store
  *
  * A load that couldn't read everything (the page list, or some collection's
  * items) reports `failed`, keeps what it did read, and isn't cached, so the next
- * picker asks again; `retry` asks again now.
+ * picker asks again; `retry` asks again now. A picker that already shows a list
+ * keeps it for whatever a reload couldn't read; `stale` says that list was complete
+ * once, so it may be out of date rather than short.
  *
- * @returns {{ options: Array, loading: boolean, failed: boolean, retry: () => void }}
+ * @returns {{ options: Array, loading: boolean, failed: boolean, stale: boolean, retry: () => void }}
  */
 
 const CACHE_DURATION = 60000; // 1 minute
@@ -73,21 +76,28 @@ const byLabel = (a, b) => String(a.label).localeCompare(String(b.label), undefin
 
 const groupLabel = (schema) => schema.displayNamePlural || schema.displayName || schema.type;
 
-/** @returns {Promise<{ options: Array, complete: boolean }>} rejects when the page list can't be read */
+const listKey = (type, language) => `${language}/${type}`;
+
+/**
+ * @returns {Promise<{ options: Array, complete: boolean, types: string[]|null, missing: Set<string> }>}
+ *   `types`: the collections in picker order, null when they couldn't be listed;
+ *   `missing`: the listKey of each list that couldn't be read. Rejects when the page
+ *   list can't be read.
+ */
 async function loadTargets(languages, defaultLanguage) {
   // Every language, because a page may exist in only one of them (§4a) — grouped
   // language-major so a picker showing them all reads as one block per language.
   const pages = await getAllPages();
 
-  let complete = true;
-  let schemas = [];
+  const missing = new Set();
+  let schemas = null;
   try {
     // Collection groups by display name A–Z, items A–Z within each group.
-    schemas = (await getCollectionSchemas()).filter((s) => s.hasItemPages);
-    schemas.sort((a, b) => byLabel({ label: groupLabel(a) }, { label: groupLabel(b) }));
+    schemas = (await getCollectionSchemas())
+      .filter((s) => s.hasItemPages)
+      .sort((a, b) => byLabel({ label: groupLabel(a) }, { label: groupLabel(b) }));
   } catch (err) {
     console.error("Failed to load collection schemas for link targets:", err);
-    complete = false;
   }
 
   const options = [];
@@ -101,7 +111,7 @@ async function loadTargets(languages, defaultLanguage) {
         .sort(byLabel),
     );
 
-    for (const schema of schemas) {
+    for (const schema of schemas ?? []) {
       try {
         // The listing is per language, so ask once per language rather than
         // changing what every other caller of it receives.
@@ -125,12 +135,31 @@ async function loadTargets(languages, defaultLanguage) {
         );
       } catch (err) {
         console.error(`Failed to load ${schema.type} items for link targets:`, err);
-        complete = false;
+        missing.add(listKey(schema.type, language));
       }
     }
   }
 
-  return { options, complete };
+  return {
+    options,
+    complete: Boolean(schemas) && missing.size === 0,
+    types: schemas && schemas.map((schema) => schema.type),
+    missing,
+  };
+}
+
+/** A reload's targets, with what a picker already shows for the lists that couldn't be read. */
+function keepMissing(result, shown, languages) {
+  if (result.complete) return result.options;
+  const items = (options, type, language) =>
+    options.filter((o) => o.collectionType === type && o.language === language);
+  const types = result.types ?? [...new Set(shown.filter((o) => o.isCollectionItem).map((o) => o.collectionType))];
+  return languages.flatMap((language) => [
+    ...result.options.filter((o) => o.isPage && o.language === language),
+    ...types.flatMap((type) =>
+      items(!result.types || result.missing.has(listKey(type, language)) ? shown : result.options, type, language),
+    ),
+  ]);
 }
 
 /**
@@ -175,6 +204,10 @@ export default function useLinkTargets() {
   const [options, setOptions] = useState([]);
   const [loading, setLoading] = useState(Boolean(activeProjectId));
   const [failed, setFailed] = useState(false);
+  const [stale, setStale] = useState(false);
+  // The options on screen and whose they are, for a reload that fails. `whole`: they
+  // were complete once, so what a failed reload leaves is out of date, not missing.
+  const shown = useRef({ key: null, options: [], whole: false });
   const [attempt, setAttempt] = useState(0);
   // Bumped by an invalidation. Not part of loadKey below: the reload it starts
   // isn't shown as loading.
@@ -213,18 +246,25 @@ export default function useLinkTargets() {
   useEffect(() => {
     if (!activeProjectId) return undefined;
     let cancelled = false;
+    const key = cacheKey(activeProjectId, languageKey);
+    if (shown.current.key !== key) shown.current = { key, options: [], whole: false };
+    const show = (next, complete) => {
+      shown.current = { key, options: next, whole: shown.current.whole || complete };
+      setOptions(next);
+      setFailed(!complete);
+      setStale(!complete && shown.current.whole);
+      if (!complete) reportThemeRefreshFailed(activeProjectId);
+    };
 
     readTargets(activeProjectId, languageKey)
       .then((result) => {
         if (cancelled) return;
-        setOptions(result.options);
-        setFailed(!result.complete);
+        show(keepMissing(result, shown.current.options, languageKey.split(",")), result.complete);
       })
       .catch((err) => {
         if (cancelled) return;
         console.error("Failed to load link targets:", err);
-        setOptions([]);
-        setFailed(true);
+        show(shown.current.options, false);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -235,5 +275,5 @@ export default function useLinkTargets() {
     };
   }, [activeProjectId, languageKey, attempt, refresh]);
 
-  return { options, loading, failed, retry: retryAll };
+  return { options, loading, failed, stale, retry: retryAll };
 }
