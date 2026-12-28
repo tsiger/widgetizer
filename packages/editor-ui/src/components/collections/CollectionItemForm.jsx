@@ -295,9 +295,14 @@ export default function CollectionItemForm({
   const onSubmitHandler = async (data) => {
     if (!validateRequired()) return false;
     try {
+      // Only the fields the collection has now: a theme update can remove one while
+      // the form is open, and the server keeps its stored value only if the save
+      // does not name it.
       return await onSubmit({
         slug: formatSlug(data.slug),
-        settings: data.settings || {},
+        settings: Object.fromEntries(
+          Object.entries(data.settings || {}).filter(([id]) => fieldSettings.some((setting) => setting.id === id)),
+        ),
         ...(hasItemPages ? { seo: data.seo } : {}),
       });
     } catch (err) {

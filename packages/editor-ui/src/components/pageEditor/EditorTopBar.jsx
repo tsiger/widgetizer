@@ -3,6 +3,8 @@ import { Save, ChevronDown, Monitor, Smartphone, Eye, ArrowLeft, Undo2, Redo2, C
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { getAllPages, createPageLanguageVersion } from "../../queries/pageManager";
+import { createLoadOrder } from "../../lib/loadOrder";
+import useOnThemeUpdate from "../../hooks/useOnThemeUpdate";
 import useAutoSave from "../../stores/saveStore";
 import useToastStore from "../../stores/toastStore";
 import usePageStore from "../../stores/pageStore";
@@ -98,18 +100,37 @@ export default function EditorTopBar({
     useAutoSave.getState().reconcileModifiedWidgets();
   }, []);
 
+  const [pageLoads] = useState(createLoadOrder);
   useEffect(() => {
     const loadPages = async () => {
+      const isNewest = pageLoads.start();
       try {
-        setAllPages(await getAllPages());
+        const pages = await getAllPages();
+        if (!isNewest()) return;
+        setAllPages(pages);
         setAllPagesState("ready");
       } catch (error) {
+        if (isNewest.superseded()) return;
         console.error("Failed to load pages:", error);
         setAllPagesState("unknown");
       }
     };
     loadPages();
-  }, []);
+  }, [pageLoads]);
+
+  // A theme update can add pages. The list stays as it is if this read fails.
+  useOnThemeUpdate(async () => {
+    const isNewest = pageLoads.start();
+    try {
+      const pages = await getAllPages();
+      if (!isNewest()) return;
+      setAllPages(pages);
+      setAllPagesState("ready");
+    } catch (error) {
+      console.error("Failed to load pages after a theme update:", error);
+      return false;
+    }
+  });
 
   // Cleanup auto-save timer when component unmounts
   useEffect(() => {

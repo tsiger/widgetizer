@@ -19,6 +19,8 @@ import useFormatDate from "../hooks/useFormatDate";
 import useToastStore from "../stores/toastStore";
 import useProjectStore, { useDefaultLanguage, useIsMultilang } from "../stores/projectStore";
 import useTranslationVersions from "../hooks/useTranslationVersions";
+import useOnThemeUpdate from "../hooks/useOnThemeUpdate";
+import { createLoadOrder } from "../lib/loadOrder";
 import LanguageTabs from "../components/content/LanguageTabs";
 import useListLanguage from "../hooks/useListLanguage";
 import TranslationChips from "../components/content/TranslationChips";
@@ -63,16 +65,20 @@ export default function Pages() {
 
   // Reloads the list (Retry, after a create or a delete). The load when the
   // project changes, in the effect below, does the same and must stay in step.
+  const [loads] = useState(createLoadOrder);
   const loadPages = async () => {
+    const isNewest = loads.start();
     try {
       setLoading(true);
       const data = await getAllPages();
+      if (!isNewest()) return;
       setPages(data);
       setLoadFailed(false);
       // Signal components that derive state from the page list (e.g. the Sidebar's
       // Site-preview gate) so they re-check after an in-place create/delete.
       usePageListStore.getState().notifyPagesChanged();
     } catch (error) {
+      if (isNewest.superseded()) return;
       console.error("Error loading pages:", error);
       setLoadFailed(true);
       showToast(t("pages.toasts.loadError"), "error");
@@ -163,13 +169,16 @@ export default function Pages() {
   // this component that sets state.
   useEffect(() => {
     if (!projectId) return;
+    const isNewest = loads.start();
     (async () => {
       try {
         const data = await getAllPages();
+        if (!isNewest()) return;
         setPages(data);
         setLoadFailed(false);
         usePageListStore.getState().notifyPagesChanged();
       } catch (error) {
+        if (isNewest.superseded()) return;
         console.error("Error loading pages:", error);
         setLoadFailed(true);
         showToast(t("pages.toasts.loadError"), "error");
@@ -179,6 +188,21 @@ export default function Pages() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
+
+  // A theme update can add pages. The list stays as it is if this read fails.
+  useOnThemeUpdate(async () => {
+    const isNewest = loads.start();
+    try {
+      const data = await getAllPages();
+      if (!isNewest()) return;
+      setPages(data);
+      setLoadFailed(false);
+      setLoading(false);
+    } catch (error) {
+      console.error("Error loading pages after a theme update:", error);
+      return false;
+    }
+  });
 
   useEffect(() => {
     function handleClickOutside(event) {

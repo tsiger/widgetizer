@@ -232,6 +232,14 @@ Groups a list holding every language's pages or items into translation groups (b
 
 OSS single-tenant only, mounted by the shell in the editor scope. On every focus/visibility regain it asks the server for the active project and sets or clears the "project" warning in `staleProjectStore` (rendered by `StaleProjectCurtain`), so re-activating this project elsewhere and returning dismisses the curtain. No polling. A removed-language warning (raised by `saveStore`, shown by `StaleLanguageBanner`) is left alone by the probe, and comes back when a project warning covering it clears. `isActiveProjectStale` is exported for tests.
 
+### `useThemeUpdateSync` (`packages/editor-ui/src/hooks/useThemeUpdateSync.js`)
+
+Mounted once by the shell, above every route. When another tab of the same browser applies a theme update (`lib/themeUpdateChannel.js`), it drops what this tab keeps from that project's theme (`dropThemeDerivedData`), and the sidebar, link pickers and icon fields on screen read it again. It then calls `refreshAfterThemeUpdate` (`lib/refreshAfterThemeUpdate.js`) for what the editor, Site settings and the previews hold, and shows a message when an unsaved edit could not be kept ([Theme updates](theme-updates.md)). The server answers those reads for its active project, so while another project is the active one, or the check fails, the update waits and is tried again when the active project changes or the tab regains focus. A refresh that could read only part of the updated theme is tried again the same way. A screen or cache whose own read failed says so with `reportThemeRefreshFailed` (`lib/themeUpdateListeners.js`; a `useOnThemeUpdate` callback returns `false`), and then only those reads are made again, not the editor's.
+
+### `useOnThemeUpdate` (`packages/editor-ui/src/hooks/useOnThemeUpdate.js`)
+
+Runs a callback while mounted, each time a theme update was applied to the open project, in this tab or another; `{ anyProject: true }` is for a screen that lists every project. A screen uses it to load its list again in the background: keep what is shown until the answer arrives, and if it fails, show no spinner and no error. Where two loads can overlap, `createLoadOrder` (`lib/loadOrder.js`) keeps an older answer from replacing a newer one.
+
 ## Selection & Shortcut Hooks
 
 ### `usePageSelection` (`packages/editor-ui/src/hooks/usePageSelection.js`)
@@ -394,11 +402,12 @@ Powers the link picker in `LinkInput.jsx`, the richtext internal-link picker (`R
 - `options` (array): Grouped option objects. Page options have `{ value: uuid, label, slug, isPage, group: "Pages", language }`; collection-item options have `{ value: uuid, label, isCollectionItem, collectionType, slugPrefix, slug, group, language }`.
 - `loading` (boolean): True while a load is in flight, the first one or a retry.
 - `failed` (boolean): True when the load couldn't read everything: the page list, the collection list, or some collection's items. The options keep what was read, and each picker shows `LinkTargetsNotice` ("Some pages and items couldn't be loaded…") with **Try again**; a link already set is kept as it is.
+- `stale` (boolean): True with `failed` when the list was complete before and only a reload failed. The picker keeps the options it had for whatever couldn't be read, and the notice says the list may be out of date.
 - `retry` (function): Loads again in every mounted picker, so **Try again** in one clears the notice in all of them.
 
 **Named export:**
 
-- `invalidateLinkTargetsCache(projectId?)` — drops the cached targets so the next load refetches. Call after creating, renaming, or deleting a page or collection item so a new target appears in the picker immediately instead of after the TTL. Clears one project when given an id, or all projects when omitted.
+- `invalidateLinkTargetsCache(projectId?)` — drops the cached targets so the next load refetches, and has that project's mounted pickers load again, keeping their options on screen meanwhile. Call after creating, renaming, or deleting a page or collection item, or after a theme update, so a new target appears in the picker immediately instead of after the TTL. Clears one project when given an id, or all projects when omitted.
 
 #### Caching
 

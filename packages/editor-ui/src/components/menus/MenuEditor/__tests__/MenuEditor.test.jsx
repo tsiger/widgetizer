@@ -30,4 +30,11 @@ describe("MenuEditor when pages and items couldn't be loaded", () => {
     expect(retry).toHaveBeenCalledTimes(1);
     linkTargets = { options: [], failed: false, retry: () => {} };
   });
+
+  it("says the list may be out of date when it could only not be refreshed", () => {
+    linkTargets = { options: [], failed: true, stale: true, retry: () => {} };
+    render(<MenuEditor initialItems={[{ id: "home", label: "Home", link: "", items: [] }]} onChange={() => {}} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("components.linkTargets.refreshFailed");
+    linkTargets = { options: [], failed: false, retry: () => {} };
+  });
 });

@@ -146,6 +146,12 @@ describe("LinkInput when pages and items couldn't be loaded", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
+  it("says the list may be out of date when it could only not be refreshed", () => {
+    linkTargets = { options: OPTIONS, loading: false, failed: true, stale: true, retry: vi.fn() };
+    render(<LinkInput id="link" value={{ href: "contact.html" }} onChange={() => {}} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("components.linkTargets.refreshFailed");
+  });
+
   it("gives focus back to the field, so it isn't lost when the notice goes away", () => {
     linkTargets = { options: [], loading: false, failed: true, retry: vi.fn() };
     render(<LinkInput id="link" value={{ href: "contact.html" }} onChange={() => {}} />);

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getCollectionSchemas } from "../queries/collectionManager";
+import { reportThemeRefreshFailed } from "../lib/themeUpdateListeners.js";
 import useProjectStore from "../stores/projectStore";
 
 /**
@@ -51,8 +52,12 @@ function readSchemas(projectId, force) {
   return promise;
 }
 
-/** Show a read's answer, unless a later read was started (or the screen moved on) since. */
-async function applyRead(promise, latestRead, { setSchemas, setError, setLoading }) {
+/**
+ * Show a read's answer, unless a later read was started (or the screen moved on)
+ * since. `background`: the project read for, and `shown` once its schemas are on
+ * screen; a later read that fails leaves them there.
+ */
+async function applyRead(promise, latestRead, { setSchemas, setError, setLoading }, background = {}) {
   const readId = ++latestRead.current;
   const isLatest = () => readId === latestRead.current;
   try {
@@ -60,9 +65,12 @@ async function applyRead(promise, latestRead, { setSchemas, setError, setLoading
     if (isLatest()) {
       setSchemas(data);
       setError(null);
+      background.shown = true;
     }
   } catch (err) {
-    if (isLatest()) {
+    if (!isLatest()) return;
+    if (background.projectId) reportThemeRefreshFailed(background.projectId);
+    if (!background.shown) {
       setError(err);
       setSchemas([]);
     }
@@ -97,11 +105,15 @@ export default function useCollections() {
   // replace newer schemas. A project change or unmount also supersedes them.
   const latestRead = useRef(0);
 
+  // Whose schemas the reads below are for, and whether they are on screen.
+  const background = useRef({});
+
   // An invalidation reads again while the current schemas stay on screen.
   useEffect(() => {
     if (!activeProjectId) return;
+    background.current = { projectId: activeProjectId, shown: false };
     const read = () =>
-      applyRead(readSchemas(activeProjectId, false), latestRead, { setSchemas, setError, setLoading });
+      applyRead(readSchemas(activeProjectId, false), latestRead, { setSchemas, setError, setLoading }, background.current);
     read();
     const onInvalidate = (projectId) => {
       if (projectId === activeProjectId) read();
@@ -117,7 +129,8 @@ export default function useCollections() {
     if (!activeProjectId) return;
     setLoading(true);
     setError(null);
-    await applyRead(readSchemas(activeProjectId, true), latestRead, { setSchemas, setError, setLoading });
+    background.current.shown = false; // a failure here is shown
+    await applyRead(readSchemas(activeProjectId, true), latestRead, { setSchemas, setError, setLoading }, background.current);
   }, [activeProjectId]);
 
   return { schemas, loading, error, refetch };

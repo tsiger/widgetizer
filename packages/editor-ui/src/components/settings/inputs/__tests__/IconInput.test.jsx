@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import IconInput from "../IconInput.jsx";
 import useProjectStore from "../../../../stores/projectStore";
 import useIconsStore from "../../../../stores/iconsStore";
@@ -105,5 +105,34 @@ describe("IconInput SVG XSS sanitization", () => {
     expect(svg).not.toBeNull();
     expect(svg.querySelector("path")?.getAttribute("d")).toContain("M3 9");
     expect(svg.querySelector("circle")).not.toBeNull();
+  });
+});
+
+describe("IconInput when its project's icons are invalidated", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useProjectStore.setState({ activeProject: null, scope: null, loading: true, error: null });
+    useIconsStore.setState({ iconsCache: {}, loading: {}, error: {} });
+  });
+
+  // A theme update applied in another tab replaces the set while the field is open.
+  it("keeps the open picker and its icons, and shows the new set when it arrives", async () => {
+    seedStores({ icons: { home: { body: '<path d="M1 1"/>' } } });
+    let reply;
+    const fetchMock = vi.fn(() => new Promise((resolve) => (reply = resolve)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<IconInput value="home" onChange={() => {}} />);
+    fireEvent.click(screen.getByText("Choose icon"));
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    act(() => useIconsStore.getState().invalidate(PROJECT_ID));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(screen.getByTitle("home")).toBeInTheDocument();
+
+    const icons = { home: { body: '<path d="M1 1"/>' }, rocket: { body: '<path d="M2 2"/>' } };
+    await act(async () =>
+      reply(new Response(JSON.stringify({ icons }), { headers: { "Content-Type": "application/json" } })),
+    );
+    expect(screen.getByTitle("rocket")).toBeInTheDocument();
   });
 });

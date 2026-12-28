@@ -48,8 +48,9 @@ import { projectLanguages } from "../utils/contentLanguage.js";
 
 // A stored image path left in the page as written (a template printing it, an
 // inline style): the file name runs to the first character a URL in HTML or CSS
-// can't hold unescaped, or to its query or fragment.
-const UPLOAD_IMAGE_PATH_RE = /\/uploads\/images\/([^"'\s()<>,?#&]*)/g;
+// can't hold unescaped, to its query or fragment, or to the backslash before an
+// escaped quote (markup held as JSON in a script).
+const UPLOAD_IMAGE_PATH_RE = /\/uploads\/images\/([^\\"'\s()<>,?#&]*)/g;
 
 /**
  * @param {(name: string) => string} publishedImageName - The file the site carries
@@ -536,7 +537,7 @@ export async function* generateSite(deps, options) {
   }
 
   const withMarkdownLink = (html, href) =>
-    html.replace("</head>", `  <link rel="alternate" type="text/markdown" href="${href}">\n</head>`);
+    html.replace(/<\/head\s*>/i, `  <link rel="alternate" type="text/markdown" href="${href}">\n</head>`);
 
   const pageRenders = pages.flatMap((pageData) => {
     const plan = paginationPlans.get(pageIdentity(pageData)) || null;

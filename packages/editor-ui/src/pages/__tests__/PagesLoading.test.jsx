@@ -70,6 +70,7 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 }));
 
 import Pages from "../Pages.jsx";
+import { notifyThemeUpdated, onThemeRefreshFailed } from "../../lib/themeUpdateListeners.js";
 
 const EN_ABOUT = { id: "about", slug: "about", uuid: "u-about", name: "About", language: "en", updated: "2026-01-01" };
 const EN_CAREERS = { id: "careers", slug: "careers", uuid: "u-careers", name: "Careers", language: "en", updated: "2026-01-01" };
@@ -116,5 +117,54 @@ describe("the pages list while it loads", () => {
     expect(spinnerShown()).toBe(true);
     await answerLast([EN_ABOUT]);
     expect(isSelected("About")).toBe(false);
+  });
+
+  it("shows the pages a theme update added, without the spinner, keeping the selection", async () => {
+    renderList();
+    await answerLast([EN_ABOUT]);
+    fireEvent.click(selectButton("About"));
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(spinnerShown()).toBe(false);
+    await answerLast([EN_ABOUT, EN_CAREERS]);
+    expect(screen.getByText("Careers")).toBeTruthy();
+    expect(isSelected("About")).toBe(true);
+  });
+
+  it("keeps the list when the read after a theme update fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
+    renderList();
+    await answerLast([EN_ABOUT]);
+    await act(async () => notifyThemeUpdated("p1"));
+    await act(async () => pending[1].reject(new Error("offline")));
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
+    expect(screen.getByText("About")).toBeTruthy();
+    expect(showToast).not.toHaveBeenCalledWith("pages.toasts.loadError", "error");
+  });
+
+  it("ignores a list asked for before the theme update that answers after the refreshed one", async () => {
+    renderList();
+    await act(async () => notifyThemeUpdated("p1"));
+    await act(async () => pending[1].resolve([EN_ABOUT, EN_CAREERS]));
+    await act(async () => pending[0].resolve([EN_ABOUT]));
+    expect(screen.getByText("Careers")).toBeTruthy();
+    expect(spinnerShown()).toBe(false);
+  });
+
+  it("says nothing about an older load that fails after the refreshed list arrived", async () => {
+    renderList();
+    await act(async () => notifyThemeUpdated("p1"));
+    await act(async () => pending[1].resolve([EN_ABOUT, EN_CAREERS]));
+    await act(async () => pending[0].reject(new Error("offline")));
+    expect(screen.getByText("Careers")).toBeTruthy();
+    expect(showToast).not.toHaveBeenCalledWith("pages.toasts.loadError", "error");
+  });
+
+  it("shows a refreshed list at once, though the first load has not answered", async () => {
+    renderList();
+    await act(async () => notifyThemeUpdated("p1"));
+    await act(async () => pending[1].resolve([EN_ABOUT]));
+    expect(screen.getByText("About")).toBeTruthy();
+    expect(spinnerShown()).toBe(false);
   });
 });

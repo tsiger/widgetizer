@@ -198,6 +198,26 @@ const useWidgetStore = create((set, get) => ({
     }
   },
 
+  /**
+   * Replace the schemas with ones read after a theme update. The old ones stay
+   * until then, so the editor keeps its panels; a load still running, which may
+   * have read the theme from before the update, is overtaken.
+   */
+  adoptSchemas: (schemas) => {
+    set((state) => ({
+      activeLoadId: state.activeLoadId + 1,
+      schemas: Object.fromEntries(schemas.map((schema) => [schema.type, schema])),
+      loading: false,
+      error: null,
+    }));
+  },
+
+  /** Drop a selection whose widget is gone: a theme update can remove a shared area. */
+  clearMissingSelection: () => {
+    const { selectedWidgetId, resetSelection } = get();
+    if (selectedWidgetId && !findWidgetOwner(selectedWidgetId)) resetSelection();
+  },
+
   setSelectedWidgetId: (id) => set(getWidgetSelectionState(id)),
   setSelectedBlockId: (blockId) => set({ selectedBlockId: blockId }),
   setSelectedGlobalWidgetId: (id) => set(getGlobalWidgetSelectionState(id)),

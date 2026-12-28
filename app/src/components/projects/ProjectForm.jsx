@@ -127,8 +127,11 @@ export default function ProjectForm({
     return () => observer.disconnect();
   }, [presets, themes, presetsLoading, activeTab]);
 
-  // Track previous initialData to prevent infinite loops
-  const prevInitialDataRef = useRef(JSON.stringify(initialData));
+  // Track previous initialData to prevent infinite loops. The theme version is only
+  // shown, never edited: a theme update applied in another tab changes it, and must
+  // not reset what is being typed.
+  const initialDataKey = JSON.stringify({ ...initialData, themeVersion: undefined });
+  const prevInitialDataRef = useRef(initialDataKey);
 
   // Auto-generate folderName from name for new projects
   useEffect(() => {
@@ -139,10 +142,9 @@ export default function ProjectForm({
 
   // Reset form when initialData actually changes
   useEffect(() => {
-    const currentInitialDataStr = JSON.stringify(initialData);
-    if (prevInitialDataRef.current !== currentInitialDataStr) {
+    if (prevInitialDataRef.current !== initialDataKey) {
       reset(toFormValues(initialData));
-      prevInitialDataRef.current = currentInitialDataStr;
+      prevInitialDataRef.current = initialDataKey;
     }
   });
 

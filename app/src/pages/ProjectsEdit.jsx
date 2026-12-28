@@ -20,6 +20,7 @@ import {
 import useProjectStore from "@widgetizer/editor-ui/stores/projectStore";
 import useThemeStore from "@widgetizer/editor-ui/stores/themeStore";
 import useGuardedFormPage from "@widgetizer/editor-ui/hooks/useGuardedFormPage";
+import useOnThemeUpdate from "@widgetizer/editor-ui/hooks/useOnThemeUpdate";
 
 // One page per project: moving to another project's details starts a fresh
 // page, so a load, save or update still running for the previous project can
@@ -62,8 +63,10 @@ function ProjectDetails() {
     try {
       const status = await checkThemeUpdates(id);
       if (check === updateCheck.current) setUpdateStatus(status);
+      return true;
     } catch (updateErr) {
       console.warn("Could not check for theme updates:", updateErr);
+      return false;
     }
   };
 
@@ -108,6 +111,20 @@ function ProjectDetails() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, isActiveProject]);
+
+  // Applied in another tab: show the new version and drop the offer. Only the
+  // version is taken from the fresh project, so unsaved edits stay.
+  useOnThemeUpdate(async () => {
+    const statusRead = refreshUpdateStatus();
+    try {
+      const updated = (await getAllProjects()).find((p) => p.id === id);
+      if (updated) setProject((current) => current && { ...current, themeVersion: updated.themeVersion });
+      return await statusRead;
+    } catch (err) {
+      console.warn("Could not read the project after a theme update:", err);
+      return false;
+    }
+  });
 
   const handleApplyUpdate = async () => {
     setIsApplyingUpdate(true);
