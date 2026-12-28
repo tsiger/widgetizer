@@ -345,6 +345,16 @@ With focus on an item of a project's ⋮ menu, Escape closes the menu and focus 
 
 **Start:** [SplitButton.jsx](../packages/editor-ui/src/components/ui/SplitButton.jsx) as the model. **Source:** review of PR #258, 2026-12-08.
 
+#### R-STALEREAD · A tab can read the data of another active project
+
+**Deferred · Low · OSS**
+
+`resolveActiveProject` compares `X-Project-Id` with the resolved project only for writes (409 `PROJECT_MISMATCH`). A read gets the server's active project, whatever project the tab shows, and the tab can cache the answer under its own project's id. So a tab that hasn't noticed a switch, or a switch between `useThemeUpdateSync`'s active-project check and the reads that follow, can show another project's pages, collection types or icons until they load again. Saves stay blocked. [projectMismatchGuard.test.js](../packages/builder-server/src/tests/projectMismatchGuard.test.js) allows such reads on purpose ("reads are harmless"). Refusing them affects every editor screen: settle first what a screen shows on the refusal (the "out of date" curtain, not an error toast), and keep reads without the header working.
+
+**Done when:** A read naming a project that isn't the active one never fills that project's screens or caches with another project's data.
+
+**Start:** [resolveActiveProject.js](../packages/builder-server/src/middleware/resolveActiveProject.js), [apiFetch.js](../packages/editor-ui/src/lib/apiFetch.js). **Source:** Review of the #272 fix, 2026-12-28.
+
 #### QA-EXTRA · Choose extra checks when changing an area
 
 **Deferred · Low · Tests**

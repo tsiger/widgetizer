@@ -11,6 +11,7 @@ vi.mock("../../stores/projectStore", () => ({
 vi.mock("../../lib/apiFetch", () => ({ apiFetch: vi.fn() }));
 
 import { apiFetch } from "../../lib/apiFetch";
+import { onThemeRefreshFailed } from "../../lib/themeUpdateListeners.js";
 import { invalidateThemeLocale, useThemeLocale } from "../useThemeLocale.js";
 
 const KEY = "tTheme:global.general.settings.show_breadcrumbs.label";
@@ -59,12 +60,15 @@ describe("invalidateThemeLocale", () => {
 
   it("keeps the old labels when the refresh fails", async () => {
     const { result } = await mountWithLabel("failing", "Old label");
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
 
     const pending = deferLocaleRequests();
     act(() => invalidateThemeLocale("failing"));
     await waitFor(() => expect(pending[urlFor("failing")]).toBeTypeOf("function"));
     await act(async () => pending[urlFor("failing")]({ ok: false, status: 500, json: async () => ({}) }));
     expect(result.current.tTheme(KEY)).toBe("Old label");
+    expect(refreshFailed.mock.calls).toEqual([["failing"]]);
   });
 
   it("does not disturb another project's load already in flight", async () => {

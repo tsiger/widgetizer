@@ -1339,6 +1339,11 @@ Test each control type wherever it appears: widget settings, collection forms, S
 - [ ] SITESET-010E - Under Advanced, tick "Use Privacy-Friendly Font CDN", save, then preview and export and view a page's source.
   Expected: Font links point at `fonts.bunny.net`, not `fonts.googleapis.com`, in the editor preview too, and bold headings and bold body text look the same as with Google (a bold weight is not shown as regular). Unticking it brings Google Fonts back.
 
+- [ ] SITESET-010F - With a theme update that adds a collection type and a page, open the site in three tabs: Pages, a page in the editor with a link picker open, and Project details. Apply the update from Project details.
+  Expected: Without a reload, the new collection type shows in the Pages tab's sidebar, and the open link picker lists the new page.
+- [ ] SITESET-010G - With a theme update that adds a page, a menu, a site setting, a widget and a shared area, open the site in tabs: Pages, Menus, Site settings, a page in the editor, its preview window, and Project details. In the editor change a widget's text and, in Site settings, a color, without saving. Apply the update from Project details.
+  Expected: Without a reload, the lists show the new page and menu, Site settings and the editor show the new setting, widget and shared area, and both previews show the updated theme. The two edits are still there, unsaved, and can be undone in the editor.
+
 SITESET-011 to SITESET-016 use the Site Address field in Project details > Site.
 
 - [ ] SITESET-011 - Enter a Site Address with a query string (`https://example.com/?utm_source=x`) and save.

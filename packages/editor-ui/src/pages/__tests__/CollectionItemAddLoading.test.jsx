@@ -42,6 +42,8 @@ vi.mock("../../components/collections/CollectionItemForm", () => ({
 }));
 
 const { default: CollectionItemAdd } = await import("../CollectionItemAdd.jsx");
+const { default: useProjectStore } = await import("../../stores/projectStore");
+const { notifyThemeUpdated, onThemeRefreshFailed } = await import("../../lib/themeUpdateListeners.js");
 
 let pending;
 beforeEach(() => {
@@ -103,5 +105,66 @@ describe("the add-item form while its schema loads", () => {
     expect(showToast).not.toHaveBeenCalled();
     expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();
+  });
+
+  it("takes the schema a theme update brought, without the spinner, and keeps the form if that read fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
+    useProjectStore.setState({ activeProject: { id: "p1" } });
+    render(<CollectionItemAdd />, { wrapper: MemoryRouter });
+    await answer("news", news);
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(screen.queryByText("spinner")).toBeNull();
+    await act(async () => pending.news.reject(new Error("offline")));
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
+    expect(screen.getByText("form for News")).toBeInTheDocument();
+
+    await act(async () => notifyThemeUpdated("p1"));
+    await answer("news", { ...news, displayName: "Articles" });
+    expect(screen.getByText("form for Articles")).toBeInTheDocument();
+  });
+
+  it("says so when the theme update removed the collection, and keeps the form", async () => {
+    useProjectStore.setState({ activeProject: { id: "p1" } });
+    render(<CollectionItemAdd />, { wrapper: MemoryRouter });
+    await answer("news", news);
+    await act(async () => notifyThemeUpdated("p1"));
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
+    await act(async () => pending.news.reject(Object.assign(new Error("Collection type not found"), { status: 404 })));
+    expect(refreshFailed).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith("Collection type not found", "error");
+    expect(screen.getByText("form for News")).toBeInTheDocument();
+  });
+
+  it("ignores the first read of the schema when it answers after the refreshed one", async () => {
+    useProjectStore.setState({ activeProject: { id: "p1" } });
+    render(<CollectionItemAdd />, { wrapper: MemoryRouter });
+    const first = pending.news;
+    await act(async () => notifyThemeUpdated("p1"));
+    await answer("news", { ...news, displayName: "Articles" });
+    await act(async () => first.resolve(news));
+    expect(screen.getByText("form for Articles")).toBeInTheDocument();
+  });
+
+  it("shows the form at once when the refreshed schema arrives before the first one", async () => {
+    useProjectStore.setState({ activeProject: { id: "p1" } });
+    render(<CollectionItemAdd />, { wrapper: MemoryRouter });
+    await act(async () => notifyThemeUpdated("p1"));
+    await answer("news", news);
+    expect(screen.queryByText("spinner")).toBeNull();
+    expect(screen.getByText("form for News")).toBeInTheDocument();
+  });
+
+  it("doesn't call the collection removed when a later update brought it back", async () => {
+    useProjectStore.setState({ activeProject: { id: "p1" } });
+    render(<CollectionItemAdd />, { wrapper: MemoryRouter });
+    await answer("news", news);
+    await act(async () => notifyThemeUpdated("p1"));
+    const removed = pending.news;
+    await act(async () => notifyThemeUpdated("p1"));
+    await answer("news", news);
+    await act(async () => removed.reject(Object.assign(new Error("Collection type not found"), { status: 404 })));
+    expect(showToast).not.toHaveBeenCalled();
   });
 });

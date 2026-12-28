@@ -38,7 +38,8 @@ function previewErrorText(error, t) {
 
 /**
  * Detect if changes are structural (requiring full reload) or content-only (can be morphed)
- * Structural: widgets added, removed, or reordered
+ * Structural: widgets added, removed, or reordered, or a theme update, which can
+ * change the templates themselves
  * Content: widget settings or block settings changed
  */
 function detectChangeType(newState, oldState) {
@@ -60,7 +61,12 @@ function detectChangeType(newState, oldState) {
     Object.fromEntries(Object.entries(state.sharedAreas || {}).map(([id, area]) => [id, area?.widgetsOrder || []]));
   const areaOrderChanged = JSON.stringify(areaOrders(newState)) !== JSON.stringify(areaOrders(oldState));
 
-  const isStructural = addedWidgets.length > 0 || removedWidgets.length > 0 || orderChanged || areaOrderChanged;
+  const isStructural =
+    addedWidgets.length > 0 ||
+    removedWidgets.length > 0 ||
+    orderChanged ||
+    areaOrderChanged ||
+    newState.themeRevision !== oldState.themeRevision;
 
   // Find widgets with content changes (settings, blocks)
   const changedWidgetIds = [];
@@ -225,7 +231,7 @@ const PreviewPanel = forwardRef(function PreviewPanel(
   const navigatingRef = useRef(false);
   const [reconcileKey, setReconcileKey] = useState(0);
 
-  const { globalWidgets, sharedAreas } = usePageStore();
+  const { globalWidgets, sharedAreas, themeRevision } = usePageStore();
   // The page's widgets and its shared areas' widgets together: ids never clash, and
   // both are on the previewed page, so selection, labels and live settings updates
   // treat them alike. Which list a widget is in only matters to the full render,
@@ -250,6 +256,7 @@ const PreviewPanel = forwardRef(function PreviewPanel(
       globalWidgets,
       sharedAreas,
       themeSettings,
+      themeRevision,
       selectedWidgetId,
       selectedBlockId,
       selectedGlobalWidgetId,
@@ -321,10 +328,11 @@ const PreviewPanel = forwardRef(function PreviewPanel(
       JSON.stringify(widgets) !== JSON.stringify(prev?.widgets) ||
       JSON.stringify(globalWidgets) !== JSON.stringify(prev?.globalWidgets) ||
       JSON.stringify(sharedAreas) !== JSON.stringify(prev?.sharedAreas) ||
-      JSON.stringify(themeSettings) !== JSON.stringify(prev?.themeSettings);
+      JSON.stringify(themeSettings) !== JSON.stringify(prev?.themeSettings) ||
+      themeRevision !== prev?.themeRevision;
 
     if (contentChanged) {
-      const newState = { page, widgets, globalWidgets, sharedAreas, themeSettings };
+      const newState = { page, widgets, globalWidgets, sharedAreas, themeSettings, themeRevision };
       const { isStructural } = detectChangeType(newState, prev);
       if (isStructural && !structuralReloadRef.current) {
         structuralReloadRef.current = true;
@@ -446,6 +454,7 @@ const PreviewPanel = forwardRef(function PreviewPanel(
     globalWidgets,
     sharedAreas,
     themeSettings,
+    themeRevision,
     widgets,
     selectedWidgetId,
     selectedBlockId,
@@ -466,7 +475,8 @@ const PreviewPanel = forwardRef(function PreviewPanel(
       JSON.stringify(widgets) !== JSON.stringify(previousState?.widgets) ||
       JSON.stringify(globalWidgets) !== JSON.stringify(previousState?.globalWidgets) ||
       JSON.stringify(sharedAreas) !== JSON.stringify(previousState?.sharedAreas) ||
-      JSON.stringify(themeSettings) !== JSON.stringify(previousState?.themeSettings);
+      JSON.stringify(themeSettings) !== JSON.stringify(previousState?.themeSettings) ||
+      themeRevision !== previousState?.themeRevision;
 
     if (!contentChanged) {
       // Back at the baseline: an update still in flight is for an edit that was
@@ -488,6 +498,7 @@ const PreviewPanel = forwardRef(function PreviewPanel(
         globalWidgets,
         sharedAreas,
         themeSettings,
+        themeRevision,
         selectedWidgetId,
         selectedBlockId,
         selectedGlobalWidgetId,
@@ -495,7 +506,7 @@ const PreviewPanel = forwardRef(function PreviewPanel(
       return;
     }
 
-    const newState = { page, widgets, globalWidgets, sharedAreas, themeSettings };
+    const newState = { page, widgets, globalWidgets, sharedAreas, themeSettings, themeRevision };
     const { isStructural } = detectChangeType(newState, previousState);
 
     // Site settings the runtime applies itself (CSS variables, fonts, style classes)
@@ -694,6 +705,7 @@ const PreviewPanel = forwardRef(function PreviewPanel(
         globalWidgets,
         sharedAreas,
         themeSettings,
+        themeRevision,
         selectedWidgetId,
         selectedBlockId,
         selectedGlobalWidgetId,
@@ -710,6 +722,7 @@ const PreviewPanel = forwardRef(function PreviewPanel(
     globalWidgets,
     sharedAreas,
     themeSettings,
+    themeRevision,
     schemas,
     selectedWidgetId,
     selectedBlockId,

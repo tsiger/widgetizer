@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import { getProjectMedia, refreshMediaUsage, invalidateMediaCache } from "../queries/mediaManager";
+import { createLoadOrder } from "../lib/loadOrder";
+import useOnThemeUpdate from "./useOnThemeUpdate";
 import useProjectStore from "../stores/projectStore";
 import useToastStore from "../stores/toastStore";
 
@@ -68,14 +70,17 @@ export default function useMediaState() {
   const activeProject = useProjectStore((state) => state.activeProject);
   const showToast = useToastStore((state) => state.showToast);
 
+  const [loads] = useState(createLoadOrder);
   const loadMediaFiles = async (forceRefresh = false) => {
     if (!activeProject) return;
+    const isNewest = loads.start();
     setLoading(true);
 
     try {
-      setFiles(await readMediaFiles(activeProject.id, forceRefresh));
+      const loaded = await readMediaFiles(activeProject.id, forceRefresh);
+      if (isNewest()) setFiles(loaded);
     } catch {
-      showToast("Failed to load media files", "error");
+      if (!isNewest.superseded()) showToast("Failed to load media files", "error");
     } finally {
       setLoading(false);
     }
@@ -94,17 +99,34 @@ export default function useMediaState() {
   // hook that sets state (react-hooks/set-state-in-effect).
   useEffect(() => {
     if (!activeProject) return;
+    const isNewest = loads.start();
     (async () => {
       try {
-        setFiles(await readMediaFiles(activeProject.id, false));
+        const loaded = await readMediaFiles(activeProject.id, false);
+        if (isNewest()) setFiles(loaded);
       } catch {
-        showToast("Failed to load media files", "error");
+        if (!isNewest.superseded()) showToast("Failed to load media files", "error");
       } finally {
         setLoading(false);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProject]);
+
+  // A theme update recounts which files are used. The library stays as it is if
+  // this read fails.
+  useOnThemeUpdate(async (projectId) => {
+    const isNewest = loads.start();
+    try {
+      const loaded = await readMediaFiles(projectId, false);
+      if (!isNewest()) return;
+      setFiles(loaded);
+      setLoading(false);
+    } catch (error) {
+      console.error("Failed to load media files after a theme update:", error);
+      return false;
+    }
+  });
 
   // Update localStorage when viewMode changes
   useEffect(() => {

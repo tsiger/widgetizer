@@ -11,7 +11,7 @@ import Combobox from "../../ui/Combobox";
 
 export default function LinkInput({ id, value = {}, onChange, setting }) {
   // Pages + collection item pages, grouped, loaded once per project.
-  const { options, loading, failed, retry } = useLinkTargets();
+  const { options, loading, failed, stale, retry } = useLinkTargets();
   const inputRef = useRef(null);
   // Try again takes the notice away with its button; focus goes back to the field
   // rather than being dropped on the page.
@@ -109,7 +109,7 @@ export default function LinkInput({ id, value = {}, onChange, setting }) {
           value={comboboxValue}
           onChange={handleLinkChange}
           placeholder="Select a page or type a URL..."
-          notice={failed ? <LinkTargetsNotice onRetry={retryTargets} /> : null}
+          notice={failed ? <LinkTargetsNotice stale={stale} onRetry={retryTargets} /> : null}
           inputRef={inputRef}
         />
       </SettingsField>

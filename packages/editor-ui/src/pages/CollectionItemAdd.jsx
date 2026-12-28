@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
@@ -11,6 +11,8 @@ import { getCollectionSchema, createCollectionItem } from "../queries/collection
 import { invalidateMediaCache } from "../queries/mediaManager";
 import { invalidateLinkTargetsCache } from "../hooks/useLinkTargets";
 import useGuardedFormPage from "../hooks/useGuardedFormPage";
+import useOnThemeUpdate from "../hooks/useOnThemeUpdate";
+import { createLoadOrder } from "../lib/loadOrder";
 import { useEditorPath } from "../lib/routeBase.jsx";
 import { itemsListHref } from "../lib/contentRoutes";
 
@@ -37,14 +39,16 @@ export default function CollectionItemAdd() {
   const { navigateSafely, getDirtyTitle } = useGuardedFormPage(isDirty);
   const editorPath = useEditorPath();
 
+  const [schemaLoads] = useState(createLoadOrder);
   useEffect(() => {
     let cancelled = false;
+    const isNewestSchema = schemaLoads.start();
     getCollectionSchema(type)
       .then((data) => {
-        if (!cancelled) setSchema(data);
+        if (!cancelled && isNewestSchema()) setSchema(data);
       })
       .catch((err) => {
-        if (!cancelled) showToast(err.message || t("collectionsForm.loadError"), "error");
+        if (!cancelled && !isNewestSchema.superseded()) showToast(err.message || t("collectionsForm.loadError"), "error");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -54,6 +58,29 @@ export default function CollectionItemAdd() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type]);
+
+  const currentType = useRef(type);
+  useEffect(() => {
+    currentType.current = type;
+  }, [type]);
+  // A theme update can change the collection's fields. The form keeps what was
+  // typed, and keeps the schema it has if this read fails.
+  useOnThemeUpdate(() => {
+    const isNewestSchema = schemaLoads.start();
+    return getCollectionSchema(type)
+      .then((data) => {
+        if (currentType.current !== type || !isNewestSchema()) return;
+        setSchema(data);
+        setLoading(false);
+      })
+      .catch((err) => {
+        // Gone from the theme: nothing typed here can be saved any more.
+        if (err?.status !== 404) return false;
+        if (currentType.current === type && !isNewestSchema.superseded()) {
+          showToast(err.message || t("collectionsForm.loadError"), "error");
+        }
+      });
+  });
 
   const handleSubmit = async (formData) => {
     setIsSubmitting(true);

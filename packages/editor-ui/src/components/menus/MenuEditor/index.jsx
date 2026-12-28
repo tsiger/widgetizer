@@ -41,7 +41,7 @@ function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
   // `hasItemPages` collection (#11), grouped + cached + cache-invalidated by the
   // shared hook — the same source LinkInput uses. (`pages` keeps its historical
   // name; it now also carries collection-item options.)
-  const { options: pages, failed: linkTargetsFailed, retry: retryLinkTargets } = useLinkTargets();
+  const { options: pages, failed: linkTargetsFailed, stale: linkTargetsStale, retry: retryLinkTargets } = useLinkTargets();
   const [openDropdownId, setOpenDropdownId] = useState(null);
 
   // Cross-level drag state
@@ -489,7 +489,7 @@ function MenuEditor({ initialItems = [], onChange, onDeleteItem }) {
 
         {linkTargetsFailed && (
           <div className="mb-2">
-            <LinkTargetsNotice onRetry={retryLinkTargets} />
+            <LinkTargetsNotice stale={linkTargetsStale} onRetry={retryLinkTargets} />
           </div>
         )}
 

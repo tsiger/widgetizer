@@ -12,6 +12,8 @@ import Button, { IconButton } from "@widgetizer/editor-ui/components/ui/Button.j
 import useProjectStore from "@widgetizer/editor-ui/stores/projectStore";
 import useToastStore from "@widgetizer/editor-ui/stores/toastStore";
 import useFormatDate from "@widgetizer/editor-ui/hooks/useFormatDate";
+import useOnThemeUpdate from "@widgetizer/editor-ui/hooks/useOnThemeUpdate";
+import { createLoadOrder } from "@widgetizer/editor-ui/lib/loadOrder";
 import {
   getAllProjects,
   deleteProject,
@@ -60,12 +62,14 @@ export default function Projects() {
     ? `/projects/add?next=${encodeURIComponent(searchParams.get("next"))}`
     : "/projects/add";
 
+  const [loads] = useState(createLoadOrder);
   const loadProjects = async () => {
+    const isNewest = loads.start();
     try {
       const projectsData = await getAllProjects();
-      setProjects(projectsData);
+      if (isNewest()) setProjects(projectsData);
     } catch (err) {
-      showToast(err.message, "error");
+      if (!isNewest.superseded()) showToast(err.message, "error");
     } finally {
       setLoading(false);
     }
@@ -98,17 +102,36 @@ export default function Projects() {
   // this component that sets state. It does the same as loadProjects; change
   // both together.
   useEffect(() => {
+    const isNewest = loads.start();
     (async () => {
       try {
-        setProjects(await getAllProjects());
+        const projectsData = await getAllProjects();
+        if (isNewest()) setProjects(projectsData);
       } catch (err) {
-        showToast(err.message, "error");
+        if (!isNewest.superseded()) showToast(err.message, "error");
       } finally {
         setLoading(false);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Shows the project's new theme version. The list stays as it is if this read fails.
+  useOnThemeUpdate(
+    async () => {
+      const isNewest = loads.start();
+      try {
+        const projectsData = await getAllProjects();
+        if (!isNewest()) return;
+        setProjects(projectsData);
+        setLoading(false);
+      } catch (err) {
+        console.error("Failed to load projects after a theme update:", err);
+        return false;
+      }
+    },
+    { anyProject: true },
+  );
 
   useEffect(() => {
     function handleClickOutside(event) {

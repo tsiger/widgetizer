@@ -40,7 +40,7 @@ import "./RichTextInput.css";
 /** A picker (mounted only when internal targets are allowed + the link row is open) so
  *  useLinkTargets fetches lazily. Selecting a page/item applies a stable internal link. */
 function InternalLinkPicker({ onPick }) {
-  const { options, loading, failed, retry } = useLinkTargets();
+  const { options, loading, failed, stale, retry } = useLinkTargets();
   const selectRef = useRef(null);
   const isMultilang = useIsMultilang();
   const editingLanguage = useEditingLanguage();
@@ -75,6 +75,7 @@ function InternalLinkPicker({ onPick }) {
       {failed && (
         <div className="mt-1">
           <LinkTargetsNotice
+            stale={stale}
             onRetry={() => {
               selectRef.current?.focus();
               retry();

@@ -15,6 +15,7 @@ vi.mock("../../queries/collectionManager", () => ({
 
 const { default: useCollectionItems } = await import("../useCollectionItems");
 const { default: useProjectStore } = await import("../../stores/projectStore");
+const { notifyThemeUpdated, onThemeRefreshFailed } = await import("../../lib/themeUpdateListeners.js");
 
 let lastRefetch;
 function Probe({ type }) {
@@ -107,4 +108,32 @@ describe("useCollectionItems loading", () => {
     expect(screen.getByTestId("items").textContent).toBe("");
   });
 
+  // Titles and the "needs attention" mark come from the collection's schema.
+  it("reads the items again after a theme update without the spinner, and keeps them if that fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
+    const replies = deferredReplies();
+    render(<Probe type="news" />);
+    await replies.settle("news", [{ slug: "launch-day" }]);
+
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(screen.getByTestId("items").textContent).toBe("launch-day");
+    await replies.fail("news", "offline");
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
+    expect(screen.getByTestId("items").textContent).toBe("launch-day");
+
+    await act(async () => notifyThemeUpdated("p1"));
+    await replies.settle("news", [{ slug: "launch-day" }, { slug: "new" }]);
+    expect(screen.getByTestId("items").textContent).toBe("launch-day|new");
+  });
+
+  it("finishes the first load when a theme update's read of the items fails meanwhile", async () => {
+    const answers = [];
+    getCollectionItems.mockImplementation(() => new Promise((resolve, reject) => answers.push({ resolve, reject })));
+    render(<Probe type="news" />);
+    await act(async () => notifyThemeUpdated("p1"));
+    await act(async () => answers[1].reject(new Error("offline")));
+    await act(async () => answers[0].resolve([{ slug: "launch-day" }]));
+    expect(screen.getByTestId("items").textContent).toBe("launch-day");
+  });
 });
