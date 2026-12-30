@@ -16,9 +16,12 @@ let started;
 try {
   started = await startOssServer({
     defaultPort: 0,
-    onReady: (port) => {
+    // The desktop app has no login, even when AUTH_PASSWORD is in the environment.
+    login: false,
+    assistant: true,
+    onReady: (port, viewer) => {
       if (process.parentPort) {
-        process.parentPort.postMessage({ type: "server-ready", port });
+        process.parentPort.postMessage({ type: "server-ready", port, viewerOrigins: viewer?.origins ?? [] });
       }
     },
   });

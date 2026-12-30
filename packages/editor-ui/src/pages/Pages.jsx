@@ -9,6 +9,7 @@ import {
   bulkDeletePages,
   createPageLanguageVersion,
 } from "../queries/pageManager";
+import { serverErrorMessage } from "../lib/apiFetch";
 import { invalidateMediaCache } from "../queries/mediaManager";
 import { hasIncompleteReferenceCleanup } from "../lib/referenceCleanupWarning";
 import { invalidateLinkTargetsCache } from "../hooks/useLinkTargets";
@@ -18,6 +19,8 @@ import useFormatDate from "../hooks/useFormatDate";
 import useToastStore from "../stores/toastStore";
 import useProjectStore, { useDefaultLanguage, useIsMultilang } from "../stores/projectStore";
 import useTranslationVersions from "../hooks/useTranslationVersions";
+import useOnThemeUpdate from "../hooks/useOnThemeUpdate";
+import { createLoadOrder } from "../lib/loadOrder";
 import LanguageTabs from "../components/content/LanguageTabs";
 import useListLanguage from "../hooks/useListLanguage";
 import TranslationChips from "../components/content/TranslationChips";
@@ -30,11 +33,16 @@ import { sortItemsByCopyName } from "../utils/copyNameSort";
 import LoadingSpinner from "../components/ui/LoadingSpinner";
 import { useEditorPath } from "../lib/routeBase.jsx";
 
+// Before the first render no project's list has been asked for.
+const NOT_LOADED = Symbol("not loaded");
+
 export default function Pages() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const editorPath = useEditorPath();
   const [pages, setPages] = useState([]);
+  // A list that failed to load must not read as a site without pages.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [openMenuId, setOpenMenuId] = useState(null);
@@ -54,6 +62,30 @@ export default function Pages() {
   const isMultilang = useIsMultilang();
   const defaultLanguage = useDefaultLanguage();
   const [activeLanguage, setActiveLanguage] = useListLanguage();
+
+  // Reloads the list (Retry, after a create or a delete). The load when the
+  // project changes, in the effect below, does the same and must stay in step.
+  const [loads] = useState(createLoadOrder);
+  const loadPages = async () => {
+    const isNewest = loads.start();
+    try {
+      setLoading(true);
+      const data = await getAllPages();
+      if (!isNewest()) return;
+      setPages(data);
+      setLoadFailed(false);
+      // Signal components that derive state from the page list (e.g. the Sidebar's
+      // Site-preview gate) so they re-check after an in-place create/delete.
+      usePageListStore.getState().notifyPagesChanged();
+    } catch (error) {
+      if (isNewest.superseded()) return;
+      console.error("Error loading pages:", error);
+      setLoadFailed(true);
+      showToast(t("pages.toasts.loadError"), "error");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   // Handle page deletion with confirmation
   const handleDelete = async (data) => {
@@ -114,18 +146,63 @@ export default function Pages() {
 
   const { confirm, confirmationModal } = useConfirmationAction(handleDelete);
 
-  useEffect(() => {
-    if (!activeProject?.id) {
-      setPages([]);
-      setLoading(false);
-      clearSelection();
-      return;
-    }
-
+  // Another project (or none) starts with nothing selected; its list loads
+  // behind the spinner, and without a project there is nothing to load. Reset
+  // while rendering, so the previous project's rows are hidden as soon as the
+  // project changes (a failed load still shows them, marked out of date).
+  const projectId = activeProject?.id;
+  const [loadedFor, setLoadedFor] = useState(NOT_LOADED);
+  if (loadedFor !== projectId) {
+    setLoadedFor(projectId);
     clearSelection();
-    loadPages();
+    if (projectId) {
+      setLoading(true);
+    } else {
+      setPages([]);
+      setLoadFailed(false);
+      setLoading(false);
+    }
+  }
+
+  // The load runs here rather than through loadPages: the lint rule
+  // react-hooks/set-state-in-effect flags an effect that calls a function of
+  // this component that sets state.
+  useEffect(() => {
+    if (!projectId) return;
+    const isNewest = loads.start();
+    (async () => {
+      try {
+        const data = await getAllPages();
+        if (!isNewest()) return;
+        setPages(data);
+        setLoadFailed(false);
+        usePageListStore.getState().notifyPagesChanged();
+      } catch (error) {
+        if (isNewest.superseded()) return;
+        console.error("Error loading pages:", error);
+        setLoadFailed(true);
+        showToast(t("pages.toasts.loadError"), "error");
+      } finally {
+        setLoading(false);
+      }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeProject?.id]);
+  }, [projectId]);
+
+  // A theme update can add pages. The list stays as it is if this read fails.
+  useOnThemeUpdate(async () => {
+    const isNewest = loads.start();
+    try {
+      const data = await getAllPages();
+      if (!isNewest()) return;
+      setPages(data);
+      setLoadFailed(false);
+      setLoading(false);
+    } catch (error) {
+      console.error("Error loading pages after a theme update:", error);
+      return false;
+    }
+  });
 
   useEffect(() => {
     function handleClickOutside(event) {
@@ -148,22 +225,6 @@ export default function Pages() {
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, []);
-
-  const loadPages = async () => {
-    try {
-      setLoading(true);
-      const data = await getAllPages();
-      setPages(data);
-      // Signal components that derive state from the page list (e.g. the Sidebar's
-      // Site-preview gate) so they re-check after an in-place create/delete.
-      usePageListStore.getState().notifyPagesChanged();
-    } catch (error) {
-      console.error("Error loading pages:", error);
-      showToast(t("pages.toasts.loadError"), "error");
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleDeletePage = (pageId, pageName, language) => {
     confirm({
@@ -203,7 +264,7 @@ export default function Pages() {
       }
     } catch (error) {
       console.error("Error duplicating page:", error);
-      showToast(t("pages.toasts.duplicateError"), "error");
+      showToast(serverErrorMessage(error) || t("pages.toasts.duplicateError"), "error");
     }
   };
 
@@ -263,6 +324,14 @@ export default function Pages() {
       }
     >
       {languageTabs}
+      {hasPages && loadFailed && (
+        <div className="mb-4 flex items-center justify-between gap-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{t("pages.loadFailedStale")}</span>
+          <Button variant="secondary" size="sm" onClick={loadPages}>
+            {t("pages.retry")}
+          </Button>
+        </div>
+      )}
       {hasPages && (
         <>
           {/* Toolbar */}
@@ -450,7 +519,16 @@ export default function Pages() {
         </>
       )}
 
-      {!hasPages && (
+      {!hasPages && loadFailed && (
+        <div className="p-8 text-center">
+          <p className="text-slate-600 mb-4">{t("pages.loadFailed")}</p>
+          <Button variant="secondary" onClick={loadPages}>
+            {t("pages.retry")}
+          </Button>
+        </div>
+      )}
+
+      {!hasPages && !loadFailed && (
         <div className="p-8 text-center">
           <FileText className="mx-auto mb-4 text-slate-400" size={48} />
           <h2 className="text-xl font-semibold mb-2">{t("pages.noPagesYet")}</h2>

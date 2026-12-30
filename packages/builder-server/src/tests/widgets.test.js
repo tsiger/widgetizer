@@ -14,8 +14,8 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 
 const TEST_ROOT = path.join(os.tmpdir(), `widgetizer-widgets-test-${Date.now()}`);
 const TEST_DATA_DIR = path.join(TEST_ROOT, "data");
@@ -142,6 +142,33 @@ describe("getProjectWidgets", () => {
 
     const hero = res._json.find((s) => s.type === "hero");
     assert.equal(hero.hasPreview, undefined, "no preview.png → no hasPreview flag");
+  });
+
+  it("leaves out a name or label that isn't text", async () => {
+    const both = { en: "Quote", el: "Απόσπασμα" };
+    const dir = path.join(projectDir, "widgets", "quote");
+    await fs.outputJson(path.join(dir, "schema.json"), {
+      type: "quote",
+      displayName: both,
+      aliases: ["testimonial", both],
+      settings: [{ id: "text", type: "text", label: both }],
+      blocks: [{ type: "line", displayName: both, settings: [] }],
+    });
+    try {
+      const res = mockRes();
+      await getProjectWidgets(mockReq(), res);
+      assert.deepEqual(
+        res._json.find((s) => s.type === "quote"),
+        {
+          type: "quote",
+          aliases: ["testimonial"],
+          settings: [{ id: "text", type: "text" }],
+          blocks: [{ type: "line", settings: [] }],
+        },
+      );
+    } finally {
+      await fs.remove(dir);
+    }
   });
 
   it("skips stray non-widget entries without throwing", async () => {

@@ -20,6 +20,7 @@
 import {
   renderWidget as engineRenderWidget,
   renderPageLayout as engineRenderPageLayout,
+  renderSharedAreas as engineRenderSharedAreas,
   renderCollectionItemPage as engineRenderCollectionItemPage,
   renderEnqueuedAssetTags,
   widgetSupportsTransparentHeader as engineWidgetSupportsTransparentHeader,
@@ -30,7 +31,7 @@ import {
 import { schemaHasRichtextSetting } from "@widgetizer/core/richtextLinks";
 import { itemHref } from "@widgetizer/core/internalHref";
 import fs from "fs-extra";
-import path from "path";
+import path from "node:path";
 import { getProjectDir, CORE_WIDGETS_DIR, CORE_SNIPPETS_DIR } from "../config.js";
 import { readMediaFile } from "./mediaService.js";
 import * as projectRepo from "../db/repositories/projectRepository.js";
@@ -63,7 +64,7 @@ function schemaHasLinkSetting(schema) {
  * @param {{ storage: object, scope: object, reader: { read: Function, sorted: Function } }} collectionDeps
  */
 function makeCollectionItemsLoaderFactory({ storage, scope, reader, languageContexts, defaultLanguage }) {
-  return ({ globals, imageBasePath, fileBasePath }) =>
+  return ({ globals, imageBasePath, fileBasePath, publishedImageName }) =>
     async (collectionType, options = {}) => {
       // A listing shows its own language's items (§9). The page being rendered
       // is the only thing that knows which that is, and the cache key carries it
@@ -128,6 +129,7 @@ function makeCollectionItemsLoaderFactory({ storage, scope, reader, languageCont
         const resolved = prepareCollectionItemForRender(item, schema, pagesByUuid, outputPathPrefix, menuDeps, {
           imagePath: imageBasePath,
           filePath: fileBasePath,
+          publishedImageName,
         });
         const url = schema?.hasItemPages
           ? itemHref(schema.slugPrefix, resolved.slug, {
@@ -247,9 +249,23 @@ async function renderWidget(
   sharedGlobals = null,
   index = null,
   collectionDeps = null,
+  placement = {},
 ) {
   const deps = await buildRenderDeps(projectId, collectionDeps);
-  return engineRenderWidget(deps, widgetId, widgetData, rawThemeSettings, renderMode, sharedGlobals, index);
+  return engineRenderWidget(deps, widgetId, widgetData, rawThemeSettings, renderMode, sharedGlobals, index, placement);
+}
+
+/** Render a page's shared areas for its layout; see the engine's renderSharedAreas. */
+async function renderSharedAreas(
+  projectId,
+  areasById,
+  rawThemeSettings,
+  renderMode = "preview",
+  sharedGlobals = null,
+  collectionDeps = null,
+) {
+  const deps = await buildRenderDeps(projectId, collectionDeps);
+  return engineRenderSharedAreas(deps, areasById, rawThemeSettings, renderMode, sharedGlobals);
 }
 
 async function renderPageLayout(
@@ -288,7 +304,7 @@ async function widgetSupportsTransparentHeader(projectId, widgetType) {
  * resolution/page-shaping helpers so the engine stays free of backend imports.
  * @param {string} projectId
  * @param {object} args - schema/item/template/rawThemeSettings/renderMode/
- *   sharedGlobals/headerData/footerData/projectData/siteUrl
+ *   sharedGlobals/headerData/footerData/areasData/projectData/siteUrl
  * @param {{ storage: object, scope: object }|null} collectionDeps
  */
 async function renderCollectionItemPage(projectId, args, collectionDeps = null) {
@@ -317,6 +333,7 @@ function renderCollectionItemPageWithDeps(deps, args) {
 export {
   renderWidget,
   renderPageLayout,
+  renderSharedAreas,
   renderCollectionItemPage,
   renderCollectionItemPageWithDeps,
   renderEnqueuedAssetTags,

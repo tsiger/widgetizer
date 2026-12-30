@@ -1,5 +1,5 @@
 import fs from "fs-extra";
-import path from "path";
+import path from "node:path";
 import { getProjectDir, CORE_WIDGETS_DIR, LOCALES_DIR } from "../config.js";
 import { getContentType } from "../utils/mimeTypes.js";
 import { isWithinDirectory } from "../utils/pathSecurity.js";
@@ -8,6 +8,7 @@ import * as projectRepo from "../db/repositories/projectRepository.js";
 import {
   renderWidget,
   renderPageLayout,
+  renderSharedAreas,
   renderCollectionItemPage,
   renderEnqueuedAssetTags,
   widgetSupportsTransparentHeader,
@@ -20,7 +21,12 @@ import {
   loadCollectionItemsByUuid,
   readCollectionItem,
 } from "../services/collectionService.js";
-import { listPagesFromDir, readGlobalWidgetFromDir, readThemeDataFromDir } from "../utils/projectContentFs.js";
+import {
+  listPagesFromDir,
+  readAreasFromDir,
+  readGlobalWidgetFromDir,
+  readThemeDataFromDir,
+} from "../utils/projectContentFs.js";
 import { readPage, readGlobal, readThemeJson } from "../services/siteReader.js";
 import { globalKey, pageOutputPath, itemOutputPath } from "@widgetizer/core/contentAddress";
 import { requestLanguage, withoutLanguage, projectLanguageContexts, projectLanguages } from "../utils/contentLanguage.js";
@@ -33,20 +39,30 @@ import {
 } from "../services/contentCoordination.js";
 import { isProjectResolutionError } from "../utils/projectErrors.js";
 import { generateToken, getToken } from "../services/previewTokenStore.js";
+import { previewThemeSettings } from "../services/themeSettingChanges.js";
 import { LANGUAGE_CODE_RE, DEFAULT_LANGUAGE } from "@widgetizer/core/languages";
 import { rethrowIfLocked } from "../services/writeGate.js";
+import { AREA_ID_RE } from "@widgetizer/core/sharedAreas";
+import { isRenderedWidget, renderedWidgetOrder, uniqueBlockOrder, uniqueWidgetOrder } from "@widgetizer/core/widgetOrder";
+import { injectThemeReads } from "../utils/themeReads.js";
+
+// An output path as the content-address helpers build it (`el/news/page/2.html`):
+// lower-case segments, no `..`, safe inside an attribute.
+const OUTPUT_PATH_RE = /^(?:[a-z0-9][a-z0-9._-]*\/)*[a-z0-9][a-z0-9._-]*\.html$/;
 
 // Inject the runtime script and base tag into rendered HTML. The site's
 // languages travel with it: a preview renders at the root, so a link reads as
 // `el/contact.html`, and only the enabled codes tell that apart from a
-// collection whose prefix happens to look like one.
+// collection whose prefix happens to look like one. `site.outputPath` is the
+// shown page's own file, so a `page.html#section` link to it can scroll in place.
 export function injectRuntimeScript(html, previewMode = "editor", collectionPrefixes = [], site = {}) {
   const safeMode = previewMode === "standalone" ? "standalone" : "editor";
   const prefixes = collectionPrefixes.filter((prefix) => /^[a-z0-9-]+$/.test(prefix)).join(",");
   const codes = (code) => LANGUAGE_CODE_RE.test(code || "");
   const languages = (site.languages || []).filter(codes).join(",");
   const defaultLanguage = codes(site.defaultLanguage) ? site.defaultLanguage : DEFAULT_LANGUAGE;
-  const script = `<script src="/runtime/previewRuntime.js" type="module" data-preview-mode="${safeMode}" data-collection-prefixes="${prefixes}" data-languages="${languages}" data-default-language="${defaultLanguage}"></script>`;
+  const outputPath = OUTPUT_PATH_RE.test(site.outputPath || "") && !site.outputPath.split("/").includes("..") ? site.outputPath : "";
+  const script = `<script src="/runtime/previewRuntime.js" type="module" data-preview-mode="${safeMode}" data-collection-prefixes="${prefixes}" data-languages="${languages}" data-default-language="${defaultLanguage}" data-output-path="${outputPath}"></script>`;
   html = html.replace(/<\/body>/i, `${script}\n</body>`);
 
   // Editor mode: inject designMode flag in <head> so it's available before
@@ -58,6 +74,7 @@ export function injectRuntimeScript(html, previewMode = "editor", collectionPref
 
   return html;
 }
+
 
 // Inject an origin-root base tag so any stray relative URL resolves against the
 // render document's own origin (whichever port/host actually served it), not a
@@ -74,6 +91,34 @@ function collectionDepsFromReq(req) {
   const storage = req?.adapters?.storage;
   const scope = req?.scope;
   return storage && scope ? { storage, scope } : null;
+}
+
+/**
+ * The theme settings a preview renders: the project's stored `theme.json` with
+ * the editor's unsaved values laid over it (see previewThemeSettings). The
+ * stored file is read through the request's own storage and scope, and is never
+ * replaced by what the request sent: a project with no theme file, or one that
+ * can't be read, has no preview.
+ */
+async function themeSettingsForPreview(req) {
+  const { scope } = req;
+  const buf = await req.adapters.storage.read(scope, "theme.json");
+  if (buf == null) {
+    throw Object.assign(new Error("This project has no theme settings file, so it can't be previewed."), {
+      status: 404,
+      code: "THEME_SETTINGS_MISSING",
+    });
+  }
+  let stored;
+  try {
+    stored = JSON.parse(buf.toString("utf8"));
+  } catch {
+    throw Object.assign(new Error("This project's theme settings file can't be read, so it can't be previewed."), {
+      status: 500,
+      code: "THEME_SETTINGS_UNREADABLE",
+    });
+  }
+  return previewThemeSettings(stored, req.body?.themeSettings);
 }
 
 async function itemPagePrefixes(collectionDeps) {
@@ -132,6 +177,7 @@ export async function generatePreviewHtml(
       defaultLanguage,
     }),
     currentPageData: pageData,
+    themeReads: { widgets: {} },
   };
 
   const pagination = await planPagination(
@@ -165,10 +211,11 @@ export async function generatePreviewHtml(
     }
   }
 
-  // Render page widgets in the middle
-  const widgetOrder = pageData.widgetsOrder || Object.keys(pageData.widgets || {});
+  // The page's widgets in the middle, as every render picks them (each once, never
+  // one stored under the header's or footer's id; see renderedWidgetOrder).
+  const widgetOrder = renderedWidgetOrder(pageData.widgets, pageData.widgetsOrder);
 
-  if (widgetOrder.length > 0 && pageData.widgets) {
+  if (widgetOrder.length > 0) {
     let widgetIndex = 0;
     for (const widgetId of widgetOrder) {
       const widget = pageData.widgets[widgetId];
@@ -255,13 +302,32 @@ export async function generatePreviewHtml(
     }
   }
 
+  // The editor sends its unsaved areas with the page; anything else previews the
+  // saved ones. Only areas the theme declares are rendered either way.
+  const savedAreas = await readAreasFromDir(getProjectDir(project.folderName), {
+    language: pageData.language,
+    defaultLanguage,
+  });
+  const sentAreas = pageData.sharedAreas && typeof pageData.sharedAreas === "object" ? pageData.sharedAreas : {};
+  const areasData = Object.fromEntries(
+    Object.keys(savedAreas).map((id) => [id, Object.hasOwn(sentAreas, id) ? sentAreas[id] : savedAreas[id]]),
+  );
+  const sharedAreas = await renderSharedAreas(
+    activeProjectId,
+    areasData,
+    rawThemeSettings,
+    "preview",
+    sharedGlobals,
+    collectionDeps,
+  );
+
   // Determine if transparent header should be active for this page
   let extraBodyClasses = "";
   const headerSettings = pageData.globalWidgets?.header?.settings;
   if (headerSettings?.transparent_on_hero) {
-    const widgetOrder = pageData.widgetsOrder || Object.keys(pageData.widgets || {});
+    // Over the first widget the page shows.
     const firstWidgetId = widgetOrder[0];
-    const firstWidget = firstWidgetId && pageData.widgets?.[firstWidgetId];
+    const firstWidget = firstWidgetId && pageData.widgets[firstWidgetId];
     if (firstWidget && await widgetSupportsTransparentHeader(activeProjectId, firstWidget.type)) {
       extraBodyClasses = "transparent-header";
     }
@@ -269,7 +335,7 @@ export async function generatePreviewHtml(
 
   let renderedHtml = await renderPageLayout(
     activeProjectId,
-    { headerContent, mainContent, footerContent, extraBodyClasses },
+    { headerContent, mainContent, footerContent, sharedAreas, extraBodyClasses },
     pageData,
     rawThemeSettings,
     "preview",
@@ -278,7 +344,11 @@ export async function generatePreviewHtml(
   );
 
   renderedHtml = injectBaseTag(renderedHtml);
-  renderedHtml = injectRuntimeScript(renderedHtml, previewMode, await itemPagePrefixes(collectionDeps), projectLanguages(project));
+  renderedHtml = injectThemeReads(renderedHtml, sharedGlobals.themeReads);
+  renderedHtml = injectRuntimeScript(renderedHtml, previewMode, await itemPagePrefixes(collectionDeps), {
+    ...projectLanguages(project),
+    outputPath: pageOutputPath(pageData.slug || "", pageNumber, { language: pageData.language, defaultLanguage }),
+  });
 
   return renderedHtml;
 }
@@ -320,6 +390,7 @@ export async function renderCollectionItemPreview({
   const rawThemeSettings = await readThemeDataFromDir(projectDir);
   const headerData = await readGlobalWidgetFromDir(projectDir, "header", lang);
   const footerData = await readGlobalWidgetFromDir(projectDir, "footer", lang);
+  const areasData = await readAreasFromDir(projectDir, lang);
 
   // uuid -> page map so pageUuid links inside the item resolve to slugs.
   const pages = await listPagesFromDir(projectDir, { defaultLanguage: project.defaultLanguage });
@@ -384,6 +455,7 @@ export async function renderCollectionItemPreview({
       sharedGlobals,
       headerData,
       footerData,
+      areasData,
       projectData: project,
       siteUrl: "",
     },
@@ -391,7 +463,10 @@ export async function renderCollectionItemPreview({
   );
 
   html = injectBaseTag(html);
-  return injectRuntimeScript(html, "standalone", await itemPagePrefixes(collectionDeps), projectLanguages(project));
+  return injectRuntimeScript(html, "standalone", await itemPagePrefixes(collectionDeps), {
+    ...projectLanguages(project),
+    outputPath: sharedGlobals.currentCanonicalPath,
+  });
 }
 
 /**
@@ -419,10 +494,10 @@ export async function renderSavedPagePreview({ storage, scope, project, slug, la
  */
 export async function generatePreview(req, res) {
   try {
-    const { pageData, themeSettings: rawThemeSettings, previewMode, pageNumber } = req.body;
+    const { pageData, previewMode, pageNumber } = req.body;
     const html = await generatePreviewHtml(
       pageData,
-      rawThemeSettings,
+      await themeSettingsForPreview(req),
       previewMode,
       collectionDepsFromReq(req),
       Number(pageNumber) || 1,
@@ -447,10 +522,10 @@ export async function generatePreview(req, res) {
  */
 export async function createPreviewToken(req, res) {
   try {
-    const { pageData, themeSettings: rawThemeSettings, previewMode, pageNumber } = req.body;
+    const { pageData, previewMode, pageNumber } = req.body;
     const html = await generatePreviewHtml(
       pageData,
-      rawThemeSettings,
+      await themeSettingsForPreview(req),
       previewMode,
       collectionDepsFromReq(req),
       Number(pageNumber) || 1,
@@ -461,9 +536,13 @@ export async function createPreviewToken(req, res) {
     rethrowIfLocked(error);
     console.error("Error creating preview token:", error);
     if (error.status === 404 || isProjectResolutionError(error)) {
-      return res.status(404).json({ error: error.message });
+      return res.status(404).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
     }
-    res.status(500).json({ error: "Failed to create preview token", message: error.message });
+    res.status(500).json({
+      error: "Failed to create preview token",
+      message: error.message,
+      ...(error.code ? { code: error.code } : {}),
+    });
   }
 }
 
@@ -556,7 +635,8 @@ export async function createCollectionPreviewToken(req, res) {
  */
 export async function renderSingleWidget(req, res) {
   try {
-    const { widgetId, widget, themeSettings: rawThemeSettings, currentCanonicalPath, page } = req.body; // Expect themeSettings too
+    const { widgetId, widget, currentCanonicalPath, page, area, withThemeReads } = req.body;
+    const rawThemeSettings = await themeSettingsForPreview(req);
     const activeProjectId = req.activeProject.id;
     const isPlainObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
     const currentPage = isPlainObject(page) ? page : null;
@@ -579,6 +659,7 @@ export async function renderSingleWidget(req, res) {
           ? currentCanonicalPath
           : "",
       ...(currentPage ? { currentPageData: currentPage } : {}),
+      ...(withThemeReads === true ? { themeReads: { widgets: {} } } : {}),
     };
 
     const collectionDeps = collectionDepsFromReq(req);
@@ -602,21 +683,19 @@ export async function renderSingleWidget(req, res) {
       if (pagination) sharedGlobals.paginationPlan = pagination;
     }
 
-    // The full render numbers the page's widgets 1, 2, … in widgetsOrder (or the
-    // widgets' own order when there is none), skipping ids with no data, and themes
-    // branch on it (`widget.index == 1` picks the h1). The header and footer keep
-    // null, as in the full render; they are told apart by type, as the engine does,
-    // since a page widget may share their id. So does a widget not in the order.
+    // The full render numbers the widgets the page shows 1, 2, … (see
+    // renderedWidgetOrder), and themes branch on it (`widget.index == 1` picks the
+    // h1). The header and footer keep null, as in the full render, and so does a
+    // page widget stored under their id, which renders nowhere, or one not in the
+    // order. The widget itself comes in the request, beside the page.
     let widgetIndex = null;
     const isGlobal = widget?.type === "header" || widget?.type === "footer";
     if (currentPage && !isGlobal) {
       const pageWidgets = isPlainObject(currentPage.widgets) ? currentPage.widgets : {};
-      const order = Array.isArray(currentPage.widgetsOrder) ? currentPage.widgetsOrder : Object.keys(pageWidgets);
-      // The order comes from the request body, so an entry that is not a string id
-      // is skipped, where the full render's direct lookup could throw or miscount.
-      const present = order.filter(
-        (id) => typeof id === "string" && (id === widgetId || (Object.hasOwn(pageWidgets, id) && pageWidgets[id])),
-      );
+      const order = Array.isArray(currentPage.widgetsOrder)
+        ? uniqueWidgetOrder(currentPage.widgetsOrder)
+        : Object.keys(pageWidgets);
+      const present = order.filter((id) => isRenderedWidget(id === widgetId ? { [id]: widget } : pageWidgets, id));
       const position = present.indexOf(widgetId);
       if (position !== -1) widgetIndex = position + 1;
     }
@@ -625,22 +704,31 @@ export async function renderSingleWidget(req, res) {
       activeProjectId,
       widgetId,
       widget,
-      rawThemeSettings || {},
+      rawThemeSettings,
       "preview",
       sharedGlobals,
+      // A widget of a shared area is not in the page's order, so it keeps a null index.
       widgetIndex,
       renderDeps,
+      typeof area === "string" && AREA_ID_RE.test(area) ? { area } : {},
     );
 
     // Append enqueued asset tags so the preview runtime can load them on morph
     const assetTags = renderEnqueuedAssetTags(sharedGlobals);
 
+    if (withThemeReads === true) {
+      // null when the render failed: the editor then treats the widget as reading everything.
+      return res.json({ html: renderedWidget + assetTags, themeReads: sharedGlobals.themeReads.widgets[widgetId] || null });
+    }
     res.send(renderedWidget + assetTags);
   } catch (error) {
     rethrowIfLocked(error);
     console.error("Widget rendering error:", error);
     if (isProjectResolutionError(error)) {
       return res.status(404).json({ error: "Project not found", message: error.message });
+    }
+    if (error.code === "THEME_SETTINGS_MISSING" || error.code === "THEME_SETTINGS_UNREADABLE") {
+      return res.status(error.status).json({ error: error.message, code: error.code });
     }
     res.status(500).json({
       error: "Failed to render widget",
@@ -757,7 +845,8 @@ export async function persistGlobalInSection({ scope, storage, assetStorage, typ
 export async function saveGlobalWidget(req, res) {
   try {
     const { type } = req.params;
-    const widgetData = req.body;
+    // Each block once: the header's or footer's template loops this order.
+    const widgetData = uniqueBlockOrder(req.body);
 
     if (type !== "header" && type !== "footer") {
       return res.status(400).json({ error: "Invalid widget type" });

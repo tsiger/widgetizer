@@ -141,19 +141,29 @@ export class BridgeClient {
     return session;
   }
 
-  startHeartbeat(session, seconds) {
-    clearInterval(this.heartbeat);
-    this.heartbeat = setInterval(() => {
-      if (this.session !== session) return;
-      requestJson(`${session.url}${BRIDGE_BASE}/heartbeat`, {
+  async probeSession(session = this.session) {
+    if (!session) return;
+    try {
+      const { status } = await requestJson(`${session.url}${BRIDGE_BASE}/heartbeat`, {
         method: "POST",
         headers: BridgeClient.headers(session),
         timeout: PROBE_TIMEOUT_MS,
-      })
-        .then(({ status }) => {
-          if (status !== 200) this.forget(session);
-        })
-        .catch(() => this.forget(session));
+      });
+      if (status === 200) return;
+      if (status === 401 || status === 403) return this.forget(session);
+    } catch (error) {
+      if (error instanceof NotSent) return this.forget(session);
+    }
+    // A timeout alone doesn't mean the session (and its job) is gone.
+    const connection = await readConnection(this.dataRoot);
+    if (connection && connection.instanceId !== this.instanceId) return this.forget(session);
+    throw new BridgeError(MESSAGES.notRunning, { code: RELAY_ERRORS.NOT_RUNNING });
+  }
+
+  startHeartbeat(session, seconds) {
+    clearInterval(this.heartbeat);
+    this.heartbeat = setInterval(() => {
+      if (this.session === session) this.probeSession(session).catch(() => {});
     }, seconds * 1000);
     this.heartbeat.unref?.();
   }
@@ -193,8 +203,14 @@ export class BridgeClient {
   }
 
   async updateClient() {
-    if (!this.session) return;
-    await this.sessionRequest("/client", { method: "POST", body: { client: this.client() } }).catch(() => {});
+    const session = this.session;
+    if (!session) return;
+    await requestJson(`${session.url}${BRIDGE_BASE}/client`, {
+      method: "POST",
+      headers: BridgeClient.headers(session),
+      body: { client: this.client() },
+      timeout: PROBE_TIMEOUT_MS,
+    }).catch(() => {});
   }
 
   async catalog() {

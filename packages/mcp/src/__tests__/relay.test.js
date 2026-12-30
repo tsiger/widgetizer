@@ -1,13 +1,15 @@
 import { describe, it, expect, afterEach } from "vitest";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import fs from "node:fs/promises";
 import express from "express";
 import os from "node:os";
 import path from "node:path";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { startBridge, createAccessSource, createMemoryOwnerStore } from "../../../assistant/src/__tests__/helpers.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { startBridge, createAccessSource, createMemoryOwnerStore, json } from "../../../assistant/src/__tests__/helpers.js";
 import { createConnectionFile } from "@widgetizer/assistant/local";
-import { BRIDGE_BASE } from "@widgetizer/assistant/protocol";
+import { BRIDGE_BASE, RELAY_VERSION } from "@widgetizer/assistant/protocol";
 import { createRelay } from "../index.js";
 import { readConnection, defaultDataRoot, resolveDataRoot, connectionFilePath } from "../discovery.js";
 
@@ -60,6 +62,7 @@ describe("discovery", () => {
   it("prefers --data-root, then WIDGETIZER_DATA_ROOT", () => {
     expect(resolveDataRoot({ argv: ["--data-root", "/a"], env: { WIDGETIZER_DATA_ROOT: "/b" } })).toBe(path.resolve("/a"));
     expect(resolveDataRoot({ argv: [], env: { WIDGETIZER_DATA_ROOT: "/b" } })).toBe(path.resolve("/b"));
+    // eslint-disable-next-line no-template-curly-in-string -- what Claude Desktop passes when the setting is empty
     expect(resolveDataRoot({ argv: ["--data-root", "${user_config.data_root}"], env: { WIDGETIZER_DATA_ROOT: "/b" } })).toBe(
       path.resolve("/b"),
     );
@@ -194,7 +197,7 @@ describe("relay", () => {
     const root = await tempRoot();
     let runs = 0;
     const tools = [
-      { name: "count", description: "", inputSchema: { type: "object", properties: {} }, run: async () => ({ runs: ++runs }) },
+      { name: "count", description: "", inputSchema: { type: "object", properties: {} }, run: async () => ({ data: { runs: ++runs } }) },
     ];
     let first;
     first = await startBridge({
@@ -288,5 +291,128 @@ describe("relay", () => {
       { type: "image", data: "aGk=", mimeType: "image/png" },
     ]);
     expect(result.structuredContent).toEqual({ ok: true });
+  });
+});
+
+// Exercise the executable and the wire handshakes independently of SDK client defaults.
+function startStdio(dataRoot) {
+  const bin = path.resolve(import.meta.dirname, "../../bin/widgetizer-mcp.js");
+  const child = spawn(process.execPath, [bin, "--data-root", dataRoot], { stdio: ["pipe", "pipe", "inherit"] });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  cleanups.push(async () => {
+    if (child.exitCode !== null) return;
+    child.stdin.end();
+    await once(child, "exit");
+  });
+
+  let id = 0;
+  function send(message) {
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  }
+  return async (method, params = {}) => {
+    send({ id: ++id, method, params });
+    for (;;) {
+      const line = await lines.next();
+      if (line.done) throw new Error("Relay exited before replying");
+      const reply = JSON.parse(line.value);
+      if (reply.id === undefined) continue;
+      expect(reply.id).toBe(id);
+      expect(reply.error).toBeUndefined();
+      if (method === "initialize") send({ method: "notifications/initialized" });
+      return reply.result;
+    }
+  };
+}
+
+describe("relay over stdio", { timeout: 15000 }, () => {
+  const clientInfo = { name: "Test Client", version: "1.0" };
+  const modern = (client = clientInfo) => ({
+    _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": client ?? undefined,
+      "io.modelcontextprotocol/clientCapabilities": {},
+    },
+  });
+  const sessions = async (app) => (await json(`${app.url}/api/assistant/status`)).data.sessions;
+
+  it.each(["2025-11-25", "2025-06-18"])("serves initialize for %s", async (protocolVersion) => {
+    const root = await tempRoot();
+    const app = await startApp(root);
+    const request = startStdio(root);
+    const hello = await request("initialize", { protocolVersion, capabilities: {}, clientInfo });
+    expect(hello.protocolVersion).toBe(protocolVersion);
+    expect(hello.serverInfo.version).toBe(RELAY_VERSION);
+    expect(hello.instructions).toMatch(/Widgetizer/);
+    expect((await request("tools/list")).tools.map((tool) => tool.name)).toContain("list_sites");
+    expect((await request("tools/call", { name: "list_sites", arguments: {} })).structuredContent.sites).toHaveLength(2);
+    await expect.poll(async () => (await sessions(app))[0].client).toEqual(clientInfo);
+  });
+
+  it("reports the client at discovery and only updates it when the name or version changes", async () => {
+    const root = await tempRoot();
+    const updates = [];
+    const app = await startApp(root, {
+      before: (app) =>
+        app.post(`${BRIDGE_BASE}/client`, express.json(), (req, res, next) => {
+          updates.push(req.body.client);
+          next();
+        }),
+    });
+    const request = startStdio(root);
+    const hello = await request("server/discover", modern());
+    expect(hello.supportedVersions).toContain("2026-07-28");
+    expect(hello.instructions).toMatch(/Widgetizer/);
+    expect((await sessions(app))[0].client).toEqual(clientInfo);
+    expect((await request("tools/list", modern())).tools.map((tool) => tool.name)).toContain("list_sites");
+    const updated = { ...clientInfo, version: "2.0" };
+    const renamed = { ...updated, name: "Other Client" };
+    const result = await request("tools/call", { ...modern(updated), name: "list_sites", arguments: {} });
+    expect(result.structuredContent.sites).toHaveLength(2);
+    await request("tools/list", modern(renamed));
+    expect(updates).toEqual([clientInfo, updated, renamed]);
+    expect((await sessions(app))[0].client).toEqual(renamed);
+  });
+
+  it("keeps the session that owns a job across widgetizer_connect", async () => {
+    const root = await tempRoot();
+    let owner;
+    const tool = { description: "", inputSchema: { type: "object", properties: {} } };
+    const tools = [
+      {
+        ...tool,
+        name: "start_job",
+        run: async ({ session }) => {
+          owner = session.id;
+          return { data: { started: true } };
+        },
+      },
+      { ...tool, name: "finish_job", run: async ({ session }) => ({ data: { finished: session.id === owner } }) },
+    ];
+    const app = await startApp(root, { assistant: { tools } });
+    const request = startStdio(root);
+    await request("server/discover", modern());
+    const call = (name) => request("tools/call", { ...modern(), name, arguments: {} });
+    expect((await call("start_job")).structuredContent.started).toBe(true);
+    expect((await call("widgetizer_connect")).isError).toBe(false);
+    expect((await call("finish_job")).structuredContent.finished).toBe(true);
+    expect(await sessions(app)).toHaveLength(1);
+  });
+
+  it("learns a late client identity and carries it over to a restarted app", async () => {
+    const root = await tempRoot();
+    const app = await startBridge({ publisher: connectionFileFor(root) });
+    const request = startStdio(root);
+    try {
+      await request("server/discover", modern(null));
+      await request("tools/list", modern());
+      expect((await sessions(app))[0].client).toEqual(clientInfo);
+    } finally {
+      await app.close();
+    }
+    const restarted = await startApp(root);
+    const result = await request("tools/call", { ...modern(null), name: "widgetizer_connect", arguments: {} });
+    expect(result.isError).toBe(false);
+    expect((await sessions(restarted))[0].client).toEqual(clientInfo);
+    expect((await request("tools/list", modern())).tools.map((tool) => tool.name)).toContain("list_sites");
   });
 });

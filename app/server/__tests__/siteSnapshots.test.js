@@ -88,7 +88,7 @@ const inSection = (fn) => builder.withContentWriteLock(project.id, fn);
 beforeAll(async () => {
   await writeTheme();
   const { startOssServer } = await import("../../server-common.js");
-  ({ server, shutdown, releaseDataFolder } = await startOssServer({ defaultPort: 0 }));
+  ({ server, shutdown, releaseDataFolder } = await startOssServer({ defaultPort: 0, assistant: true }));
   project = await api("POST", "/api/projects", { name: "Snapshot Site", theme: THEME });
 
   builder = await import("@widgetizer/builder-server");
@@ -130,7 +130,7 @@ describe("site snapshots", () => {
     await api("PATCH", `/api/themes/project/${project.id}`, { changes: [] });
     await api("PUT", `/api/projects/${project.id}`, { name: "Snapshot Site", siteTitle: "Changed title" });
     const media = await api("GET", "/api/media");
-    await api("PUT", `/api/media/projects/${project.id}/media/${media.files[0].id}/metadata`, { alt: "Changed alt" });
+    await api("PUT", `/api/media/${media.files[0].id}/metadata`, { alt: "Changed alt" });
     await api("POST", "/api/languages", { code: "el" });
 
     expect(await snapshots.fingerprint(scope)).not.toBe(manifest.fingerprint);

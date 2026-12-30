@@ -22,7 +22,7 @@ You don't need any of these to follow the quickstart, but they can save time onc
 themes/hello-theme/
 ├── theme.json            # manifest + global settings
 ├── layout.liquid         # the HTML wrapper for every page
-├── screenshot.png        # 1280×720 preview for the theme picker
+├── screenshot.webp        # 720×900 preview for the theme picker
 ├── assets/
 │   └── base.css          # theme styles
 ├── locales/
@@ -193,7 +193,7 @@ h1, h2 { color: var(--colors-accent); }
 
 The same file later holds your visitor-facing words; see [Localization](theme-dev-localization.html).
 
-Finally, add a **`screenshot.png`** (1280×720); it's required and shows in the theme picker.
+Finally, add a **`screenshot.webp`** (720×900); it's required and shows in the theme picker.
 
 # Step 6: Load Your Theme
 

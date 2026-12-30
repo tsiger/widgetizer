@@ -50,8 +50,9 @@ import PagePreview from "../PagePreview.jsx";
 
 // Capture every setPreview() the child reports so tests can assert the sequence.
 let reports;
+const setPreview = (s) => reports.push(s); // one identity, as the layout's own
 function CaptureLayout() {
-  return <Outlet context={{ setPreview: (s) => reports.push(s) }} />;
+  return <Outlet context={{ setPreview }} />;
 }
 
 function renderPreview(entry = "/preview/contact") {
@@ -99,7 +100,16 @@ describe("PagePreview — boot-race gate", () => {
 describe("PagePreview — one-shot token resolve", () => {
   it("fetches a standalone token and reports the iframe src once the page is loaded", async () => {
     projectState = { activeProject: { id: "p1" } };
-    pageState = { page: { id: "contact", widgets: {} }, loading: false, error: null, loadPage, globalWidgets: { header: {} } };
+    // The page store's areas go with the page: a load can repair ids in them, and the
+    // server renders its stored areas for any area not sent.
+    pageState = {
+      page: { id: "contact", widgets: {} },
+      loading: false,
+      error: null,
+      loadPage,
+      globalWidgets: { header: {} },
+      sharedAreas: { before_footer: { widgets: {}, widgetsOrder: [] } },
+    };
     fetchPreviewToken.mockResolvedValue({ token: "tok123" });
 
     renderPreview();
@@ -107,7 +117,12 @@ describe("PagePreview — one-shot token resolve", () => {
     await waitFor(() => expect(fetchPreviewToken).toHaveBeenCalled());
     // The page + its global widgets are sent with the standalone preview mode.
     expect(fetchPreviewToken).toHaveBeenCalledWith(
-      { id: "contact", widgets: {}, globalWidgets: { header: {} } },
+      {
+        id: "contact",
+        widgets: {},
+        globalWidgets: { header: {} },
+        sharedAreas: { before_footer: { widgets: {}, widgetsOrder: [] } },
+      },
       {},
       "standalone",
       1,
@@ -183,5 +198,52 @@ describe("PagePreview — homepage stored as home", () => {
     renderPreview("/preview/index");
     await waitFor(() => expect(loadPage).toHaveBeenCalledWith("index", undefined));
     expect(loadPage).not.toHaveBeenCalledWith("home", undefined);
+  });
+});
+
+describe("PagePreview after a theme update applied in another tab", () => {
+  const tree = () => (
+    <MemoryRouter initialEntries={["/preview/contact"]}>
+      <Routes>
+        <Route path="/preview" element={<CaptureLayout />}>
+          <Route path=":pageId" element={<PagePreview />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>
+  );
+  async function shown() {
+    projectState = { activeProject: { id: "p1" } };
+    pageState = {
+      page: { id: "contact", widgets: {} },
+      loading: false,
+      error: null,
+      loadPage,
+      globalWidgets: {},
+      sharedAreas: {},
+      themeRevision: 0,
+    };
+    fetchPreviewToken.mockResolvedValueOnce({ token: "t1" });
+    const view = render(tree());
+    await waitFor(() => expect(reports.at(-1).src).toContain("/render/t1"));
+    reports = [];
+    pageState = { ...pageState, themeRevision: 1 };
+    return view;
+  }
+
+  it("shows the page again without a loader in between", async () => {
+    const view = await shown();
+    fetchPreviewToken.mockResolvedValueOnce({ token: "t2" });
+    view.rerender(tree());
+    await waitFor(() => expect(reports.at(-1)?.src).toContain("/render/t2"));
+    expect(reports.every((report) => report.src && !report.loading)).toBe(true);
+  });
+
+  it("keeps the page on show when it can't be rendered again", async () => {
+    const view = await shown();
+    fetchPreviewToken.mockRejectedValueOnce(new Error("offline"));
+    view.rerender(tree());
+    await waitFor(() => expect(fetchPreviewToken).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reports.filter((report) => !report.src)).toEqual([]);
   });
 });

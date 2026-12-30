@@ -31,3 +31,15 @@ contextBridge.exposeInMainWorld("electronAssistant", {
   // Windows' Claude app doesn't open .mcpb files, so the screen leads with dragging there.
   platform: process.platform,
 });
+
+// Closing or quitting with unsaved edits: the main process asks the page, which
+// shows its own dialog and answers (see electron/closeGuard.js).
+contextBridge.exposeInMainWorld("electronCloseGuard", {
+  onCloseRequested: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on("close-requested", listener);
+    return () => ipcRenderer.removeListener("close-requested", listener);
+  },
+  asking: () => ipcRenderer.send("close-request-asking"),
+  answer: (discard) => ipcRenderer.send("close-request-answer", discard === true),
+});

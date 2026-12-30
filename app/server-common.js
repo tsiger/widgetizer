@@ -6,8 +6,11 @@
 // local adapters — that structural separation protects the OSS/hosted boundary.
 
 import fs from "node:fs";
+import path from "node:path";
 import {
   createEditorApp,
+  createExportSiteApp,
+  createEnvAuth,
   getDb,
   DATA_DIR,
   getSettings,
@@ -24,6 +27,7 @@ import {
   setRequestWriterResolver,
 } from "@widgetizer/builder-server";
 import { AuthorizationError, SiteLockedError } from "@widgetizer/core/errors";
+import { startViewerThenReady } from "./viewerStartup.js";
 import {
   LocalScopeResolver,
   LocalPreviewScopeResolver,
@@ -31,6 +35,7 @@ import {
   LocalAssetStorageAdapter,
   LocalPublishAdapter,
   LocalLimitsAdapter,
+  LocalExportViewer,
 } from "@widgetizer/adapters-local";
 import { setupAssistantServer, BRIDGE_BASE, EDITOR_CREDENTIAL_HEADER } from "@widgetizer/assistant";
 import { createConnectionFile } from "@widgetizer/assistant/local";
@@ -42,7 +47,7 @@ import { migrateAssistantTables } from "./server/assistantDb.js";
 import { createSiteGenerations, holdAssetWrites } from "./server/siteGenerations.js";
 import { acquireOwnerFence } from "./server/ownerFence.js";
 import { createJobStore } from "./server/jobStore.js";
-import { createOssSnapshots, createOssAssetLedger, rebuildUsageWithoutWrites } from "./server/snapshots.js";
+import { createOssSnapshots, createOssAssetLedger, rebuildUsageWithoutWrites, removeOrphanedCopies, removeSiteCopies } from "./server/snapshots.js";
 import { normalizeLegacyIds } from "./server/normalizeLegacy.js";
 import { canonicalJson } from "@widgetizer/assistant/snapshots";
 
@@ -155,54 +160,77 @@ function createAssistant(adapters, { db, generations, ledger, editorSecret }) {
  * omitted rather than left as a trap. Tests isolate by setting
  * process.env.DATA_ROOT before importing.
  *
- * @param {{ getPort?: () => number|null, bindHost?: string }} [options] - the bound
- *   port (known only after listen) and host, for the request guard.
- * @returns {Promise<{ app: import('express').Express, assistant: ReturnType<typeof setupAssistantServer>, adapters: object,
- *   db: import('better-sqlite3').Database, generations: ReturnType<typeof createSiteGenerations> }>}
+ * @param {{ login?: boolean, assistant?: boolean, getPort?: () => number|null, bindHost?: string }} [options] - `login: false`
+ *   keeps the optional AUTH_PASSWORD login off whatever the environment says (the
+ *   desktop app, which serves one local user and must not pick the setting up by
+ *   accident). `assistant` mounts AI assistant access with its request guard, which
+ *   needs the bound port (known only after listen) and host; without it nothing
+ *   assistant-related is mounted and the server behaves as if it didn't exist.
+ * @returns {Promise<{ app: import('express').Express, assistant: ReturnType<typeof setupAssistantServer> | null, adapters: object,
+ *   db: import('better-sqlite3').Database, generations: ReturnType<typeof createSiteGenerations> | null }>}
  */
-export async function buildOssApp({ getPort = () => null, bindHost = "127.0.0.1" } = {}) {
+export async function buildOssApp({ login = true, assistant: withAssistant = false, getPort = () => null, bindHost = "127.0.0.1" } = {}) {
   // getDb() opens (and migrates) the default on-disk database and returns the
   // singleton the controllers already use. The db-backed adapters share it.
   const db = getDb();
-  migrateAssistantTables(db);
-  const generations = createSiteGenerations(db);
-  setChangeObserver((projectId, kind) => generations.bump(projectId, kind));
-
+  const auth = login ? createEnvAuth(process.env, { secretFile: path.join(DATA_DIR, "auth-secret") }) : null;
   const rawAssets = new LocalAssetStorageAdapter({ dataRoot: DATA_DIR });
-  const ledger = createOssAssetLedger({ assetStorage: rawAssets });
+
+  let generations = null;
+  let ledger = null;
+  if (withAssistant) {
+    // The assistant calls the editor's own routes, which a login would refuse.
+    if (auth) throw new Error("AI assistant access can't run on a server with a login (AUTH_PASSWORD).");
+    migrateAssistantTables(db);
+    generations = createSiteGenerations(db);
+    setChangeObserver((projectId, kind) => (kind === "deleted" ? removeSiteCopies(projectId) : generations.bump(projectId, kind)));
+    ledger = createOssAssetLedger({ assetStorage: rawAssets });
+  }
 
   const adapters = {
     scopeResolver: new LocalScopeResolver(db),
     previewScopeResolver: new LocalPreviewScopeResolver(db),
     storage: new LocalStorageAdapter({ dataRoot: DATA_DIR }),
-    assetStorage: holdAssetWrites(rawAssets, ledger),
+    assetStorage: ledger ? holdAssetWrites(rawAssets, ledger) : rawAssets,
     publish: new LocalPublishAdapter({ dataRoot: DATA_DIR, db }),
     limits: new LocalLimitsAdapter(db),
+    // Serves exports on their own origin; the view routes read it from here.
+    exportViewer: new LocalExportViewer({
+      createHandler: (opts) => createExportSiteApp({ ...opts, auth }),
+    }),
   };
 
-  const editorSecret = process.env.WIDGETIZER_EDITOR_SECRET || null;
-  const assistant = createAssistant(adapters, { db, generations, ledger, editorSecret });
-  setRequestWriterResolver((req) => assistant.jobs.writerForRequest(req));
-  setAssistantSettingsPolicy({ editorProtected: Boolean(editorSecret), isBusy: () => assistant.jobs.isBusy() });
-  setWriteGate(assistant.writeGate);
-  const guard = createRequestGuard({
-    getPort,
-    loopbackOnly: LOOPBACK_BIND_HOSTS.has(bindHost),
-    allowedHosts: envList("WIDGETIZER_ALLOWED_HOSTS"),
-    extraOrigins: allowedExtraOrigins(),
-    editorSecret,
-    controlPaths: ["/api/assistant"],
-  });
+  let assistant = null;
+  let guard = null;
+  if (withAssistant) {
+    const editorSecret = process.env.WIDGETIZER_EDITOR_SECRET || null;
+    assistant = createAssistant(adapters, { db, generations, ledger, editorSecret });
+    setRequestWriterResolver((req) => assistant.jobs.writerForRequest(req));
+    setAssistantSettingsPolicy({ editorProtected: Boolean(editorSecret), isBusy: () => assistant.jobs.isBusy() });
+    setWriteGate(assistant.writeGate);
+    await removeOrphanedCopies({ siteExists: (projectId) => Boolean(getProjectById(projectId)) });
+    guard = createRequestGuard({
+      getPort,
+      loopbackOnly: LOOPBACK_BIND_HOSTS.has(bindHost),
+      allowedHosts: envList("WIDGETIZER_ALLOWED_HOSTS"),
+      extraOrigins: allowedExtraOrigins(),
+      editorSecret,
+      controlPaths: ["/api/assistant"],
+    });
+  }
 
   const app = await createEditorApp({
     adapters,
+    auth,
     mount: (app) => {
+      if (!assistant) return;
       app.use(guard);
       app.use(BRIDGE_BASE, assistant.bridgeRouter);
       app.use("/api/assistant", assistant.controlRouter);
       app.use(assistant.admission);
     },
   });
+  app.locals.exportViewer = adapters.exportViewer;
 
   return { app, assistant, adapters, db, generations };
 }
@@ -216,12 +244,22 @@ export async function buildOssApp({ getPort = () => null, bindHost = "127.0.0.1"
  * (electron/server-bootstrap.js) uses 0 (ephemeral, collision-free) and an
  * onReady that posts the port back to the parent process.
  *
- * Assistant access is published only once the real address is known, and
- * withdrawn by `shutdown`, which SIGINT/SIGTERM also run.
+ * The export viewer binds on the same host after the app does. `onReady` fires
+ * once, after the viewer's bind has settled either way, with `viewer` set to
+ * `{ port, origins }` or null when the viewer is off or could not bind (a
+ * viewer failure is logged and never stops the app).
  *
- * @param {{ defaultPort: number|string, onReady?: (port: number) => void }} options
- * `assistantAccess` and `enableAssistant` are for the desktop app's main process
- * only, over its private channel, never for routes.
+ * With `assistant`, access is published only once the real address is known, and
+ * withdrawn by `shutdown`, which SIGINT/SIGTERM also run. `assistantAccess` and
+ * `enableAssistant` are for the desktop app's main process only, over its private
+ * channel, never for routes.
+ *
+ * @param {{
+ *   defaultPort: number|string,
+ *   login?: boolean,
+ *   assistant?: boolean,
+ *   onReady?: (port: number, viewer: { port: number, origins: string[] } | null) => void
+ * }} options
  *
  * @returns {Promise<{
  *   server: import('http').Server,
@@ -229,11 +267,11 @@ export async function buildOssApp({ getPort = () => null, bindHost = "127.0.0.1"
  *   assistantAccess: () => { enabled: boolean },
  *   enableAssistant: () => Promise<{ enabled: boolean }>,
  *   releaseDataFolder: () => void,
- *   assistant: ReturnType<typeof setupAssistantServer>,
+ *   assistant: ReturnType<typeof setupAssistantServer> | null,
  * }>} `releaseDataFolder` is for tests that start a server in-process; it gives up
  * the data folder after `shutdown`, which otherwise holds it until the process exits.
  */
-export async function startOssServer({ defaultPort, onReady } = {}) {
+export async function startOssServer({ defaultPort, onReady, login = true, assistant: withAssistant = false } = {}) {
   // PORT=0 → OS assigns an ephemeral port at bind time. Otherwise use the
   // requested/default port.
   const requestedPort = parseInt(process.env.PORT || String(defaultPort), 10);
@@ -244,19 +282,24 @@ export async function startOssServer({ defaultPort, onReady } = {}) {
   const requestedHost = process.env.HOST || "127.0.0.1";
 
   // Held until the process exits: a handler can outlive shutdown and its connection.
-  const fence = await acquireOwnerFence(DATA_DIR);
+  const fence = withAssistant ? await acquireOwnerFence(DATA_DIR) : null;
 
   let boundPort = null;
-  const { app, assistant } = await buildOssApp({ getPort: () => boundPort, bindHost: requestedHost });
+  const { app, assistant } = await buildOssApp({
+    login,
+    assistant: withAssistant,
+    getPort: () => boundPort,
+    bindHost: requestedHost,
+  });
   // Before any request: an interrupted job is restored or left closed for the user to decide.
-  await assistant.recover().catch((error) => console.error("Recovering the assistant's last job failed:", error));
+  await assistant?.recover().catch((error) => console.error("Recovering the assistant's last job failed:", error));
 
   const server = app.listen(requestedPort, requestedHost);
   await new Promise((resolve) => {
     server.once("listening", resolve);
     server.once("error", (err) => {
       console.error(`Server failed to start on port ${requestedPort}: ${err.message}`);
-      fence.release();
+      fence?.release();
       process.exit(1);
     });
   });
@@ -269,22 +312,36 @@ export async function startOssServer({ defaultPort, onReady } = {}) {
   }
 
   const reachableHost = address === "0.0.0.0" || address === "::" ? "127.0.0.1" : address.includes(":") ? `[${address}]` : address;
-  await assistant.start(`http://${reachableHost}:${port}`);
+  await assistant?.start(`http://${reachableHost}:${port}`);
 
   console.log(`Server is running on ${process.env.SERVER_URL}`);
   console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
+  if (app.locals.envAuth) {
+    console.log("Authentication: enabled (AUTH_PASSWORD)");
+    if (app.locals.envAuth.passwordIsShort) {
+      console.warn(
+        "Authentication: AUTH_PASSWORD is shorter than 12 characters. Anyone who can reach this server " +
+          "can try 100 passwords every 15 minutes; use a long random one.",
+      );
+    }
+    if (process.env.NODE_ENV !== "production") {
+      // The session cookie only reaches this server from pages it serves
+      // itself; the Vite dev editor on another port calls it cross-origin.
+      console.warn("Authentication: sign-in works for the built editor served here, not for the Vite dev editor.");
+    }
+  }
 
   // Stop taking requests and withdraw assistant access first, then let requests
   // already running (a save, an export) finish; only a deadline cuts them off.
   let shuttingDown = null;
   const shutdown = () => {
     shuttingDown ??= (async () => {
-      const closed = new Promise((resolve) => server.close(resolve));
+      const closed = Promise.all([new Promise((resolve) => server.close(resolve)), app.locals.exportViewer.close()]);
       // A keep-alive connection whose request finishes after close() stays open
       // until it is idle-closed, so keep closing idle ones while waiting.
       const reaper = setInterval(() => server.closeIdleConnections(), 50);
       server.closeIdleConnections();
-      await assistant.stop().catch((error) => console.error("Assistant shutdown failed:", error));
+      await assistant?.stop().catch((error) => console.error("Assistant shutdown failed:", error));
       let deadline;
       await Promise.race([
         closed,
@@ -305,14 +362,22 @@ export async function startOssServer({ defaultPort, onReady } = {}) {
     });
   }
 
-  onReady?.(port);
+  // A viewer failure only logs and never stops the app; an onReady error is fatal.
+  await startViewerThenReady({
+    viewer: app.locals.exportViewer,
+    host: requestedHost,
+    appPort: port,
+    appPortWasRequested: requestedPort !== 0,
+    onReady,
+    log: console,
+  });
 
   const assistantAccess = () => ({ enabled: assistantEnabled(getSettings()) });
   const enableAssistant = async () => {
     enableAssistantAccess();
-    await assistant.settled();
+    await assistant?.settled();
     return assistantAccess();
   };
 
-  return { server, shutdown, assistantAccess, enableAssistant, assistant, releaseDataFolder: () => fence.release() };
+  return { server, shutdown, assistantAccess, enableAssistant, assistant, releaseDataFolder: () => fence?.release() };
 }

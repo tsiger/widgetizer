@@ -11,7 +11,7 @@ vi.mock("../../queries/previewManager", () => ({
 }));
 vi.mock("../../queries/themeManager", () => ({
   getThemeSettings: vi.fn(),
-  saveThemeSettings: vi.fn().mockResolvedValue({}),
+  saveThemeSettingChanges: vi.fn().mockResolvedValue({ theme: null, warnings: [] }),
 }));
 vi.mock("../../queries/mediaManager", () => ({
   invalidateMediaCache: vi.fn(),
@@ -439,6 +439,41 @@ describe("saveStore (useAutoSave)", () => {
       });
     });
 
+    // The page editor words the refusal by which part was refused: the site
+    // settings are saved after the page, so the page may already be saved.
+    it("marks a refusal of the site settings as theirs", async () => {
+      seedPageStore();
+      makeThemeStoreLive({ colors: { primary: "#fff" } }, { colors: { primary: "#000" } });
+      useAutoSave.getState().setThemeSettingsModified(true);
+      const err = Object.assign(new Error("no longer in the media library"), { code: "MEDIA_REFERENCE_MISSING", status: 409 });
+      mockThemeStoreState.saveSettings.mockRejectedValueOnce(err);
+
+      await expect(useAutoSave.getState().save(false)).rejects.toMatchObject({
+        code: "MEDIA_REFERENCE_MISSING",
+        savePart: "theme",
+      });
+    });
+
+    it("passes on a refusal it cannot mark unchanged", async () => {
+      seedPageStore();
+      makeThemeStoreLive({ colors: { primary: "#fff" } }, { colors: { primary: "#000" } });
+      useAutoSave.getState().setThemeSettingsModified(true);
+      const err = Object.freeze(Object.assign(new Error("no longer in the media library"), { code: "MEDIA_REFERENCE_MISSING" }));
+      mockThemeStoreState.saveSettings.mockRejectedValueOnce(err);
+
+      await expect(useAutoSave.getState().save(false)).rejects.toBe(err);
+    });
+
+    it("leaves a refusal of the page unmarked", async () => {
+      seedPageStore();
+      useAutoSave.getState().markWidgetModified("w-1");
+      rejectWithMissingMedia();
+
+      const err = await useAutoSave.getState().save(false).catch((e) => e);
+      expect(err.code).toBe("MEDIA_REFERENCE_MISSING");
+      expect(err.savePart).toBeUndefined();
+    });
+
     it("leaves the baseline alone, so the next save still sends the refused edit", async () => {
       const page = seedPageStore();
       useAutoSave.getState().markWidgetModified("w-1");
@@ -522,6 +557,52 @@ describe("saveStore (useAutoSave)", () => {
       expect(mockThemeStoreState.saveSettings).toHaveBeenCalled(); // not vacuous
       expect(useAutoSave.getState().mediaUsageStale).not.toBe(null);
       expect(applyThemeCorrections).not.toHaveBeenCalled();
+    });
+
+    // The editor words its notice by what was saved: "this page" is wrong when
+    // only the site settings carried the warning.
+    it("records that only the site settings carried it", async () => {
+      seedPageStore();
+      makeThemeStoreLive({ colors: { primary: "#fff" } }, { colors: { primary: "#000" } });
+      useAutoSave.getState().setThemeSettingsModified(true);
+      mockThemeStoreState.saveSettings.mockResolvedValueOnce({
+        warnings: [{ code: "MEDIA_USAGE_STALE", path: "theme.json" }],
+      });
+
+      await useAutoSave.getState().save(false);
+
+      expect(useAutoSave.getState().mediaUsageStale).toMatchObject({ page: false, theme: true });
+    });
+
+    it("records it as the site settings' when the page saved without it", async () => {
+      seedPageStore();
+      useAutoSave.getState().markWidgetModified("w-1");
+      makeThemeStoreLive({ colors: { primary: "#fff" } }, { colors: { primary: "#000" } });
+      useAutoSave.getState().setThemeSettingsModified(true);
+      mockThemeStoreState.saveSettings.mockResolvedValueOnce({
+        warnings: [{ code: "MEDIA_USAGE_STALE", path: "theme.json" }],
+      });
+
+      await useAutoSave.getState().save(false);
+
+      expect(savePageContent).toHaveBeenCalled();
+      expect(useAutoSave.getState().mediaUsageStale).toMatchObject({ page: false, theme: true });
+    });
+
+    it("records both when the page and the site settings carried it", async () => {
+      seedPageStore();
+      useAutoSave.getState().markWidgetModified("w-1");
+      savePageContent.mockResolvedValueOnce({ warnings: [{ code: "MEDIA_USAGE_STALE", path: "page-1" }] });
+      makeThemeStoreLive({ colors: { primary: "#fff" } }, { colors: { primary: "#000" } });
+      useAutoSave.getState().setThemeSettingsModified(true);
+      mockThemeStoreState.saveSettings.mockResolvedValueOnce({
+        warnings: [{ code: "MEDIA_USAGE_STALE", path: "theme.json" }],
+      });
+
+      await useAutoSave.getState().save(false);
+
+      expect(mockThemeStoreState.saveSettings).toHaveBeenCalled();
+      expect(useAutoSave.getState().mediaUsageStale).toMatchObject({ page: true, theme: true });
     });
   });
 
@@ -2039,6 +2120,35 @@ describe("saveStore (useAutoSave)", () => {
       expect(useAutoSave.getState().themeConflict).toMatchObject({ editsDropped: false });
       useAutoSave.getState().clearThemeConflict();
       expect(useAutoSave.getState().themeConflict).toBe(null);
+    });
+
+    it("records the values the server reset, for the editor to name", async () => {
+      seedPageStore();
+      makeThemeStoreLive({ colors: { primary: "#fff" } }, { colors: { primary: "#000" } });
+      useAutoSave.getState().setThemeSettingsModified(true);
+      const corrected = { code: "VALUE_CORRECTED", id: "note", label: "Note" };
+      mockThemeStoreState.saveSettings.mockResolvedValueOnce({
+        warnings: [corrected, { code: "MEDIA_USAGE_STALE" }],
+        adopted: true,
+      });
+
+      const result = await useAutoSave.getState().save(false);
+
+      expect(result).toEqual({ status: "success" });
+      expect(useAutoSave.getState().themeValuesCorrected).toMatchObject({ warnings: [corrected] });
+      useAutoSave.getState().clearThemeValuesCorrected();
+      expect(useAutoSave.getState().themeValuesCorrected).toBe(null);
+    });
+
+    it("records no reset values when the server corrected nothing", async () => {
+      seedPageStore();
+      makeThemeStoreLive({ colors: { primary: "#fff" } }, { colors: { primary: "#000" } });
+      useAutoSave.getState().setThemeSettingsModified(true);
+      mockThemeStoreState.saveSettings.mockResolvedValueOnce({ warnings: [], adopted: true });
+
+      await useAutoSave.getState().save(false);
+
+      expect(useAutoSave.getState().themeValuesCorrected).toBe(null);
     });
 
     it("records that a conflict dropped an edit to a setting the theme no longer has", async () => {

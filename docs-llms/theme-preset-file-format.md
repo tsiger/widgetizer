@@ -16,7 +16,7 @@ For Arch preset generation, every non-default preset should include:
 ```
 themes/arch/presets/{preset-id}/
   preset.json                  # Theme settings overrides
-  screenshot.png               # Preset preview image, 1024x1024
+  screenshot.webp               # Preset preview image, 720x900
   templates/
     index.json                 # Homepage
     about.json                 # One file per page
@@ -74,13 +74,13 @@ If a preset has no collections, omit `collections/`. During initial generation �
 
 ### Screenshot exception
 
-During generation, agents may reuse the root blank screenshot (`themes/arch/screenshot.png`) as a temporary placeholder.
+During generation, agents may reuse the root blank screenshot (`themes/arch/screenshot.webp`) as a temporary placeholder.
 
 If no custom screenshot is being created yet:
 
-- copy `themes/arch/screenshot.png` into the preset as `screenshot.png`
+- copy `themes/arch/screenshot.webp` into the preset as `screenshot.webp`
 - do not block preset creation on final screenshot production
-- do not omit `screenshot.png`; use the blank placeholder until a real preview is created
+- do not omit `screenshot.webp`; use the blank placeholder until a real preview is created
 
 The screenshot can be replaced later with a real preset preview.
 
@@ -207,12 +207,15 @@ Each page is a single JSON file in `templates/`. The filename is the page slug w
 
 ### 3.1 Widget instance IDs
 
-Widget instance IDs are the keys in the `widgets` object. They are freeform strings that:
+Widget instance IDs are the keys in the `widgets` object. They:
 
-- Use `snake_case`
-- Are descriptive of the widget's role on the page
-- Must be unique within the page
-- Must appear in `widgetsOrder` to be rendered
+- Must start with a letter or digit and use only letters, digits, `_` and `-`, at most 128 characters
+- Must not be `header` or `footer` (the site's header and footer) or a built-in JavaScript property name (`constructor`, `toString`, …)
+- Must be unique within the page, and not used by any shared-area template of the theme or preset (an area renders on every page)
+- Must appear in `widgetsOrder` to be rendered (a page with no `widgetsOrder` renders its widgets in the order written; give every page one)
+- By convention use `snake_case` and describe the widget's role on the page
+
+The theme checker refuses an id that breaks the first three rules.
 
 Examples: `"hero_banner"`, `"menu_starters"`, `"team_section"`, `"contact_map"`, `"faq"`
 
@@ -247,12 +250,12 @@ Examples: `"hero_banner"`, `"menu_starters"`, `"team_section"`, `"contact_map"`,
 
 ### 3.3 Block IDs
 
-Block IDs are the keys in the `blocks` object. They are freeform strings that:
+Block IDs are the keys in the `blocks` object. They:
 
-- Use `kebab-case`
-- Are descriptive of the block's content
+- Follow the same character, length and built-in-name rules as widget IDs (`header`/`footer` are allowed)
 - Must be unique within the widget
 - Must appear in `blocksOrder` to be rendered
+- By convention use `kebab-case` and describe the block's content
 
 Examples: `"hero-heading"`, `"hero-text"`, `"starter-1"`, `"quote-2"`, `"info-hours"`
 
@@ -304,7 +307,7 @@ Every value in a `settings` object is keyed by a setting defined in the widget/b
 | `richtext` | Tiptap HTML string — emit with `\| raw`; sanitized server-side at save/render boundaries |
 | `code` | Raw string — not sanitized or transformed; ordinary `{{ }}` output still autoescapes, so emit only through explicit raw/custom sinks when intended |
 | `select` / `radio` | One of the option `value` strings |
-| `checkbox` / `toggle` | Boolean |
+| `checkbox` | Boolean |
 | `number` / `range` | Number |
 | `color` | Hex color string |
 | `image` | Upload-path string (`"/uploads/images/…"`) |
@@ -466,9 +469,9 @@ Located in `menus/`. Each menu is a separate JSON file.
 |-------|----------|-------------|
 | `label` | Yes | Display text in the navigation |
 | `link` | Yes | URL — use `"{slug}.html"` for internal pages (e.g., `"about.html"`, `"index.html"`) |
-| `items` | Yes | Array of child menu items (empty array `[]` for leaf items). The theme convention supports up to 4 nesting levels. |
+| `items` | Yes | Array of child menu items (empty array `[]` for leaf items). The core menu snippet renders up to three item levels. |
 
-> The 4-level limit is a theme-authoring convention, distinct from the backend's hard caps (`MAX_MENU_DEPTH`, `MAX_MENU_ITEMS`). See [core-menus.md](core-menus.md).
+> The three-level limit is what the core menu snippet renders, distinct from the backend's hard caps (`MAX_MENU_DEPTH`, `MAX_MENU_ITEMS`). See [core-menus.md](core-menus.md).
 
 **Do not include `pageUuid`** in preset menu templates. UUIDs and `pageUuid` references are generated and enriched automatically at project creation time based on matching page slugs.
 
@@ -534,7 +537,7 @@ Links (and menu items) can also point at a **collection item** rather than a pag
 
 These behave exactly like `pageUuid` for stability: the system stores the stable UUID and re-derives the live `href` from the target's current slug. When a project is created from a preset, or a project is duplicated, `collectionItemUuid` values are **auto-remapped** to the freshly seeded/regenerated item UUIDs (the same mechanism that remaps `pageUuid`).
 
-In **preset source** you normally do not hand-author `collectionItemUuid` — write the internal `href` and let seeding wire up the references, just as with page links. (Seeded item UUIDs are generated on seed, so any hand-written UUID would be stale.)
+In **preset source** you normally do not hand-author `collectionItemUuid` — write the internal `href` and let seeding wire up the references, just as with page links. (Seeded item UUIDs are generated on seed, so any hand-written UUID would be stale.) This holds for link fields in pages, globals and collection items, for menu items, and for richtext links. The address may end with a `#part` (`furniture.html#living`, `projects/industrial-group.html#photos`): it is kept, and the rest of the address gets the reference.
 
 ### Button blocks with two links
 

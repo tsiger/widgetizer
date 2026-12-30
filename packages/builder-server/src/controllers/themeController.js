@@ -1,5 +1,5 @@
 import fs from "fs-extra";
-import path from "path";
+import path from "node:path";
 import multer from "multer";
 import {
   DATA_DIR,
@@ -13,17 +13,20 @@ import {
   getThemeVersionDir,
   getProjectDir,
 } from "../config.js";
+import { themeDisplayName } from "@widgetizer/core/themeManifest";
+import { dropNonText } from "@widgetizer/core/themeText";
 import { resolveSeedThemeDir, listSeedThemeIds } from "../utils/themeSeedRoots.js";
 import { getAllProjects, getProjectById } from "../db/repositories/projectRepository.js";
 import { handleProjectResolutionError } from "../utils/projectErrors.js";
 import { sortVersions, getLatestVersion, isValidVersion, isNewerVersion } from "../utils/semver.js";
 import { hasAvailableUpdate } from "../utils/updateStatus.js";
+import { findThemeTextProblems } from "../utils/themeTextChecks.js";
 import { isSafePathSegment } from "../utils/pathSecurity.js";
+import { readPresetSettings } from "../utils/presetSettings.js";
 import { extractZipSafely, openZip, readZipEntry, UnsafeZipError } from "../utils/zipSafety.js";
 import { ZIP_MIME_TYPES } from "../utils/mimeTypes.js";
 import { updateThemeSettingsMediaUsage, extractMediaPathsFromThemeSettings } from "../services/mediaUsageService.js";
 import { withContentWriteLock, assertIntroducedMediaExists } from "../services/contentCoordination.js";
-import { sanitizeThemeSettings } from "../services/sanitizationService.js";
 import { mergeThemeSettingChanges, readThemeSettingChanges } from "../services/themeSettingChanges.js";
 import { validateThemeCollectionSchemas } from "../services/collectionService.js";
 import { readAppSettingsFile } from "./appSettingsController.js";
@@ -31,6 +34,8 @@ import { rethrowIfLocked } from "../services/writeGate.js";
 
 const CORE_WIDGET_LOCALES_DIR = path.join(CORE_WIDGETS_DIR, "locales");
 const THEME_SOURCE_CACHE_TTL_MS = 5000;
+// A theme's or preset's picture: webp, or the png of a theme made before webp.
+const SCREENSHOT_FILES = ["screenshot.webp", "screenshot.png"];
 const themeSourceDirCache = new Map();
 const themeSourceMetadataCache = new Map();
 
@@ -125,10 +130,11 @@ export function invalidateThemeSourceCache(themeId) {
   themeSourceMetadataCache.clear();
 }
 
+/** A theme's source folder and its theme.json, without any name or label that isn't text. */
 export async function readThemeSourceMetadata(themeId) {
   return getCachedThemeValue(themeSourceMetadataCache, themeId, async () => {
     const sourceDir = await getThemeSourceDir(themeId);
-    const theme = await fs.readJson(path.join(sourceDir, "theme.json"));
+    const theme = dropNonText("theme", await fs.readJson(path.join(sourceDir, "theme.json")));
     return { sourceDir, theme };
   });
 }
@@ -177,7 +183,7 @@ async function _ensureThemesDirectoryOnce() {
   } catch (error) {
     rethrowIfLocked(error);
     console.error("Error creating themes directory:", error);
-    throw new Error("Failed to create themes directory");
+    throw new Error("Failed to create themes directory", { cause: error });
   }
 
   // Provision any seed theme that isn't installed yet. Per-theme (not
@@ -209,12 +215,13 @@ async function _ensureThemesDirectoryOnce() {
       if (await fs.pathExists(dest)) continue; // already installed
       const seedThemeDir = await resolveSeedThemeDir(themeId);
       if (!seedThemeDir) continue; // dir without theme.json — not a theme
-      // Skip preset-media/: project creation resolves it from the seed directly
-      // (see resolvePresetPaths), so copying it would waste ~180MB per install.
+      // Skip preset-media/ (resolved from seed directly, ~180MB per install) and
+      // VCS metadata so a single-theme git repo can be used directly as a seed dir.
+      const seedCopyExcludes = new Set(["preset-media", ".git", ".gitignore"]);
       await fs.copy(seedThemeDir, dest, {
         filter: (src) => {
           const rel = path.relative(seedThemeDir, src);
-          return rel === "" || rel.split(path.sep)[0] !== "preset-media";
+          return rel === "" || !seedCopyExcludes.has(rel.split(path.sep)[0]);
         },
       });
       provisioned += 1;
@@ -446,7 +453,7 @@ async function layerThemeSnapshot({ baseDir, updates, targetDir }) {
       // rename-aside swap keeps the previous complete snapshot in place,
       // and the update-import validation caller likewise wants a corrupt
       // effective theme rejected rather than approximated.
-      throw new Error(`Failed to apply theme update ${version}: ${error.message}`);
+      throw new Error(`Failed to apply theme update ${version}: ${error.message}`, { cause: error });
     }
   }
 }
@@ -720,24 +727,7 @@ export async function resolvePresetPaths(themeId, presetId) {
     // No preset menus, use root
   }
 
-  // Read settings overrides. A preset without a preset.json simply has no
-  // overrides; one that HAS it and cannot be read is a different thing, and
-  // reading both as "no settings" gives the project the preset's name and the
-  // theme's appearance.
-  let settingsOverrides = null;
-  const presetJsonPath = path.join(presetDir, "preset.json");
-  if (await fs.pathExists(presetJsonPath)) {
-    let presetData;
-    try {
-      presetData = JSON.parse(await fs.readFile(presetJsonPath, "utf8"));
-    } catch (error) {
-      console.error(`[themeController] Could not read ${presetJsonPath}: ${error.message}`);
-      throw new Error(`The "${presetId}" preset's settings file could not be read.`);
-    }
-    if (presetData.settings && Object.keys(presetData.settings).length > 0) {
-      settingsOverrides = presetData.settings;
-    }
-  }
+  const settingsOverrides = await readPresetSettings(presetDir, presetId);
 
   // Resolve preset collections/ (item DATA only). Collection-type SCHEMAS are
   // theme-only — a preset's collection-types/ folder is
@@ -813,17 +803,20 @@ export async function listThemePresets(themeId) {
   const presetsJsonPath = path.join(sourceDir, "presets", "presets.json");
 
   try {
-    const presetsData = JSON.parse(await fs.readFile(presetsJsonPath, "utf8"));
+    const presetsData = dropNonText("presets", JSON.parse(await fs.readFile(presetsJsonPath, "utf8")));
     const enrichedPresets = await Promise.all(
       (presetsData.presets || []).map(async (preset) => {
         let hasScreenshot = false;
-        try {
-          await fs.access(path.join(sourceDir, "presets", preset.id, "screenshot.png"));
-          hasScreenshot = true;
-        } catch {
-          // No preset screenshot
+        for (const name of SCREENSHOT_FILES) {
+          try {
+            await fs.access(path.join(sourceDir, "presets", preset.id, name));
+            hasScreenshot = true;
+            break;
+          } catch {
+            // No preset screenshot by this name
+          }
         }
-        return { ...preset, isDefault: preset.id === presetsData.default, hasScreenshot };
+        return { ...preset, name: preset.name || preset.id, isDefault: preset.id === presetsData.default, hasScreenshot };
       }),
     );
     return { default: presetsData.default, presets: enrichedPresets };
@@ -961,7 +954,7 @@ export async function listThemes() {
 
         return {
           id: themeId,
-          name: theme.name,
+          name: themeDisplayName(theme, themeId),
           description: theme.description,
           version: theme.version,
           versions,
@@ -1033,7 +1026,7 @@ export async function getThemeWidgets(req, res) {
           if (entry.isDirectory() && entry.name !== "global") {
             const schemaPath = path.join(widgetsDir, entry.name, "schema.json");
             const content = await fs.readFile(schemaPath, "utf8");
-            return JSON.parse(content);
+            return dropNonText("widget", JSON.parse(content));
           }
           return null;
         } catch {
@@ -1248,7 +1241,15 @@ export async function copyThemeToProject(themeName, projectDir, excludeDirs = []
     // Copy theme directory to project, skipping excluded top-level dirs during the
     // copy (filter) rather than copying everything and deleting after. This avoids
     // copying then throwing away large dirs like presets/ (200MB+ for Arch).
-    const allExcludes = new Set([...excludeDirs, "updates", "latest", "presets", "preset-media"]);
+    const allExcludes = new Set([
+      ...excludeDirs,
+      "updates",
+      "latest",
+      "presets",
+      "preset-media",
+      ".git",
+      ".gitignore",
+    ]);
     await fs.cp(sourceDir, projectDir, {
       recursive: true,
       filter: (src) => {
@@ -1263,7 +1264,7 @@ export async function copyThemeToProject(themeName, projectDir, excludeDirs = []
     rethrowIfLocked(error);
     console.error(`Error during theme copy from ${sourceDir} to ${projectDir}:`, error);
     // Provide a more specific error if possible
-    throw new Error(`Failed to copy theme files: ${error.message}`);
+    throw new Error(`Failed to copy theme files: ${error.message}`, { cause: error });
   }
 }
 
@@ -1361,6 +1362,25 @@ export async function handleThemeUpload(req, res, next) {
 }
 
 /**
+ * The reply refusing an uploaded theme that has names or labels that aren't
+ * text, or null when it has none. The message names the first two; `errors`
+ * lists them all.
+ * @param {string} themeDir - the unpacked theme
+ * @param {string[]} versions - the update folders to check; "" is the theme itself
+ */
+function themeTextRefusal(themeDir, versions) {
+  const errors = versions.flatMap((version) => {
+    const folder = version && `updates/${version}/`;
+    return findThemeTextProblems(path.join(themeDir, folder)).map(
+      ({ file, field, message }) => `${folder}${file}: "${field}" ${message}`,
+    );
+  });
+  if (errors.length === 0) return null;
+  const more = errors.length > 2 ? [`and ${errors.length - 2} more`] : [];
+  return { message: `Invalid theme: ${[...errors.slice(0, 2), ...more].join("; ")}.`, errors };
+}
+
+/**
  * Upload a theme zip file. Supports both new themes and version updates.
  * For new themes: extracts to themes/{name}/
  * For updates: extracts to themes/{name}/updates/{version}/ and builds latest/
@@ -1445,18 +1465,17 @@ export async function uploadTheme(req, res) {
   // directories that make a theme functional in Widgetizer.
 
   const themeJsonEntryPath = `${themeFolderName}/theme.json`;
-  const screenshotEntryPath = `${themeFolderName}/screenshot.png`;
 
   const themeJsonEntry = zip.getEntry(themeJsonEntryPath);
-  const screenshotEntry = zip.getEntry(screenshotEntryPath);
+  const hasScreenshot = SCREENSHOT_FILES.some((name) => zip.getEntry(`${themeFolderName}/${name}`));
 
-  // Required files: theme.json, screenshot.png, layout.liquid
+  // Required files: theme.json, a screenshot, layout.liquid
   if (!themeJsonEntry) {
     return res.status(400).json({ message: "Invalid theme: Missing 'theme.json' in the root directory." });
   }
 
-  if (!screenshotEntry) {
-    return res.status(400).json({ message: "Invalid theme: Missing 'screenshot.png' in the root directory." });
+  if (!hasScreenshot) {
+    return res.status(400).json({ message: "Invalid theme: Missing 'screenshot.webp' in the root directory." });
   }
 
   const layoutEntryPath = `${themeFolderName}/layout.liquid`;
@@ -1674,6 +1693,15 @@ export async function uploadTheme(req, res) {
           // Ignore if doesn't exist
         }
 
+        const textRefusal = themeTextRefusal(extractedThemeDir, [
+          "",
+          ...updateVersionsInZip.filter((version) => isNewerVersion(uploadedVersion, version)),
+        ]);
+        if (textRefusal) {
+          await fs.remove(tempDir);
+          return res.status(400).json(textRefusal);
+        }
+
         // Reject an upload whose collection-type schemas are invalid (bad schema,
         // duplicate slugPrefix, or a preset shipping collection-types/) before it
         // is committed, so the theme author gets upfront per-collection errors
@@ -1724,6 +1752,17 @@ export async function uploadTheme(req, res) {
 
         const extractedThemeDir = path.join(tempDir, themeFolderName);
         const extractedUpdatesDir = path.join(extractedThemeDir, "updates");
+
+        // Only the updates being added are checked: they may be what puts an
+        // installed theme's own names right.
+        const textRefusal = themeTextRefusal(
+          extractedThemeDir,
+          newUpdateVersions.filter((version) => isNewerVersion(installedBaseVersion, version)),
+        );
+        if (textRefusal) {
+          await fs.remove(tempDir);
+          return res.status(400).json(textRefusal);
+        }
 
         // Validate update imports against the effective theme: base files plus
         // installed updates plus incoming deltas. If the merged result is invalid
@@ -1812,7 +1851,7 @@ export async function uploadTheme(req, res) {
 
     const newThemeData = {
       id: themeFolderName,
-      name: resolvedTheme.name,
+      name: themeDisplayName(resolvedTheme, themeFolderName),
       description: resolvedTheme.description,
       version: latestVersion,
       versions,
@@ -1879,94 +1918,12 @@ export async function getProjectThemeSettings(req, res) {
       // Strict: a missing theme is a 404, never a silent default.
       return res.status(404).json({ message: `Theme settings file not found for project ${scope.projectId}.` });
     }
-    res.json(JSON.parse(buf.toString("utf8")));
+    res.json(dropNonText("theme", JSON.parse(buf.toString("utf8"))));
   } catch (error) {
     rethrowIfLocked(error);
     if (handleProjectResolutionError(res, error)) return;
     console.error(`API Error in getProjectThemeSettings for ${req.scope?.projectId}:`, error);
     res.status(500).json({ message: "Error reading project theme settings" });
-  }
-}
-
-/**
- * Save theme settings (theme.json) for a specific project.
- * @param {import('express').Request} req - Express request with projectId param and theme data body
- * @param {import('express').Response} res - Express response object
- * @returns {Promise<void>}
- */
-export async function saveProjectThemeSettings(req, res) {
-  try {
-    const { scope } = req;
-    const { storage } = req.adapters;
-
-    // Validate and sanitize theme settings before writing.
-    const { data: sanitizedThemeData, warnings } = sanitizeThemeSettings(req.body);
-
-    // The write and its usage sync are one media section, so media deletion cannot
-    // verify between them. See services/contentCoordination.
-    const outcome = await withContentWriteLock(scope.projectId, async () => {
-      // A favicon picked from the library just before it was deleted must not be
-      // written in; references the settings already carried are left alone.
-      // No theme.json yet: nothing to compare against or known to be pre-existing.
-      // An unreadable or unparsable one is not "no file" — reading past it would
-      // skip the version check below — so it fails the save instead.
-      const buf = await storage.read(scope, "theme.json");
-      const current = buf == null ? null : JSON.parse(buf.toString("utf8"));
-      const previousPaths = current ? extractMediaPathsFromThemeSettings(current) : [];
-      // A whole file from a screen that loaded the theme before an update would
-      // put the old version and structure back while the project row keeps the
-      // new version, so the update is never offered again. Refuse it.
-      if (current?.version && sanitizedThemeData?.version && current.version !== sanitizedThemeData.version) {
-        return { versionChanged: true };
-      }
-      await assertIntroducedMediaExists({
-        assetStorage: req.adapters.assetStorage,
-        scope,
-        previousPaths,
-        nextPaths: extractMediaPathsFromThemeSettings(sanitizedThemeData),
-      });
-
-      // Write theme.json through the injected storage adapter over the resolved scope.
-      // The active project's existence is already guaranteed by the
-      // resolveActiveProject middleware (and the write-guard asserts route :projectId
-      // matches scope), so the former manual fs.access project-existence check is gone.
-      await storage.write(scope, "theme.json", JSON.stringify(sanitizedThemeData, null, 2));
-
-      // Track media used in theme settings (e.g. favicon) for usage and export
-      try {
-        await updateThemeSettingsMediaUsage(scope.projectId, sanitizedThemeData);
-        return { usageStale: false };
-      } catch (usageError) {
-        console.warn("Failed to update theme settings media usage:", usageError.message);
-        return { usageStale: true };
-      }
-    });
-
-    if (outcome.versionChanged) {
-      return res.status(409).json({
-        message: "The theme was updated since these settings were loaded. Reload to continue.",
-        code: "THEME_VERSION_CHANGED",
-      });
-    }
-    const { usageStale } = outcome;
-    const response = { message: "Theme settings saved successfully" };
-    // Joins the sanitization warnings already carried here: the settings ARE saved,
-    // and this says only that the derived image-usage rows are behind.
-    const allWarnings = usageStale
-      ? [...warnings, { code: "MEDIA_USAGE_STALE", path: "theme.json" }]
-      : warnings;
-    if (allWarnings.length > 0) {
-      response.warnings = allWarnings;
-    }
-    res.json(response);
-  } catch (error) {
-    rethrowIfLocked(error);
-    if (error?.code === "MEDIA_REFERENCE_MISSING") {
-      return res.status(error.statusCode).json({ message: error.message, code: error.code });
-    }
-    if (handleProjectResolutionError(res, error)) return;
-    console.error("Error saving project theme:", error);
-    res.status(500).json({ message: "Error saving project theme" });
   }
 }
 
@@ -2034,7 +1991,7 @@ export async function saveProjectThemeSettingChanges(req, res) {
         conflicts: outcome.conflicts,
       });
     }
-    res.json({ theme: outcome.theme, warnings: outcome.warnings });
+    res.json({ theme: dropNonText("theme", outcome.theme), warnings: outcome.warnings });
   } catch (error) {
     rethrowIfLocked(error);
     if (error?.code === "MEDIA_REFERENCE_MISSING") {

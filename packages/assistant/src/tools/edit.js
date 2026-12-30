@@ -43,7 +43,7 @@ export const editSectionsTool = {
     "Changes the sections of one page, or the blocks and settings of the header or footer, inside a running job. " +
     "Pass basedOn = the version read_page or read_site_part returned; re-read if the page changed since. " +
     "Operations apply in order and all-or-nothing. Setting values use the shapes read_page shows; an image is { media: id } from list_media, " +
-    "a link to a page { text, page: slug }, to a collection item { text, item: { type, slug } }. " +
+    "a link to a page { text, page: slug }, to a collection item { text, item: { type, slug } }, either with an optional fragment: a section's id on that page. " +
     "Changing a fourth page, header or footer in one job, or removing more than half of what one held, needs the user's OK: the call answers NEEDS_APPROVAL with an approvalId.",
   inputSchema: {
     type: "object",

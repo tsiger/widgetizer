@@ -20,6 +20,7 @@ import {
 import useProjectStore from "@widgetizer/editor-ui/stores/projectStore";
 import useThemeStore from "@widgetizer/editor-ui/stores/themeStore";
 import useGuardedFormPage from "@widgetizer/editor-ui/hooks/useGuardedFormPage";
+import useOnThemeUpdate from "@widgetizer/editor-ui/hooks/useOnThemeUpdate";
 
 // One page per project: moving to another project's details starts a fresh
 // page, so a load, save or update still running for the previous project can
@@ -53,11 +54,6 @@ function ProjectDetails() {
     if (!activeProjectLoading && !isActiveProject) navigate("/projects", { replace: true });
   }, [activeProjectLoading, isActiveProject, navigate]);
 
-  useEffect(() => {
-    if (isActiveProject) loadProject();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, isActiveProject]);
-
   // Whether to offer a theme update; the answer also depends on the project's
   // "Receive Theme Updates" setting, so a save asks again. Only the latest
   // check is used: an earlier one answering late would bring back a stale banner.
@@ -67,8 +63,10 @@ function ProjectDetails() {
     try {
       const status = await checkThemeUpdates(id);
       if (check === updateCheck.current) setUpdateStatus(status);
+      return true;
     } catch (updateErr) {
       console.warn("Could not check for theme updates:", updateErr);
+      return false;
     }
   };
 
@@ -88,6 +86,45 @@ function ProjectDetails() {
       setLoading(false);
     }
   };
+
+  // The first load runs here rather than through loadProject: the lint rule
+  // react-hooks/set-state-in-effect flags an effect that calls a function of
+  // this component that sets state. It does the same as loadProject; change
+  // both together.
+  useEffect(() => {
+    if (!isActiveProject) return;
+    (async () => {
+      try {
+        const projects = await getAllProjects();
+        const project = projects.find((p) => p.id === id);
+        if (!project) {
+          showToast(t("projectsEdit.toasts.notFound"), "error");
+          return;
+        }
+        setProject(project);
+        await refreshUpdateStatus();
+      } catch (err) {
+        showToast(err.message || t("projectsEdit.toasts.loadError"), "error");
+      } finally {
+        setLoading(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, isActiveProject]);
+
+  // Applied in another tab: show the new version and drop the offer. Only the
+  // version is taken from the fresh project, so unsaved edits stay.
+  useOnThemeUpdate(async () => {
+    const statusRead = refreshUpdateStatus();
+    try {
+      const updated = (await getAllProjects()).find((p) => p.id === id);
+      if (updated) setProject((current) => current && { ...current, themeVersion: updated.themeVersion });
+      return await statusRead;
+    } catch (err) {
+      console.warn("Could not read the project after a theme update:", err);
+      return false;
+    }
+  });
 
   const handleApplyUpdate = async () => {
     setIsApplyingUpdate(true);

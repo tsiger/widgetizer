@@ -1,3 +1,5 @@
+import { hrefFragment } from "@widgetizer/core/internalHref";
+import { renderedWidgetOrder } from "@widgetizer/core/widgetOrder";
 import { toolError } from "../errors.js";
 import { documentVersion } from "../edits/sections.js";
 import {
@@ -232,9 +234,9 @@ export const readPageTool = {
     }
 
     const context = await sectionContext(ctx, scope, lang, doc);
-    const order = Array.isArray(doc.widgetsOrder) ? doc.widgetsOrder : Object.keys(doc.widgets ?? {});
+    const order = renderedWidgetOrder(doc.widgets, doc.widgetsOrder);
     const ids = only ?? order;
-    const unknown = ids.filter((id) => !doc.widgets?.[id]);
+    const unknown = ids.filter((id) => !order.includes(id));
     if (unknown.length) {
       throw toolError("SECTION_NOT_FOUND", `This page has no section ${unknown.join(", ")}. Sections: ${listAvailable(order)}.`);
     }
@@ -278,7 +280,7 @@ export const readSitePartTool = {
   name: "read_site_part",
   title: "Read the header or footer",
   description:
-    "Reads the saved site header or footer, with its blocks and current values. Long values come with readWith; follow continueWith for more blocks.",
+    "Reads the saved site header or footer, with its blocks and current values. Shared areas (a theme's own sections repeated on every page, such as one above the footer) aren't included; only the user can edit those, in the page editor. Long values come with readWith; follow continueWith for more blocks.",
   inputSchema: {
     type: "object",
     properties: {
@@ -309,7 +311,46 @@ export const readSitePartTool = {
   },
 };
 
-function menuItems(items, prefix = "") {
+// What a menu item points to, in the terms update_menu takes back: the page's or item's current slug.
+async function menuTargets(ctx, scope, lang, items) {
+  const pages = new Map();
+  const entries = new Map();
+  const types = new Set();
+  let linksPages = false;
+  const look = (list) => {
+    for (const item of Array.isArray(list) ? list : []) {
+      if (item?.pageUuid) linksPages = true;
+      if (item?.collectionItemUuid && item.collectionType) types.add(item.collectionType);
+      look(item?.items);
+    }
+  };
+  look(items);
+  if (linksPages) {
+    for (const slug of await ctx.reader.listPageSlugs(scope, lang)) {
+      const doc = await ctx.reader.readPage(scope, slug, lang).catch(() => null);
+      if (doc?.uuid) pages.set(doc.uuid, slug);
+    }
+  }
+  for (const type of types) {
+    for (const entry of await ctx.reader.collectionItems(scope, type, {}, lang).catch(() => [])) {
+      if (entry.uuid) entries.set(entry.uuid, { type, slug: entry.slug });
+    }
+  }
+  return { pages, entries };
+}
+
+function targetOf(item, { pages, entries }) {
+  const fragment = hrefFragment(item.link).slice(1);
+  if (item.collectionItemUuid) {
+    const found = entries.get(item.collectionItemUuid);
+    return found ? { item: found, ...(fragment ? { fragment } : {}) } : { collectionItemUuid: item.collectionItemUuid, collectionType: item.collectionType ?? null };
+  }
+  if (!item.pageUuid) return {};
+  const slug = pages.get(item.pageUuid);
+  return slug ? { page: slug, ...(fragment ? { fragment } : {}) } : { pageUuid: item.pageUuid };
+}
+
+function menuItems(items, targets, prefix = "") {
   return (Array.isArray(items) ? items : []).map((item, index) => {
     const position = prefix ? `${prefix}.${index + 1}` : String(index + 1);
     return {
@@ -317,9 +358,8 @@ function menuItems(items, prefix = "") {
       position,
       label: item.label ?? "",
       link: item.link ?? null,
-      ...(item.pageUuid ? { page: item.pageUuid } : {}),
-      ...(item.collectionItemUuid ? { collectionItem: item.collectionItemUuid, collection: item.collectionType ?? null } : {}),
-      items: menuItems(item.items, position),
+      ...targetOf(item, targets),
+      items: menuItems(item.items, targets, position),
     };
   });
 }
@@ -328,7 +368,7 @@ export const readMenusTool = {
   name: "read_menus",
   title: "Read menus",
   description:
-    "Lists the site's menus, or reads one menu's items as a tree. Items linked to a page or collection item keep that reference (it follows renames); position (\"2.1\" = first item under the second) gives the order. Long menus come in pages of top-level items.",
+    "Lists the site's menus, or reads one menu's items as a tree. Items linked to a page or collection item name it (page, or item: { type, slug }), and the link follows renames; send them back to update_menu as they are. position (\"2.1\" = first item under the second) gives the order. Long menus come in pages of top-level items.",
   inputSchema: {
     type: "object",
     properties: {
@@ -354,7 +394,7 @@ export const readMenusTool = {
     }
     const menu = await ctx.reader.readMenu(scope, id, lang);
     if (!menu) throw toolError("MENU_NOT_FOUND", `There's no menu "${id}" in ${lang.language}. Menus: ${listAvailable(ids)}.`);
-    const all = menuItems(menu.items);
+    const all = menuItems(menu.items, await menuTargets(ctx, scope, lang, menu.items));
     const items = [];
     let used = 0;
     for (const item of all.slice(offset)) {

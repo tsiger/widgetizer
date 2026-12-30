@@ -16,8 +16,8 @@
 import { describe, it, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 
 // ============================================================================
 // Isolated test environment
@@ -47,6 +47,7 @@ const { buildLatestSnapshot, invalidateThemeSourceCache } = await import("../con
 const { checkForUpdates, applyThemeUpdate, mergeThemeSettings, toggleThemeUpdates } =
   await import("../services/themeUpdateService.js");
 const { closeDb } = await import("../db/index.js");
+const { renderPageLayout } = await import("@widgetizer/render-engine");
 const { withContentWriteLock } = await import("../services/contentCoordination.js");
 
 // ============================================================================
@@ -101,7 +102,7 @@ async function createTheme(version, opts = {}) {
     path.join(themeDir, "layout.liquid"),
     `<!DOCTYPE html><html><body>{{ main_content | raw }}</body></html>`,
   );
-  await fs.writeFile(path.join(themeDir, "screenshot.png"), "fake-screenshot");
+  await fs.writeFile(path.join(themeDir, "screenshot.webp"), "fake-screenshot");
   await fs.ensureDir(path.join(themeDir, "assets"));
   await fs.writeFile(path.join(themeDir, "assets", "base.css"), "body { margin: 0; }");
   await fs.ensureDir(path.join(themeDir, "widgets", "hero"));
@@ -410,6 +411,44 @@ describe("applyThemeUpdate", () => {
     assert.equal(item.settings.title, "Alpha");
   });
 
+  it("renders with the updated snippets straight after the update", async () => {
+    await createTheme("1.0.0", {
+      updates: [
+        { version: "1.1.0", files: { "layout.liquid": "{% render 'note' %}", "snippets/note.liquid": "note v1.1" } },
+      ],
+    });
+    await fs.outputFile(path.join(getThemeDir(THEME_NAME), "snippets", "note.liquid"), "note v1");
+    await buildLatestSnapshot(THEME_NAME);
+    await createProject("1.0.0");
+    const projectDir = getProjectDir(PROJECT_FOLDER);
+    await fs.outputFile(path.join(projectDir, "snippets", "note.liquid"), "note v1");
+    await fs.writeFile(path.join(projectDir, "layout.liquid"), "{% render 'note' %}");
+
+    const deps = {
+      projectId: PROJECT_ID,
+      projectDir,
+      coreWidgetsDir: path.join(TEST_ROOT, "core-widgets"),
+      coreSnippetsDir: path.join(TEST_ROOT, "core-snippets"),
+      getProjectData: () => null,
+      getMediaFiles: async () => ({ files: [] }),
+      listPages: async () => [],
+      sanitizeWidgetData: () => {},
+      preprocessThemeSettings: (raw) => raw,
+      buildRuntimeSiteIcons: () => ({}),
+    };
+    const render = () => renderPageLayout(deps, { mainContent: "" }, { slug: "index" }, {}, "publish", {});
+
+    // The packaged app runs in production, where the engine caches parsed snippets.
+    process.env.NODE_ENV = "production";
+    try {
+      assert.equal(await render(), "note v1");
+      await applyThemeUpdate(PROJECT_ID);
+      assert.equal(await render(), "note v1.1");
+    } finally {
+      process.env.NODE_ENV = "test";
+    }
+  });
+
   it("adds new menus without overwriting existing user menus", async () => {
     await createTheme("1.0.0", {
       updates: [
@@ -500,6 +539,39 @@ describe("applyThemeUpdate", () => {
     const accent = projectTheme.settings.colors.find((s) => s.id === "accent_color");
     assert.ok(accent, "New accent_color setting should be added");
     assert.equal(accent.value, "#00ff00");
+  });
+
+  it("keeps the look of the preset the project was created from", async () => {
+    const globalSettings = (accent) => ({
+      global: {
+        colors: [
+          { id: "accent_color", label: "Accent", type: "color", default: accent },
+          { id: "text_color", label: "Text", type: "color", default: "#111111" },
+        ],
+      },
+    });
+    await createTheme("1.0.0", {
+      updates: [
+        {
+          version: "1.1.0",
+          settings: globalSettings("#00ff00"),
+          files: { "presets/warm/preset.json": { settings: { accent_color: "#ff6600" } } },
+        },
+      ],
+    });
+    await buildLatestSnapshot(THEME_NAME);
+    await createProject("1.0.0");
+    projectRepo.updateProject(PROJECT_ID, { preset: "warm" });
+    // As creation leaves it: the preset's colour is the default, and the owner set the text colour.
+    const created = globalSettings("#ff6600");
+    created.global.colors[1].value = "#222222";
+    await fs.writeJson(getProjectThemeJsonPath(PROJECT_FOLDER), { version: "1.0.0", settings: created });
+
+    await applyThemeUpdate(PROJECT_ID);
+
+    const colors = (await fs.readJson(getProjectThemeJsonPath(PROJECT_FOLDER))).settings.global.colors;
+    assert.equal(colors.find((s) => s.id === "accent_color").default, "#ff6600", "the preset's colour is kept");
+    assert.equal(colors.find((s) => s.id === "text_color").value, "#222222", "the owner's colour is kept");
   });
 
   it("keeps old project locales until apply and then replaces them", async () => {
@@ -678,6 +750,16 @@ describe("mergeThemeSettings", () => {
 
     const accent = merged.settings.colors.find((s) => s.id === "accent");
     assert.equal(accent.value, "#green", "New setting should use default");
+  });
+
+  it("takes the new theme's image sizes, whole", () => {
+    const theme = (imageSizes) => ({ settings: { global: {}, ...(imageSizes && { imageSizes }) } });
+    const old = theme({ card: { width: 500, enabled: false, quality: 60 }, gone: { width: 300 } });
+    const sizesAfter = (from, to) => mergeThemeSettings(from, to).settings.imageSizes;
+
+    assert.deepEqual(sizesAfter(old, theme({ card: { width: 1000, enabled: true } })), { card: { width: 1000, enabled: true } });
+    assert.deepEqual(sizesAfter(theme(), theme({ card: { width: 1000 } })), { card: { width: 1000 } });
+    assert.equal(sizesAfter(old, theme()), undefined);
   });
 
   it("keeps the owner's value for a setting the update moved to another group", () => {

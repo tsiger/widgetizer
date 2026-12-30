@@ -1,6 +1,6 @@
 import fs from "fs-extra";
-import path from "path";
-import { randomUUID } from "crypto";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { getProjectPagesDir, getProjectMenusDir, getProjectDir } from "../config.js";
 import { syncCollectionItemMediaUsageOnWrite } from "../services/mediaUsageService.js";
 import { cleanupRichtextLinkRefs, remapRichtextLinkRefs, enrichRichtextLinkRefs } from "@widgetizer/core/richtextLinks";
@@ -8,6 +8,8 @@ import {
   pagesDir,
   pageKey,
   globalKey,
+  areaKey,
+  areasDir,
   menusDir,
   menuKey,
   itemsDir,
@@ -17,6 +19,7 @@ import {
 } from "@widgetizer/core/contentAddress";
 import { languageFoldersIn } from "./contentLanguage.js";
 import { LANGUAGE_CODE_RE } from "@widgetizer/core/languages";
+import { splitHrefFragment } from "@widgetizer/core/internalHref";
 
 /** The per-tenant collections root, a sibling of pages/ under the project dir. */
 function collectionsDirFor(projectFolderName) {
@@ -88,32 +91,56 @@ async function updatePageWidgets(pagesDir, widgetProcessor) {
       if (page.type === "header" || page.type === "footer") continue;
 
       let modified = false;
-      const processedWidgets = {};
+      // Entries, not assignment: an own `__proto__` widget key (parsed JSON can hold
+      // one) assigned into a fresh map would set its prototype and drop the widget.
+      const processedEntries = [];
 
       for (const [widgetId, widget] of Object.entries(page.widgets || {})) {
         const processed = widgetProcessor(widget);
-        processedWidgets[widgetId] = processed;
+        processedEntries.push([widgetId, processed]);
         if (JSON.stringify(processed) !== JSON.stringify(widget)) {
           modified = true;
         }
       }
 
       if (modified) {
-        page.widgets = processedWidgets;
+        page.widgets = Object.fromEntries(processedEntries);
         await fs.outputFile(pagePath, JSON.stringify(page, null, 2));
       }
     }
   }
 }
 
+/** A shared area with widgetProcessor applied to each of its widgets. */
+function processAreaWidgets(area, widgetProcessor) {
+  if (!area?.widgets || typeof area.widgets !== "object") return area;
+  // Built with fromEntries: an own `__proto__` key (parsed JSON can hold one) stays
+  // an ordinary key, where assigning it would set the map's prototype.
+  const widgets = Object.fromEntries(Object.entries(area.widgets).map(([id, widget]) => [id, widgetProcessor(widget)]));
+  return { ...area, widgets };
+}
+
 /**
- * Apply widgetProcessor to global widgets (header.json, footer.json), in the
- * root and in every language folder.
+ * Apply widgetProcessor to global widgets (header.json, footer.json) and to every
+ * widget of every shared area, in the root and in every language folder. Areas the
+ * theme no longer shows are included: their content is kept, so their links must
+ * stay right for when it comes back.
  */
 async function updateGlobalWidgets(pagesDir, widgetProcessor) {
   for (const dir of await withLanguageDirs(pagesDir)) {
     const globalDir = path.join(dir, "global");
     if (!(await fs.pathExists(globalDir))) continue;
+
+    const areaDir = path.join(globalDir, "areas");
+    const areaFiles = (await fs.pathExists(areaDir)) ? (await fs.readdir(areaDir)).filter((n) => n.endsWith(".json")) : [];
+    for (const name of areaFiles) {
+      const areaPath = path.join(areaDir, name);
+      const area = JSON.parse(await fs.readFile(areaPath, "utf8"));
+      const processed = processAreaWidgets(area, widgetProcessor);
+      if (JSON.stringify(processed) !== JSON.stringify(area)) {
+        await fs.outputFile(areaPath, JSON.stringify(processed, null, 2));
+      }
+    }
 
     for (const widgetType of ["header", "footer"]) {
       const widgetPath = path.join(globalDir, `${widgetType}.json`);
@@ -322,10 +349,11 @@ async function updatePagesViaStorage(
       const page = JSON.parse(buf.toString("utf8"));
 
       let modified = false;
-      const processedWidgets = {};
+      // Entries, not assignment: keeps an own `__proto__` widget key (see above).
+      const processedEntries = [];
       for (const [widgetId, widget] of Object.entries(page.widgets || {})) {
         const processed = widgetProcessor(widget);
-        processedWidgets[widgetId] = processed;
+        processedEntries.push([widgetId, processed]);
         if (JSON.stringify(processed) !== JSON.stringify(widget)) modified = true;
       }
 
@@ -345,7 +373,7 @@ async function updatePagesViaStorage(
       }
 
       if (modified) {
-        page.widgets = processedWidgets;
+        page.widgets = Object.fromEntries(processedEntries);
         await storage.write(scope, key, JSON.stringify(page, null, 2));
       }
       // Later loop checks see this page's new parent only once it is on disk: a
@@ -359,6 +387,27 @@ async function updatePagesViaStorage(
 
 async function updateGlobalWidgetsViaStorage(storage, scope, widgetProcessor, defaultLanguage, failed) {
   for (const language of ["", ...(await languageFoldersIn(storage, scope, "pages"))]) {
+    const lang = { language, defaultLanguage };
+    let areaNames = [];
+    try {
+      areaNames = (await storage.list(scope, areasDir(lang))).filter((name) => name.endsWith(".json"));
+    } catch (error) {
+      if (failed) failed.push({ key: areasDir(lang), reason: error.message });
+    }
+    for (const name of areaNames) {
+      const key = areaKey(name.slice(0, -".json".length), lang);
+      try {
+        const buf = await storage.read(scope, key);
+        if (buf == null) continue;
+        const area = JSON.parse(buf.toString("utf8"));
+        const processed = processAreaWidgets(area, widgetProcessor);
+        if (JSON.stringify(processed) !== JSON.stringify(area)) {
+          await storage.write(scope, key, JSON.stringify(processed, null, 2));
+        }
+      } catch (error) {
+        if (failed) failed.push({ key, reason: error.message });
+      }
+    }
     for (const widgetType of ["header", "footer"]) {
       const key = globalKey(widgetType, { language, defaultLanguage });
       try {
@@ -382,7 +431,7 @@ async function updateCollectionItemsViaStorage(storage, scope, itemTransformer, 
   // collection type directories are the extensionless entries. Listing a
   // non-directory that slips through is tolerated the same way the fs walker
   // tolerates an unreadable type dir: skip it.
-  let typeEntries = [];
+  let typeEntries;
   try {
     typeEntries = (await storage.list(scope, "collections")).filter((name) => !name.includes("."));
   } catch (error) {
@@ -534,41 +583,72 @@ async function updateThemeSettingsViaStorage(storage, scope, handlers, failed) {
   }
 }
 
-/** A slug-format page href (`about.html`) — not an absolute URL or an anchor. */
-function pageSlugOfHref(href) {
-  if (typeof href !== "string" || !href.endsWith(".html") || href.includes("://") || href.startsWith("#")) return null;
-  return href.replace(".html", "");
+/**
+ * What a slug-format href names inside the site: `about` for `about.html`,
+ * `services/roof-repair` for `services/roof-repair.html`. A `#part` at the end is
+ * left out of the answer (and stays in the href). Null for an absolute URL, a
+ * bare anchor and anything else.
+ */
+function internalTargetOfHref(href) {
+  if (typeof href !== "string" || href.includes("://") || href.startsWith("#")) return null;
+  const target = splitHrefFragment(href).path;
+  return target.endsWith(".html") ? target.slice(0, -".html".length) : null;
 }
 
-/** Give a theme menu item the uuid of the page its slug link names, when there is one. */
-function stampMenuItemPage(item, pageSlugToUuid) {
-  const slug = pageSlugOfHref(item.link);
-  const uuid = slug && pageSlugToUuid.get(slug);
-  if (uuid) item.pageUuid = uuid;
-  return item;
+/**
+ * The stable reference for a slug-format href: an item's (`collectionItemUuid` +
+ * `collectionType`, the shape the editor's link picker stores) when the href
+ * names one in `itemsBySlugPath`, else the `pageUuid` of the page it names.
+ * @param {string} href
+ * @param {{ pageSlugToUuid?: Map<string,string>, itemsBySlugPath?: Map<string,{uuid: string, type: string}> }} maps
+ * @returns {{ pageUuid: string } | { collectionItemUuid: string, collectionType: string } | null}
+ */
+function referenceOfHref(href, { pageSlugToUuid, itemsBySlugPath }) {
+  const target = internalTargetOfHref(href);
+  if (!target) return null;
+  const item = itemsBySlugPath?.get(target);
+  if (item) return { collectionItemUuid: item.uuid, collectionType: item.type };
+  const pageUuid = pageSlugToUuid?.get(target);
+  return pageUuid ? { pageUuid } : null;
+}
+
+/**
+ * Give a theme menu item the reference of the page or collection item its slug
+ * link names, when there is one. An item reference the menu already carries is
+ * kept: preset seeding has pointed it at the seeded item.
+ */
+function stampMenuItemReference(item, maps) {
+  if (item.collectionItemUuid) return item;
+  const reference = referenceOfHref(item.link, maps);
+  if (!reference) return item;
+  if (reference.collectionItemUuid) delete item.pageUuid;
+  return Object.assign(item, reference);
 }
 
 /**
  * The setting-value transform that turns a theme's slug references into stable
- * ones: a link object gains the `pageUuid` of the page its href names, richtext
- * anchors gain `data-page-uuid`, and a string naming a menu in `menuSlugToUuid`
- * becomes that menu's uuid. Values that already carry a reference are kept.
+ * ones: a link object gains the `pageUuid` of the page its href names (or, given
+ * `itemsBySlugPath`, the `collectionItemUuid` of the item it names), richtext
+ * anchors gain `data-page-uuid` / `data-collection-item-uuid`, and a string
+ * naming a menu in `menuSlugToUuid` becomes that menu's uuid. Values that already
+ * carry a reference are kept.
  */
-function createReferenceEnricher({ pageSlugToUuid, menuSlugToUuid = new Map() }) {
+function createReferenceEnricher({ pageSlugToUuid, menuSlugToUuid = new Map(), itemsBySlugPath }) {
+  const itemUuidBySlugPath = itemsBySlugPath && new Map([...itemsBySlugPath].map(([slugPath, item]) => [slugPath, item.uuid]));
   return (value) => {
     if (isLinkObject(value)) {
-      if (value.pageUuid) return value;
-      const slug = pageSlugOfHref(value.href);
-      const uuid = slug && pageSlugToUuid.get(slug);
-      return uuid ? { ...value, pageUuid: uuid } : value;
+      if (value.pageUuid || value.collectionItemUuid) return value;
+      const reference = referenceOfHref(value.href, { pageSlugToUuid, itemsBySlugPath });
+      return reference ? { ...value, ...reference } : value;
     }
     if (typeof value === "string" && menuSlugToUuid.has(value)) {
       return menuSlugToUuid.get(value);
     }
-    // Richtext page-links: stamp data-page-uuid from the anchor's slug href. (Item-links
-    // in richtext are stamped post-seed, once collection items exist — see seedPresetCollections.)
+    // Richtext links: stamp the anchor's reference from its slug href. Item
+    // references need `itemsBySlugPath`, which only the pass that runs after the
+    // collection items are seeded has.
     if (typeof value === "string") {
-      return enrichRichtextLinkRefs(value, { pageSlugToUuid });
+      return enrichRichtextLinkRefs(value, { pageSlugToUuid, itemUuidBySlugPath });
     }
     return value;
   };
@@ -639,10 +719,10 @@ export async function enrichThemeUpdateAdditions({ pagesDir, additions, themeJso
     if (content.type === "header" || content.type === "footer") {
       addition.content = transformWidgetSettings(content, enrichValue);
     } else if (content.widgets && typeof content.widgets === "object") {
-      const widgets = {};
-      for (const [widgetId, widget] of Object.entries(content.widgets)) {
-        widgets[widgetId] = transformWidgetSettings(widget, enrichValue);
-      }
+      // fromEntries keeps an own `__proto__` widget key an ordinary key.
+      const widgets = Object.fromEntries(
+        Object.entries(content.widgets).map(([widgetId, widget]) => [widgetId, transformWidgetSettings(widget, enrichValue)]),
+      );
       addition.content = { ...content, widgets };
     }
   }
@@ -651,7 +731,9 @@ export async function enrichThemeUpdateAdditions({ pagesDir, additions, themeJso
   for (const addition of addedMenus) {
     addition.content = {
       ...addition.content,
-      items: processMenuItems(addition.content.items, (item) => stampMenuItemPage(item, rootPages)),
+      items: processMenuItems(addition.content.items, (item) =>
+        stampMenuItemReference(item, { pageSlugToUuid: rootPages }),
+      ),
     };
   }
 
@@ -704,7 +786,9 @@ export async function enrichNewProjectReferences(pagesDir, menusDir) {
           const menu = JSON.parse(content);
           const menuSlug = path.parse(menuFile).name;
 
-          const enrichedItems = processMenuItems(menu.items, (item) => stampMenuItemPage(item, pageSlugToUuid));
+          const enrichedItems = processMenuItems(menu.items, (item) =>
+            stampMenuItemReference(item, { pageSlugToUuid }),
+          );
 
           const enrichedMenu = {
             ...menu,
@@ -769,9 +853,10 @@ export async function enrichNewProjectReferences(pagesDir, menusDir) {
     console.warn(`[linkEnrichment] Failed to enrich widget links: ${error.message}`);
   }
 
-  // Step 5: Enrich seeded collection items (slug-format links -> pageUuid).
-  // Media usage is rebuilt by the project-creation structural refresh. The
-  // collections dir is a sibling of pages/ under the project root.
+  // Step 5: Enrich collection items already in the project (slug-format links ->
+  // pageUuid). A preset's items are seeded after this runs and get their
+  // references from enrichSeededRichtextLinksFromDir. The collections dir is a
+  // sibling of pages/ under the project root.
   try {
     const collectionsDir = path.join(pagesDir, "..", "collections");
     await updateCollectionItems(collectionsDir, (item) => transformItemSettings(item, enrichValue));
@@ -1191,14 +1276,22 @@ export async function remapCollectionItemLinkRefs(projectFolderName, oldToNewIte
 }
 
 /**
- * Post-seed enrichment for richtext stable links: once pages exist (scaffold)
- * and collection items have been seeded with fresh uuids, walk all richtext (pages, globals,
- * collection items) and stamp `data-page-uuid` / `data-collection-item-uuid` on internal anchors,
- * derived from each anchor's slug-format href. Presets ship richtext with the uuid attrs stripped
- * (sync-preset-templates) and the seed uuids only exist now, so this href→uuid pass is the only
- * place collection-item richtext links (and item-links in page richtext) get their refs.
+ * Post-seed enrichment of stable links: once pages exist (scaffold) and the
+ * preset's collection items have been seeded with fresh uuids, give every starter
+ * link that names a page or an item its reference, derived from its slug-format
+ * href. It covers what the scaffold's pass could not, because the items did not
+ * exist yet:
+ * - `link` settings inside collection items (a "Back to all projects" button);
+ * - `link` settings and menu items that name a collection item;
+ * - richtext anchors, in pages, globals, the theme's settings and items. Presets
+ *   ship richtext with the uuid attrs stripped (sync-preset-templates).
+ * Values that already carry a reference are kept, so links the scaffold stamped
+ * or preset seeding remapped are not touched.
  *
- * Dir-explicit core: reads pages/, collections/, and collection-types/ under the supplied
+ * The name says richtext because that was all it did; embedding hosts call it
+ * under this name.
+ *
+ * Dir-explicit core: reads pages/, menus/, collections/ and collection-types/ under the supplied
  * `projectDir`. Hosted calls this with its per-tenant dir (getProjectBase(scope)); OSS wraps it
  * as enrichSeededRichtextLinks(folderName) below.
  * @param {{ projectDir: string }} args
@@ -1223,8 +1316,8 @@ export async function enrichSeededRichtextLinksFromDir({ projectDir }) {
     // no pages dir
   }
 
-  // "slugPrefix/slug" -> item uuid (slugPrefix from the collection-type schema, falling back to type)
-  const itemUuidBySlugPath = new Map();
+  // "slugPrefix/slug" -> the item's uuid and type (slugPrefix from the collection-type schema, falling back to type)
+  const itemsBySlugPath = new Map();
   try {
     const typeEntries = await fs.readdir(collectionsDir, { withFileTypes: true });
     for (const typeEntry of typeEntries) {
@@ -1242,7 +1335,7 @@ export async function enrichSeededRichtextLinksFromDir({ projectDir }) {
         if (!name.endsWith(".json") || name === "_order.json") continue;
         try {
           const item = JSON.parse(await fs.readFile(path.join(typeDir, name), "utf8"));
-          if (item.uuid) itemUuidBySlugPath.set(`${slugPrefix}/${name.replace(/\.json$/, "")}`, item.uuid);
+          if (item.uuid) itemsBySlugPath.set(`${slugPrefix}/${name.replace(/\.json$/, "")}`, { uuid: item.uuid, type });
         } catch {
           // skip unreadable item
         }
@@ -1252,20 +1345,38 @@ export async function enrichSeededRichtextLinksFromDir({ projectDir }) {
     // no collections dir
   }
 
-  if (pageSlugToUuid.size === 0 && itemUuidBySlugPath.size === 0) return;
+  if (pageSlugToUuid.size === 0 && itemsBySlugPath.size === 0) return;
 
-  const maps = { pageSlugToUuid, itemUuidBySlugPath };
-  const enrichString = (value) => (typeof value === "string" ? enrichRichtextLinkRefs(value, maps) : value);
-  const widgetProcessor = (widget) => transformWidgetSettings(widget, enrichString);
+  const maps = { pageSlugToUuid, itemsBySlugPath };
+  const enrichValue = createReferenceEnricher(maps);
+  const widgetProcessor = (widget) => transformWidgetSettings(widget, enrichValue);
 
   await updatePageWidgets(pagesDir, widgetProcessor);
   await updateGlobalWidgets(pagesDir, widgetProcessor);
-  // Theme richtext runs the same pass. This is the step that stamps ITEM refs,
-  // which cannot happen during the main seed because the collection items do not
-  // exist yet — so a theme's shipped article link would otherwise be the one
-  // reference in the project that never became stable.
-  await updateThemeSettingsFile(path.join(projectDir, "theme.json"), { richtext: enrichString });
-  await updateCollectionItems(collectionsDir, (item) => transformItemSettings(item, enrichString));
+  // The theme's own settings run the same pass: a link or richtext link the
+  // theme ships to an item would otherwise be the one reference in the project
+  // that never became stable.
+  await updateThemeSettingsFile(path.join(projectDir, "theme.json"), {
+    link: (value) => (isLinkObject(value) ? enrichValue(value) : value),
+    richtext: (value) => (typeof value === "string" ? enrichValue(value) : value),
+  });
+  await updateCollectionItems(collectionsDir, (item) => transformItemSettings(item, enrichValue));
+
+  for (const dir of await withLanguageDirs(path.join(projectDir, "menus"))) {
+    for (const menuFile of await fs.readdir(dir)) {
+      if (!menuFile.endsWith(".json")) continue;
+      const menuPath = path.join(dir, menuFile);
+      try {
+        const menu = JSON.parse(await fs.readFile(menuPath, "utf8"));
+        const items = processMenuItems(menu.items, (item) => stampMenuItemReference(item, maps));
+        if (JSON.stringify(items) !== JSON.stringify(menu.items)) {
+          await fs.outputFile(menuPath, JSON.stringify({ ...menu, items }, null, 2));
+        }
+      } catch (error) {
+        console.warn(`[linkEnrichment] Failed to enrich menu ${menuFile}, skipping. Reason: ${error.message}`);
+      }
+    }
+  }
 }
 
 /**

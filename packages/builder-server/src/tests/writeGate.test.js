@@ -9,8 +9,8 @@ import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 
 const TEST_ROOT = path.join(os.tmpdir(), `widgetizer-write-gate-${Date.now()}`);
 const TEST_DATA_DIR = path.join(TEST_ROOT, "data");
@@ -77,7 +77,7 @@ async function seedSite() {
   await writeJson("pages/global/header.json", { type: "header", settings: {}, blocks: {}, blocksOrder: [] });
   await writeJson("menus/main-menu.json", { id: "main-menu", name: "Main", uuid: "menu-main", items: [] });
   await writeJson("menus/legacy.json", { id: "legacy", name: "Legacy", items: [] });
-  await writeJson("theme.json", { name: "Test", version: "1.0.0", settings: { global: {} } });
+  await writeJson("theme.json", { name: "Test", version: "1.0.0", settings: { global: {} }, sharedAreas: [{ id: "before_footer", label: "Before footer" }] });
   await fs.copy(ARCH_NEWS, path.join(PROJECT_DIR, "collection-types/news"));
   await writeJson("collections/news/first.json", { uuid: "item-first", slug: "first", title: "First", status: "published" });
   await fs.outputFile(path.join(TEST_DATA_DIR, "projects", PROJECT_FOLDER, "uploads/images/photo.png"), PNG);
@@ -145,10 +145,10 @@ const WRITES = [
   ["delete item", "DELETE", "/api/collections/news/first"],
   ["duplicate item", "POST", "/api/collections/news/first/duplicate"],
   ["reorder items", "POST", "/api/collections/news/reorder", { order: ["first"] }],
-  ["save theme settings", "POST", `/api/themes/project/${PROJECT_ID}`, { settings: { global: {} } }],
   ["change theme settings", "PATCH", `/api/themes/project/${PROJECT_ID}`, { changes: [] }],
   ["upload media", "POST", "/api/media", upload],
-  ["update media metadata", "PUT", `/api/media/projects/${PROJECT_ID}/media/media-photo/metadata`, { alt: "Changed" }],
+  ["update media metadata", "PUT", "/api/media/media-photo/metadata", { alt: "Changed" }],
+  ["save a shared area", "PUT", "/api/shared-areas/before_footer", { widgets: {}, widgetsOrder: [] }],
   ["delete media", "DELETE", "/api/media/media-photo"],
   ["bulk delete media", "POST", "/api/media/bulk-delete", { fileIds: ["media-photo"] }],
   ["refresh media usage", "POST", "/api/media/refresh-usage"],
@@ -344,7 +344,7 @@ describe("writes that waited for the section", () => {
     getDb().prepare("UPDATE projects SET languages = ? WHERE id = ?").run(JSON.stringify(["el"]), PROJECT_ID);
     let release;
     const held = withContentWriteLock(PROJECT_ID, () => new Promise((resolve) => (release = resolve)));
-    const save = request("PUT", `/api/media/projects/${PROJECT_ID}/media/media-photo/metadata?language=el`, { alt: "Φωτό" });
+    const save = request("PUT", "/api/media/media-photo/metadata?language=el", { alt: "Φωτό" });
     await new Promise((resolve) => setTimeout(resolve, 100));
     getDb().prepare("UPDATE projects SET languages = ? WHERE id = ?").run(JSON.stringify([]), PROJECT_ID);
     release();

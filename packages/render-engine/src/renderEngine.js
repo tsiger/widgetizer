@@ -1,6 +1,6 @@
 import { Liquid } from "liquidjs";
-import fs from "fs/promises";
-import path from "path";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { resolveInside } from "./safePath.js";
 import {
   ThemeSettingsTag,
@@ -29,22 +29,24 @@ import {
   resolveSiteString,
 } from "@widgetizer/core";
 import { escapeHtml } from "@widgetizer/core/escapeHtml";
-import { resolveRichtextMediaInWidgetData } from "@widgetizer/core/richtextMedia";
+import { renderedWidgetOrder, uniqueWidgetOrder } from "@widgetizer/core/widgetOrder";
+import { resolveRichtextMediaInWidgetData, createPublishedImageNamer } from "@widgetizer/core/richtextMedia";
 import {
   resolveRichtextLinksInWidgetData,
   resolveRichtextLinksInSettings,
   schemaHasRichtextSetting,
 } from "@widgetizer/core/richtextLinks";
 import { prefixInternalHref, prefixSiteIcons } from "@widgetizer/core/linkPrefixer";
-import { pageHref, itemHref } from "@widgetizer/core/internalHref";
+import { pageHref, itemHref, hrefFragment } from "@widgetizer/core/internalHref";
 import { buildBreadcrumbs, indexListingPages } from "@widgetizer/core/breadcrumbs";
-import { pagedHref, pageOutputPath, resolveLanguage } from "@widgetizer/core/contentAddress";
+import { isNotFoundSlug, pagedHref, pageOutputPath, resolveLanguage } from "@widgetizer/core/contentAddress";
 import { LANGUAGE_CODE_RE, languageDir } from "@widgetizer/core/languages";
 import { buildAssetUrl } from "@widgetizer/core/assetUrl";
 import { identityForTheme } from "@widgetizer/core/siteIdentity";
 import { resolveMenuSettings, schemaHasMenuSetting } from "./menuResolver.js";
 import { buildTranslations } from "@widgetizer/core/translations";
-import { readThemeSetting } from "@widgetizer/core/themeSettingChanges";
+import { findThemeSetting, readThemeSetting } from "@widgetizer/core/themeSettingChanges";
+import { trackThemeReads } from "@widgetizer/core/themeReads";
 // Without a loader the engine still has the built-in snippets' and widgets' English words.
 import coreSiteStringsEn from "@widgetizer/core/widgets/locales/en.json" with { type: "json" };
 
@@ -69,26 +71,116 @@ import coreSiteStringsEn from "@widgetizer/core/widgets/locales/en.json" with { 
  * @property {(siteIconSrc: string, mediaFiles: object, imageBasePath: string) => object} buildRuntimeSiteIcons
  */
 
-// Cache for LiquidJS engines, keyed by project directory path
+// projectDir -> { projectId, engine }; see getOrCreateEngine.
 const engineCache = new Map();
+// projectDir -> number, bumped by forgetProjectRenderCaches so an icon read
+// that was running then does not cache what it read.
+const iconGenerations = new Map();
+// Private symbol holding a pass/export-scoped cache on `sharedGlobals`, so
+// Liquid templates can never enumerate or observe internal cache state.
+const RENDER_RESOURCES = Symbol("widgetizerRenderResources");
 
-// Helper to get or create an engine for a specific project
-function getOrCreateEngine(projectDir, themeSnippetsDir, coreSnippetsDir) {
-  const cacheKey = projectDir;
+function buildMediaFilesMap(mediaData) {
+  const mediaFiles = {};
+  if (mediaData && Array.isArray(mediaData.files)) {
+    for (const file of mediaData.files) {
+      if (file.filename) {
+        mediaFiles[file.filename] = file;
+      }
+    }
+  }
+  return mediaFiles;
+}
 
-  if (engineCache.has(cacheKey)) {
-    return engineCache.get(cacheKey);
+/**
+ * Create a pass-scoped cache for invariant render inputs (media metadata,
+ * flattened icons, preprocessed/resolved theme settings, menus, site strings,
+ * listing index). Callers that render many pages with fresh `sharedGlobals`
+ * (like `generateSite`) create one per export and attach it via
+ * `attachRenderResources`; single-page previews get one attached lazily on
+ * their `sharedGlobals`.
+ *
+ * Nothing here expires, so one set of resources is one render pass: a caller
+ * makes new `sharedGlobals` (or new resources) for each preview or export, and
+ * doesn't change the theme object or the page and item maps during it. A copy of
+ * `sharedGlobals` made by spread keeps the same resources. `mediaData` counts
+ * only with both `projectId` and `projectDir`: `null` then means the read failed
+ * and isn't tried again. Leave it out to have the engine read the list itself.
+ */
+function createRenderResources({ projectId, projectDir, mediaData, publishedImageName } = {}) {
+  const resources = {
+    mediaByScope: new Map(),
+    iconsByScope: new Map(),
+    preprocessedTheme: new WeakMap(),
+    resolvedTheme: new WeakMap(),
+    themeMeta: new WeakMap(),
+    runtimeSiteIcons: new Map(),
+    menuMapsByDir: new Map(),
+    siteStringsByScope: new Map(),
+    languageSettingsByProject: new Map(),
+    listingPagesByKey: new WeakMap(),
+  };
+  if (projectId && projectDir && mediaData !== undefined) {
+    resources.mediaByScope.set(`${projectId}\0${projectDir}`, {
+      mediaFiles: buildMediaFilesMap(mediaData),
+      publishedImageName: publishedImageName || null,
+    });
+  }
+  return resources;
+}
+
+function attachRenderResources(sharedGlobals, resources) {
+  if (sharedGlobals && resources) {
+    sharedGlobals[RENDER_RESOURCES] = resources;
+  }
+  return sharedGlobals;
+}
+
+function getRenderResources(sharedGlobals) {
+  if (!sharedGlobals || typeof sharedGlobals !== "object") return null;
+  if (!sharedGlobals[RENDER_RESOURCES]) {
+    sharedGlobals[RENDER_RESOURCES] = createRenderResources();
+  }
+  return sharedGlobals[RENDER_RESOURCES];
+}
+
+// One engine per project folder, kept with the project it was made for. A
+// folder freed by a deletion or rename can be given to another project, and in
+// production the engine still holds the snippets it parsed from the old one; a
+// render for any other project makes a new engine instead. Dropping the folder
+// when it is freed is not enough on its own: a render still running then
+// caches the engine again.
+function getOrCreateEngine(projectDir, projectId, themeSnippetsDir, coreSnippetsDir) {
+  const cached = engineCache.get(projectDir);
+  if (cached && cached.projectId === projectId) {
+    return cached.engine;
   }
 
-  // Create a NEW engine instance with correct roots
   const engine = createLiquidEngine({
     cache: process.env.NODE_ENV === "production",
     root: [themeSnippetsDir, coreSnippetsDir],
     partials: [themeSnippetsDir, coreSnippetsDir],
   });
 
-  engineCache.set(cacheKey, engine);
+  engineCache.set(projectDir, { projectId, engine });
   return engine;
+}
+
+/**
+ * Drop what rendering keeps from a project's theme files: its engine, which in
+ * production holds every snippet it has parsed for as long as the process runs
+ * (up to 1,024, LiquidJS's limit, past which the least recently used are read
+ * again), and its icons, which a publish never checks for changes. Call after
+ * anything rewrites those files (a theme update), or the old ones keep rendering,
+ * and when a project leaves or returns to a folder (deletion, rename).
+ * @param {string} projectDir - The same project directory passed in render `deps`
+ */
+export function forgetProjectRenderCaches(projectDir) {
+  engineCache.delete(projectDir);
+  iconGenerations.set(projectDir, (iconGenerations.get(projectDir) || 0) + 1);
+  for (const [projectId, entry] of global.iconsCache || []) {
+    if (entry.projectDir === projectDir) global.iconsCache.delete(projectId);
+  }
 }
 
 // Authoring tools share the runtime dialect, with optional stricter diagnostics.
@@ -143,8 +235,10 @@ function getProjectData(deps) {
   }
 }
 
+// A plan with `pager: false` still limits the listing (`collectionSlice`) but
+// exposes no pagination: no pager in the widget, no prev/next in the head.
 function paginationContextFor(sharedGlobals) {
-  return sharedGlobals?.paginationPlan
+  return sharedGlobals?.paginationPlan && sharedGlobals.paginationPlan.pager !== false
     ? buildPaginationContext(sharedGlobals.paginationPlan, {
         cleanUrls: sharedGlobals.cleanUrls === true,
         outputPathPrefix: sharedGlobals.outputPathPrefix || "",
@@ -244,7 +338,8 @@ function schemaHasLinkSetting(schema) {
 /**
  * Resolve a single link object's pageUuid/collectionItemUuid to its current slug.
  * If the target exists but was deleted, clears the link. Resolved internal hrefs
- * are depth-prefixed (outputPathPrefix) so they stay valid from nested item pages.
+ * are depth-prefixed (outputPathPrefix) so they stay valid from nested item pages,
+ * and keep the stored href's `#part`.
  * @param {object} linkValue - The link object { pageUuid?, collectionItemUuid?, collectionType?, href, text, target }
  * @param {Map} pagesByUuid - Map of uuid -> page data
  * @param {string} [outputPathPrefix] - "" at root, "../" for nested item pages
@@ -273,7 +368,7 @@ function resolveLinkValue(
     const entry = collectionItemsByUuid && collectionItemsByUuid.get(collectionItemUuid);
     if (entry) {
       const opts = { cleanUrls, outputPathPrefix, language: entry.language, defaultLanguage };
-      return { ...linkValue, href: itemHref(entry.slugPrefix, entry.slug, opts) };
+      return { ...linkValue, href: itemHref(entry.slugPrefix, entry.slug, opts) + hrefFragment(linkValue.href) };
     }
     // Collection item was deleted - clear the link
     return { href: "", text: "", target: "_self" };
@@ -290,7 +385,7 @@ function resolveLinkValue(
   if (page) {
     // Page exists - update href to current slug, depth-aware for nested pages
     const opts = { cleanUrls, outputPathPrefix, language: page.language, defaultLanguage };
-    return { ...linkValue, href: pageHref(page.slug, opts) };
+    return { ...linkValue, href: pageHref(page.slug, opts) + hrefFragment(linkValue.href) };
   } else {
     // Page was deleted - clear the link
     return {
@@ -406,8 +501,15 @@ async function loadPagesByUuid(deps) {
 async function ensureSiteStrings(deps, globals) {
   if (!globals) return null;
   if (globals.siteStrings === undefined) {
-    globals.siteStrings =
-      typeof deps.loadSiteStrings === "function" ? await deps.loadSiteStrings() : { en: coreSiteStringsEn.site };
+    const resources = getRenderResources(globals);
+    const hasLoader = typeof deps.loadSiteStrings === "function";
+    const scopeKey = `${deps.projectId}\0${deps.projectDir}\0${hasLoader ? 1 : 0}`;
+    if (resources?.siteStringsByScope.has(scopeKey)) {
+      globals.siteStrings = resources.siteStringsByScope.get(scopeKey);
+    } else {
+      globals.siteStrings = hasLoader ? await deps.loadSiteStrings() : { en: coreSiteStringsEn.site };
+      if (resources) resources.siteStringsByScope.set(scopeKey, globals.siteStrings);
+    }
   }
   if (globals.defaultLanguage === undefined) {
     globals.defaultLanguage = (await languageSettings(deps, globals)).defaultLanguage;
@@ -431,19 +533,63 @@ function settingDefault(setting, strings, language, defaultLanguage) {
 
 async function languageSettings(deps, sharedGlobals) {
   if (sharedGlobals?.languageSettings) return sharedGlobals.languageSettings;
+  const resources = getRenderResources(sharedGlobals);
+  if (resources?.languageSettingsByProject.has(deps.projectId)) {
+    const cached = resources.languageSettingsByProject.get(deps.projectId);
+    if (sharedGlobals) sharedGlobals.languageSettings = cached;
+    return cached;
+  }
   const projectData = await getProjectData(deps);
   const settings = {
     defaultLanguage: resolveLanguage("", projectData?.defaultLanguage),
     languages: Array.isArray(projectData?.languages) ? projectData.languages : [],
   };
+  if (resources) resources.languageSettingsByProject.set(deps.projectId, settings);
   if (sharedGlobals) sharedGlobals.languageSettings = settings;
   return settings;
+}
+
+async function ensureMenuMaps(deps, sharedGlobals) {
+  if (sharedGlobals?.menuMaps) return sharedGlobals.menuMaps;
+  const resources = getRenderResources(sharedGlobals);
+  if (resources?.menuMapsByDir.has(deps.projectDir)) {
+    const cached = resources.menuMapsByDir.get(deps.projectDir);
+    if (sharedGlobals) sharedGlobals.menuMaps = cached;
+    return cached;
+  }
+  const loaded = await loadMenuMaps(deps);
+  if (resources) resources.menuMapsByDir.set(deps.projectDir, loaded);
+  if (sharedGlobals) sharedGlobals.menuMaps = loaded;
+  return loaded;
+}
+
+async function ensureListingPages(deps, sharedGlobals, pagesByUuid) {
+  if (sharedGlobals?.listingPages) return sharedGlobals.listingPages;
+  const resources = getRenderResources(sharedGlobals);
+  const byDir = pagesByUuid && resources?.listingPagesByKey.get(pagesByUuid);
+  if (byDir?.has(deps.projectDir)) {
+    const cached = byDir.get(deps.projectDir);
+    if (sharedGlobals) sharedGlobals.listingPages = cached;
+    return cached;
+  }
+  const loaded = await loadListingIndex(deps, pagesByUuid);
+  if (resources && pagesByUuid) {
+    let map = resources.listingPagesByKey.get(pagesByUuid);
+    if (!map) {
+      map = new Map();
+      resources.listingPagesByKey.set(pagesByUuid, map);
+    }
+    map.set(deps.projectDir, loaded);
+  }
+  if (sharedGlobals) sharedGlobals.listingPages = loaded;
+  return loaded;
 }
 
 /**
  * Index which pages list each collection, for collection-item breadcrumbs. Only
  * the widget types actually placed on a page are read, so a project pays for its
- * own widgets rather than the theme's whole catalogue. Cached per render.
+ * own widgets rather than the theme's whole catalogue. Cached per render, or
+ * per export when its pages share render resources.
  * @param {RenderDeps} deps
  * @param {Map} pagesByUuid
  */
@@ -543,7 +689,7 @@ async function ensureBreadcrumbs(deps, sharedGlobals) {
 
   const resolved = await resolveItemFromPath(deps, target, itemLanguage);
   if (!sharedGlobals.listingPages) {
-    sharedGlobals.listingPages = await loadListingIndex(deps, pagesByUuid);
+    sharedGlobals.listingPages = await ensureListingPages(deps, sharedGlobals, pagesByUuid);
   }
   sharedGlobals.breadcrumbs = resolved
     ? buildBreadcrumbs({
@@ -618,11 +764,9 @@ async function planPagination(deps, widgets, widgetsOrder, { pageSlug, currentPa
   // The plan carries the language because it outlives this call: every pager URL
   // is built from it later, and a copy of a Greek page lives beside the Greek one.
   const { defaultLanguage } = await languageSettings(deps, null);
-  const order = Array.isArray(widgetsOrder) && widgetsOrder.length > 0 ? widgetsOrder : Object.keys(widgets || {});
-
-  for (const widgetId of order) {
-    if (typeof widgetId !== "string") continue;
-    const widget = widgets?.[widgetId];
+  // Only a widget the page renders can paginate it.
+  for (const widgetId of renderedWidgetOrder(widgets, widgetsOrder)) {
+    const widget = widgets[widgetId];
     if (widget?.settings?.paginate !== true || typeof widget.type !== "string") continue;
 
     const schemaPath = await resolveInside(deps.projectDir, "widgets", widget.type, "schema.json");
@@ -651,6 +795,11 @@ async function planPagination(deps, widgets, widgetsOrder, { pageSlug, currentPa
     const total = Math.ceil(totalItems / perPage);
     if (total < 2) return null;
 
+    // The not-found page is one file shown at every missing address: its list
+    // keeps the per-page limit, but there are no copies and no pager.
+    if (isNotFoundSlug(pageSlug)) {
+      return { widgetId, collectionType, perPage, totalItems, total: 1, current: 1, pager: false, pageSlug, language, defaultLanguage };
+    }
     const current = Math.min(Math.max(Math.floor(Number(currentPage)) || 1, 1), total);
     return { widgetId, collectionType, perPage, totalItems, total, current, pageSlug, language, defaultLanguage };
   }
@@ -762,6 +911,25 @@ async function loadMenuMaps(deps) {
   return { byUuid, bySlug };
 }
 
+function inspectThemeReferences(rawThemeSettings) {
+  const groups = rawThemeSettings?.settings?.global;
+  if (!groups) {
+    return { groupEntries: [], hasMenu: false, hasLink: false, hasRichtext: false, hasAny: false };
+  }
+  const groupEntries = Object.entries(groups).filter(([, items]) => Array.isArray(items));
+  let hasMenu = false;
+  let hasLink = false;
+  let hasRichtext = false;
+  for (const [, items] of groupEntries) {
+    for (const item of items) {
+      if (item?.type === "menu") hasMenu = true;
+      else if (item?.type === "link") hasLink = true;
+      else if (item?.type === "richtext") hasRichtext = true;
+    }
+  }
+  return { groupEntries, hasMenu, hasLink, hasRichtext, hasAny: hasMenu || hasLink || hasRichtext };
+}
+
 /**
  * Resolve the `link` and `menu` selections a theme declares in its site-wide
  * settings, exactly as widget settings are resolved.
@@ -779,18 +947,12 @@ async function loadMenuMaps(deps) {
  * @param {object} rawThemeSettings theme.json, whose settings.global holds the schema
  */
 export async function resolveThemeSettingReferences(processed, rawThemeSettings, deps, sharedGlobals, context) {
-  const groups = rawThemeSettings?.settings?.global;
-  if (!groups || !processed) return;
-
-  const groupEntries = Object.entries(groups).filter(([, items]) => Array.isArray(items));
-  const declares = (type) => groupEntries.some(([, items]) => items.some((item) => item?.type === type));
-  const hasMenu = declares("menu");
-  const hasLink = declares("link");
+  if (!processed) return;
   // Richtext too: seeding stamps stable refs into a theme's richtext anchors, and a
   // reference that is never resolved is worse than none — the anchor keeps the
   // address the theme shipped and silently stops following renames.
-  const hasRichtext = declares("richtext");
-  if (!hasMenu && !hasLink && !hasRichtext) return;
+  const { groupEntries, hasMenu, hasLink, hasRichtext, hasAny } = inspectThemeReferences(rawThemeSettings);
+  if (!hasAny) return;
 
   const globals = sharedGlobals || {};
   if (!globals.pagesByUuid) globals.pagesByUuid = await loadPagesByUuid(deps);
@@ -835,7 +997,7 @@ export async function resolveThemeSettingReferences(processed, rawThemeSettings,
     ctx.defaultLanguage ?? (await languageSettings(deps, sharedGlobals)).defaultLanguage ?? "";
 
   if (hasMenu) {
-    if (!globals.menuMaps) globals.menuMaps = await loadMenuMaps(deps);
+    if (!globals.menuMaps) globals.menuMaps = await ensureMenuMaps(deps, sharedGlobals);
     const menuDeps = {
       menuMaps: globals.menuMaps,
       pagesByUuid,
@@ -885,14 +1047,280 @@ export async function resolveThemeSettingReferences(processed, rawThemeSettings,
   }
 }
 
+function flattenProjectIcons(projectIcons) {
+  if (projectIcons?.icons && typeof projectIcons.icons === "object") {
+    return projectIcons.icons;
+  }
+  const flatIcons = {};
+  if (projectIcons?.groups && typeof projectIcons.groups === "object") {
+    Object.values(projectIcons.groups).forEach((groupIcons) => {
+      Object.assign(flatIcons, groupIcons);
+    });
+  }
+  return flatIcons;
+}
+
+function getThemeMeta(rawThemeSettings, resources) {
+  const cacheable = rawThemeSettings && typeof rawThemeSettings === "object";
+  if (cacheable && resources?.themeMeta.has(rawThemeSettings)) {
+    return resources.themeMeta.get(rawThemeSettings);
+  }
+  const foundDateFormat = findThemeSetting(rawThemeSettings, { group: "general", id: "date_format" });
+  const meta = {
+    siteIconSrc: readThemeSetting(rawThemeSettings, { group: "general", id: "favicon" }) || "",
+    dateFormat: readThemeSetting(rawThemeSettings, { group: "general", id: "date_format" }),
+    dateFormatSetting: foundDateFormat?.group ? `${foundDateFormat.group}.date_format` : "general.date_format",
+  };
+  if (cacheable && resources) resources.themeMeta.set(rawThemeSettings, meta);
+  return meta;
+}
+
+async function resolveProcessedThemeSettings(
+  deps,
+  rawThemeSettings,
+  renderMode,
+  sharedGlobals,
+  resources,
+  { outputPathPrefix, language },
+) {
+  if (!rawThemeSettings || !rawThemeSettings.settings || !rawThemeSettings.settings.global) {
+    return {};
+  }
+
+  let preprocessed = resources?.preprocessedTheme.get(rawThemeSettings);
+  if (!preprocessed) {
+    const refs = inspectThemeReferences(rawThemeSettings);
+    preprocessed = {
+      hasRefs: refs.hasAny,
+      hasMenu: refs.hasMenu,
+      base: deps.preprocessThemeSettings(rawThemeSettings),
+    };
+    if (resources) resources.preprocessedTheme.set(rawThemeSettings, preprocessed);
+  }
+
+  // Without menu/link/richtext global settings, resolveThemeSettingReferences is
+  // a no-op so the preprocessed object is invariant across depths and languages.
+  if (!preprocessed.hasRefs) {
+    return preprocessed.base;
+  }
+
+  // Resolve reference-bearing settings per (mode, depth, language, cleanUrls,
+  // defaultLanguage) AND reference-map identities onto a fresh clone so base
+  // settings stay untouched and different depths, languages, or caller-supplied
+  // page/item/menu maps sharing one resources bag never see stale resolutions.
+  let cleanUrls;
+  if (sharedGlobals?.cleanUrls !== undefined) {
+    cleanUrls = sharedGlobals.cleanUrls === true;
+  } else {
+    const projectData = await getProjectData(deps);
+    cleanUrls = !!projectData?.cleanUrls;
+    if (sharedGlobals) sharedGlobals.cleanUrls = cleanUrls;
+  }
+  const defaultLanguage = (await languageSettings(deps, sharedGlobals)).defaultLanguage ?? "";
+  const resolvedKey = `${renderMode}\0${outputPathPrefix}\0${language}\0${cleanUrls ? 1 : 0}\0${defaultLanguage}`;
+
+  const effectivePages = sharedGlobals?.pagesByUuid ?? null;
+  const effectiveItems = sharedGlobals?.collectionItemsByUuid ?? null;
+  const effectiveMenus = preprocessed.hasMenu
+    ? (sharedGlobals?.menuMaps ?? resources?.menuMapsByDir.get(deps.projectDir) ?? null)
+    : null;
+
+  let resolvedByKey = resources?.resolvedTheme.get(rawThemeSettings);
+  const cachedEntries = resolvedByKey?.get(resolvedKey);
+  if (cachedEntries) {
+    const match = cachedEntries.find(
+      (entry) =>
+        entry.pagesByUuid === effectivePages &&
+        entry.collectionItemsByUuid === effectiveItems &&
+        entry.menuMaps === effectiveMenus,
+    );
+    if (match) {
+      // Resolving loads the menus onto the globals, where the collection loader
+      // reads them; a page served from the cache needs them there too.
+      if (effectiveMenus && !sharedGlobals.menuMaps) sharedGlobals.menuMaps = effectiveMenus;
+      return match.resolved;
+    }
+  }
+
+  let resolved;
+  try {
+    resolved = structuredClone(preprocessed.base);
+  } catch {
+    resolved = deps.preprocessThemeSettings(rawThemeSettings);
+  }
+
+  await resolveThemeSettingReferences(resolved, rawThemeSettings, deps, sharedGlobals, {
+    outputPathPrefix,
+    language,
+    cleanUrls,
+    defaultLanguage,
+  });
+
+  if (resources) {
+    if (!resolvedByKey) {
+      resolvedByKey = new Map();
+      resources.resolvedTheme.set(rawThemeSettings, resolvedByKey);
+    }
+    let entries = resolvedByKey.get(resolvedKey);
+    if (!entries) {
+      entries = [];
+      resolvedByKey.set(resolvedKey, entries);
+    }
+    entries.push({
+      pagesByUuid: sharedGlobals?.pagesByUuid ?? null,
+      collectionItemsByUuid: sharedGlobals?.collectionItemsByUuid ?? null,
+      menuMaps: preprocessed.hasMenu ? (sharedGlobals?.menuMaps ?? null) : null,
+      resolved,
+    });
+  }
+  return resolved;
+}
+
+async function ensureMediaFiles(deps, renderMode, resources) {
+  const scopeKey = `${deps.projectId}\0${deps.projectDir}`;
+  let entry = resources?.mediaByScope.get(scopeKey);
+  if (!entry) {
+    let mediaData = null;
+    try {
+      mediaData = await deps.getMediaFiles();
+    } catch (err) {
+      console.warn(`Could not read or parse media file for project ${deps.projectId}: ${err.message}`);
+    }
+    entry = {
+      mediaFiles: buildMediaFilesMap(mediaData),
+      publishedImageName: null,
+    };
+    if (resources) resources.mediaByScope.set(scopeKey, entry);
+  }
+
+  if (renderMode === "publish" && !entry.publishedImageName) {
+    entry.publishedImageName = createPublishedImageNamer(entry.mediaFiles);
+  }
+
+  return {
+    mediaFiles: entry.mediaFiles,
+    publishedImageName: renderMode === "publish" ? entry.publishedImageName : null,
+  };
+}
+
+async function loadProjectIcons(deps, renderMode, resources) {
+  const { projectId } = deps;
+  // Taken before any read: if the project's render caches are dropped while this
+  // render reads icons.json, what it read may be the replaced file, so it is
+  // used for this render only and not cached.
+  const iconsGeneration = iconGenerations.get(deps.projectDir) || 0;
+  const scopeKey = `${projectId}\0${deps.projectDir}\0${renderMode}\0${iconsGeneration}`;
+
+  if (resources?.iconsByScope.has(scopeKey)) {
+    return resources.iconsByScope.get(scopeKey);
+  }
+
+  // Cache for project icons (with mtime tracking)
+  if (!global.iconsCache) {
+    global.iconsCache = new Map(); // projectId -> { icons: {}, flatIcons: {}, prefix: '', mtime: number, projectDir }
+  }
+
+  // Only icons read from the folder this render uses count: a render still
+  // running in a project's former folder (renamed) can cache what it found there.
+  const currentIcons = () => {
+    const entry = global.iconsCache.get(projectId);
+    return entry?.projectDir === deps.projectDir ? entry : undefined;
+  };
+  let cachedIcons = currentIcons();
+
+  // Check if icons need to be reloaded (new project, or file changed in preview mode)
+  let shouldReloadIcons = !cachedIcons;
+  let loadedIcons = null;
+  const keepIcons = (entry) => {
+    loadedIcons = {
+      ...entry,
+      flatIcons: flattenProjectIcons(entry),
+      iconPrefix: entry.prefix || "",
+      projectDir: deps.projectDir,
+    };
+    if ((iconGenerations.get(deps.projectDir) || 0) === iconsGeneration) global.iconsCache.set(projectId, loadedIcons);
+  };
+
+  // Fixed name; guarded so a symlinked icons.json can't pull JSON in from
+  // outside the project. null → treated as a missing file. Only resolved when
+  // icons must be loaded or checked for preview mtime changes.
+  let iconsPath;
+  if (shouldReloadIcons || renderMode === "preview") {
+    iconsPath = await resolveInside(deps.projectDir, "assets", "icons.json");
+  }
+
+  if (!shouldReloadIcons && renderMode === "preview") {
+    // In preview mode, check if file has been modified since last cache
+    const cachedMtime = cachedIcons.mtime;
+    try {
+      if (!iconsPath) {
+        // Refused by the guard: gone, as far as this project is concerned.
+        if (cachedMtime) shouldReloadIcons = true;
+      } else {
+        const stats = await fs.stat(iconsPath);
+        if (!cachedMtime || stats.mtimeMs > cachedMtime) {
+          shouldReloadIcons = true;
+        }
+      }
+    } catch (error) {
+      // icons.json is optional: a missing file is only news if one was cached.
+      if (error.code !== "ENOENT") {
+        console.warn(`Failed to check icon file mtime for project ${projectId} in preview mode:`, error.message);
+      } else if (cachedMtime) {
+        shouldReloadIcons = true;
+      }
+    }
+  }
+
+  if (shouldReloadIcons) {
+    // The cache is read again after a failed or empty read: another render may
+    // have loaded the icons meanwhile, and an empty set must not replace them.
+    const startedWith = cachedIcons;
+    let missing = !iconsPath;
+    try {
+      if (!missing) {
+        const stats = await fs.stat(iconsPath);
+        const content = await fs.readFile(iconsPath, "utf8");
+        keepIcons({ ...JSON.parse(content), mtime: stats.mtimeMs });
+      }
+    } catch (err) {
+      if (err.code === "ENOENT") {
+        missing = true;
+      } else {
+        console.warn(`Failed to load icons for project ${projectId}:`, err);
+        cachedIcons = currentIcons();
+        if (!cachedIcons) keepIcons({ icons: {}, mtime: 0 });
+      }
+    }
+    if (missing) {
+      // icons.json is optional. A set cached before this read is the one found
+      // gone; only a set another render loaded since is kept.
+      const now = currentIcons();
+      if (now && now !== startedWith) cachedIcons = now;
+      else keepIcons({ icons: {}, mtime: 0 });
+    }
+  }
+
+  const projectIcons = loadedIcons || cachedIcons || { icons: {} };
+  const result = {
+    flatIcons: projectIcons.flatIcons ?? flattenProjectIcons(projectIcons),
+    iconPrefix: projectIcons.iconPrefix ?? projectIcons.prefix ?? "",
+  };
+  if (resources && (iconGenerations.get(deps.projectDir) || 0) === iconsGeneration) {
+    resources.iconsByScope.set(scopeKey, result);
+  }
+  return result;
+}
+
 /**
  * Creates base render context with common properties
  * @param {RenderDeps} deps
  * @param {object} rawThemeSettings
  * @param {string} renderMode
  * @param {object} sharedGlobals - Optional shared globals object to preserve enqueued assets
+ * @param {{ language?: string }} [options] - Optional overrides (e.g. item language before currentPageData is set)
  */
-async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "preview", sharedGlobals = null) {
+async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "preview", sharedGlobals = null, options = {}) {
   const { projectId } = deps;
 
   // Validate project ID
@@ -900,16 +1328,14 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
     throw new Error("projectId must be provided to create render context");
   }
 
-  // Process theme settings
-  const processedThemeSettings =
-    rawThemeSettings && rawThemeSettings.settings && rawThemeSettings.settings.global
-      ? deps.preprocessThemeSettings(rawThemeSettings)
-      : {};
+  const resources = getRenderResources(sharedGlobals);
 
-  // Preview emits origin-relative URLs (the serving shell owns the origin: OSS uses
-  // the render document's origin + <base href="/">; hosted its own <base href> →
-  // APP_ORIGIN). Publish already used "".
-  const apiUrl = "";
+  // The base of the preview's media, site-icon and form URLs. The shell may pass an
+  // absolute base in `sharedGlobals.apiUrl` (e.g. one that carries a path the
+  // serving origin authorises by); OSS passes "", so its preview URLs stay
+  // origin-relative and resolve against the render document's own origin.
+  // Publish output never uses it.
+  const apiUrl = (sharedGlobals && sharedGlobals.apiUrl) || "";
 
   // Depth-aware output prefix for static export. Collection item pages render one
   // directory deep ({slugPrefix}/{slug}.html), so their asset/link hrefs need an
@@ -927,97 +1353,18 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
   const fileBasePath =
     renderMode === "publish" ? `${outputPathPrefix}assets/files` : `${apiUrl}/api/media/projects/${projectId}/uploads/files`;
 
-  // A theme may point a site-wide setting at a page, item or menu using the same
-  // inputs widgets use. Resolve those here, once, before anything reads them.
-  // Only the depth prefix is passed: Clean URLs and the default language are
-  // derived inside, because at this point in the render neither is stamped yet.
-  await resolveThemeSettingReferences(processedThemeSettings, rawThemeSettings, deps, sharedGlobals, {
-    outputPathPrefix,
-  });
+  const themeLanguage = options.language ?? sharedGlobals?.currentPageData?.language ?? "";
+  const processedThemeSettings = await resolveProcessedThemeSettings(
+    deps,
+    rawThemeSettings,
+    renderMode,
+    sharedGlobals,
+    resources,
+    { outputPathPrefix, language: themeLanguage },
+  );
 
-  const siteIconSrc = readThemeSetting(rawThemeSettings, { group: "general", id: "favicon" }) || "";
-
-  // Load media metadata and create a useful map
-  let mediaFiles = {};
-  try {
-    const mediaData = await deps.getMediaFiles();
-    if (mediaData && Array.isArray(mediaData.files)) {
-      mediaData.files.forEach((file) => {
-        if (file.filename) {
-          mediaFiles[file.filename] = file;
-        }
-      });
-    }
-  } catch (err) {
-    console.warn(`Could not read or parse media file for project ${projectId}: ${err.message}`);
-  }
-
-  // Cache for project icons (with mtime tracking)
-  if (!global.iconsCache) {
-    global.iconsCache = new Map(); // projectId -> { icons: {}, prefix: '', mtime: number }
-  }
-
-  // Check if icons need to be reloaded (new project, or file changed in preview mode)
-  let shouldReloadIcons = !global.iconsCache.has(projectId);
-
-  // Fixed name; guarded so a symlinked icons.json can't pull JSON in from
-  // outside the project. null → the reads below fail and icons stay empty.
-  const iconsPath = await resolveInside(deps.projectDir, "assets", "icons.json");
-
-  if (!shouldReloadIcons && renderMode === "preview") {
-    // In preview mode, check if file has been modified since last cache
-    const cachedMtime = global.iconsCache.get(projectId)?.mtime;
-    try {
-      const stats = await fs.stat(iconsPath);
-      if (!cachedMtime || stats.mtimeMs > cachedMtime) {
-        shouldReloadIcons = true;
-      }
-    } catch (error) {
-      // icons.json is optional: a missing file is only news if one was cached.
-      if (error.code !== "ENOENT") {
-        console.warn(`Failed to check icon file mtime for project ${projectId} in preview mode:`, error.message);
-      } else if (cachedMtime) {
-        shouldReloadIcons = true;
-      }
-    }
-  }
-
-  if (shouldReloadIcons) {
-    try {
-      if (
-        await fs
-          .access(iconsPath)
-          .then(() => true)
-          .catch(() => false)
-      ) {
-        const stats = await fs.stat(iconsPath);
-        const content = await fs.readFile(iconsPath, "utf8");
-        const iconsData = JSON.parse(content);
-        global.iconsCache.set(projectId, { ...iconsData, mtime: stats.mtimeMs });
-      } else {
-        global.iconsCache.set(projectId, { icons: {}, mtime: 0 });
-      }
-    } catch (err) {
-      console.warn(`Failed to load icons for project ${projectId}:`, err);
-      // Ensure we have an entry even if failed
-      if (!global.iconsCache.has(projectId)) {
-        global.iconsCache.set(projectId, { icons: {}, mtime: 0 });
-      }
-    }
-  }
-
-  const projectIcons = global.iconsCache.get(projectId) || { icons: {} };
-
-  // Flatten grouped icons into a single icons object for Liquid templates
-  // Supports both: { icons: {...} } and { groups: { "Category": {...} } }
-  let flatIcons = {};
-  if (projectIcons.icons && typeof projectIcons.icons === "object") {
-    flatIcons = projectIcons.icons;
-  } else if (projectIcons.groups && typeof projectIcons.groups === "object") {
-    Object.values(projectIcons.groups).forEach((groupIcons) => {
-      Object.assign(flatIcons, groupIcons);
-    });
-  }
+  const themeMeta = getThemeMeta(rawThemeSettings, resources);
+  const { mediaFiles, publishedImageName } = await ensureMediaFiles(deps, renderMode, resources);
 
   // Form submit URL and Turnstile site key — configurable via env vars.
   // In preview mode, uses the local server URL. In publish mode, the
@@ -1050,10 +1397,13 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
     globals.turnstileSiteKey = turnstileSiteKey;
   }
 
-  // Always ensure icons are present in globals (whether shared or new)
+  // Always ensure icons are present in globals (whether shared or new).
+  // Loaded once per preview render (or once per export when shared resources are
+  // attached), preserving caller-supplied icons when already set.
   if (!globals.icons) {
+    const { flatIcons, iconPrefix } = await loadProjectIcons(deps, renderMode, resources);
     globals.icons = flatIcons;
-    globals.iconPrefix = projectIcons.prefix || "";
+    globals.iconPrefix = iconPrefix;
   }
 
   await ensureSiteStrings(deps, globals);
@@ -1071,9 +1421,12 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
   // Published date format (theme-owned, set via the `date_format` theme setting).
   // Consumed by the `format_date` filter; when a theme defines no such setting the
   // filter falls back to its own default, so we only set this when present.
-  const themeDateFormat = readThemeSetting(rawThemeSettings, { group: "general", id: "date_format" });
-  if (globals.dateFormat === undefined && themeDateFormat) {
-    globals.dateFormat = themeDateFormat;
+  if (globals.dateFormat === undefined && themeMeta.dateFormat) {
+    globals.dateFormat = themeMeta.dateFormat;
+  }
+  // Where that setting lives, so `format_date` records the read under its real group.
+  if (globals.dateFormatSetting === undefined) {
+    globals.dateFormatSetting = themeMeta.dateFormatSetting;
   }
 
   // Collection items loader for the `| collection` filter. The shell supplies a
@@ -1089,7 +1442,26 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
       globals,
       imageBasePath,
       fileBasePath,
+      publishedImageName,
     });
+  }
+
+  // Export-generated site icons carry root-relative filenames, so prefix them
+  // per render depth. Runtime icons are built from the already-prefixed
+  // imageBasePath, so they need no further prefixing and can be reused across
+  // widgets in the same render pass.
+  let siteIcons;
+  if (globals.siteIcons) {
+    siteIcons = prefixSiteIcons(globals.siteIcons, globals.outputPathPrefix || "");
+  } else {
+    const runtimeIconsKey = `${themeMeta.siteIconSrc}\0${imageBasePath}`;
+    const cachedRuntimeIcons = resources?.runtimeSiteIcons.get(runtimeIconsKey);
+    if (cachedRuntimeIcons && cachedRuntimeIcons.mediaFiles === mediaFiles) {
+      siteIcons = cachedRuntimeIcons.value;
+    } else {
+      siteIcons = deps.buildRuntimeSiteIcons(themeMeta.siteIconSrc, mediaFiles, imageBasePath);
+      if (resources) resources.runtimeSiteIcons.set(runtimeIconsKey, { mediaFiles, value: siteIcons });
+    }
   }
 
   // Return the base context
@@ -1099,13 +1471,21 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
     globals,
     imagePath: imageBasePath,
     filePath: fileBasePath,
-    // Export-generated site icons carry root-relative filenames, so prefix them
-    // per render depth. Runtime icons are built from the already-prefixed
-    // imageBasePath, so they need no further prefixing.
-    site_icons: globals.siteIcons
-      ? prefixSiteIcons(globals.siteIcons, globals.outputPathPrefix || "")
-      : deps.buildRuntimeSiteIcons(siteIconSrc, mediaFiles, imageBasePath),
+    publishedImageName,
+    site_icons: siteIcons,
   };
+}
+
+/**
+ * A render that fails still answers markup, which suits a preview: the editor
+ * shows the error where the widget would be. A caller that must not ship that
+ * markup (a site build) puts a `renderErrors` array on its shared globals; every
+ * failure is recorded there as well, for it to act on.
+ * @param {object|null} sharedGlobals
+ * @param {{ kind: "widget"|"layout"|"item", message: string, widgetId?: string, type?: string }} problem
+ */
+function recordRenderError(sharedGlobals, problem) {
+  if (Array.isArray(sharedGlobals?.renderErrors)) sharedGlobals.renderErrors.push(problem);
 }
 
 /**
@@ -1119,8 +1499,10 @@ async function createBaseRenderContext(deps, rawThemeSettings, renderMode = "pre
  * @param {string} [renderMode='preview'] - Render mode: 'preview' for dev server URLs, 'publish' for relative paths
  * @param {object} [sharedGlobals=null] - Optional shared globals to preserve enqueued assets across widgets
  * @param {number} [index=null] - Optional 1-based index of the widget in the page
+ * @param {{ area?: string }} [placement] - The shared area the widget belongs to, if any
  * @returns {Promise<string>} Rendered HTML string, or error HTML if rendering fails
  */
+
 async function renderWidget(
   deps,
   widgetId,
@@ -1129,9 +1511,15 @@ async function renderWidget(
   renderMode = "preview",
   sharedGlobals = null,
   index = null,
+  { area = null } = {},
 ) {
   try {
-    const { type, settings = {}, blocks = {}, blocksOrder = [] } = widgetData;
+    const { type, settings = {}, blocks = {} } = widgetData;
+    // Each block once, as for widgets: templates loop this order, so a repeated
+    // id would render the same block again.
+    const blocksOrder = Array.isArray(widgetData.blocksOrder)
+      ? uniqueWidgetOrder(widgetData.blocksOrder)
+      : (widgetData.blocksOrder ?? []);
     const projectDir = deps.projectDir;
 
     // Determine if this is a core widget (prefixed with "core-")
@@ -1163,6 +1551,7 @@ async function renderWidget(
     const schemaPath = await resolveInside(baseDir, ...widgetFolder, "schema.json");
     if (!widgetPath) {
       console.warn(`Widget type escapes its allowed directory, refusing to render: ${type}`);
+      recordRenderError(sharedGlobals, { kind: "widget", widgetId, type, message: `Widget template not found: ${type}.liquid` });
       return `<div class="widget-error">Widget template not found: ${escapeHtml(type)}.liquid</div>`;
     }
 
@@ -1173,6 +1562,7 @@ async function renderWidget(
     } catch (error) {
       // If template not found, return an informative error message instead of crashing
       console.warn(`Widget template not found at ${widgetPath}. Error: ${error.message}`);
+      recordRenderError(sharedGlobals, { kind: "widget", widgetId, type, message: `Widget template not found: ${type}.liquid` });
       return `<div class="widget-error">Widget template not found: ${escapeHtml(type)}.liquid</div>`;
     }
 
@@ -1246,16 +1636,8 @@ async function renderWidget(
       }
     }
 
-    // Load menu maps (UUID and slug-based) — cached in sharedGlobals across widgets
-    let menuMaps;
-    if (sharedGlobals && sharedGlobals.menuMaps) {
-      menuMaps = sharedGlobals.menuMaps;
-    } else {
-      menuMaps = await loadMenuMaps(deps);
-      if (sharedGlobals) {
-        sharedGlobals.menuMaps = menuMaps;
-      }
-    }
+    // Load menu maps (UUID and slug-based) — cached in sharedGlobals and export resources
+    const menuMaps = await ensureMenuMaps(deps, sharedGlobals);
 
     // Depth-aware prefix for links/menus emitted by this widget ("" for root pages
     // and all preview, "../" when rendering inside a nested collection item page).
@@ -1357,7 +1739,13 @@ async function renderWidget(
     // renders — so a richtext <img> loads in both preview and export with no per-template
     // wiring. Runs on the already-sanitized clone; stored values keep their portable path.
     const baseContext = await createBaseRenderContext(deps, rawThemeSettings, renderMode, sharedGlobals);
-    resolveRichtextMediaInWidgetData(resolvedWidgetData, schema, baseContext.imagePath, baseContext.filePath);
+    resolveRichtextMediaInWidgetData(
+      resolvedWidgetData,
+      schema,
+      baseContext.imagePath,
+      baseContext.filePath,
+      baseContext.publishedImageName,
+    );
 
     // Resolve stable internal-link refs embedded in richtext anchors (data-page-uuid /
     // data-collection-item-uuid) to current slugs, depth-aware — the richtext analogue of
@@ -1378,16 +1766,27 @@ async function renderWidget(
       blocks: resolvedWidgetData.blocks,
       blocksOrder: blocksOrder || [],
       index: index, // 1-based index of widget in page (null for global widgets or when not provided)
+      // The shared area holding this widget, else null. Area widgets have no index:
+      // themes use `index == 1` for the page's main heading, which an area never is.
+      area,
     };
 
     // Merge with widget-specific context
-    const paginationPlan = sharedGlobals?.paginationPlan?.widgetId === widgetId ? sharedGlobals.paginationPlan : null;
+    // The plan is the page's: it names a page widget, so an area widget that shares
+    // its id (ids are unique per file, not across a page and its areas) isn't it.
+    const paginationPlan =
+      sharedGlobals?.paginationPlan?.widgetId === widgetId && !area ? sharedGlobals.paginationPlan : null;
     // `page` and `project` match what the layout sees, so a header or footer can
     // read them. The page comes from `sharedGlobals.currentPageData`, set once per
     // render by the caller (a morph without it gets no `page`).
     const currentPageData = sharedGlobals?.currentPageData;
+    // A caller that sets `sharedGlobals.themeReads` ({ widgets: {} }) learns which
+    // site settings each widget read; the editor re-renders only the widgets a
+    // setting change can affect.
+    const themeReads = sharedGlobals?.themeReads ? new Set() : null;
     const renderContext = {
       ...baseContext,
+      ...(themeReads ? { theme: trackThemeReads(baseContext.theme, themeReads) } : {}),
       ...(sharedGlobals ? { project: projectContextFor(getProjectData(deps), sharedGlobals) } : {}),
       ...(currentPageData
         ? {
@@ -1400,14 +1799,16 @@ async function renderWidget(
           }
         : {}),
       widget: widgetContext,
-      ...(paginationPlan ? { pagination: buildPaginationContext(paginationPlan, { cleanUrls, outputPathPrefix }) } : {}),
+      ...(paginationPlan && paginationPlan.pager !== false
+        ? { pagination: buildPaginationContext(paginationPlan, { cleanUrls, outputPathPrefix }) }
+        : {}),
     };
 
     // Get theme snippets directory for this project
     const themeSnippetsDir = path.join(projectDir, "snippets");
 
     // Get or create cached engine
-    const engine = getOrCreateEngine(projectDir, themeSnippetsDir, deps.coreSnippetsDir);
+    const engine = getOrCreateEngine(projectDir, deps.projectId, themeSnippetsDir, deps.coreSnippetsDir);
 
     if (paginationPlan) {
       sharedGlobals.collectionSlice = {
@@ -1417,16 +1818,26 @@ async function renderWidget(
       };
     }
 
-    // Render the template
+    // Render the template. Widgets render one after another, so the reads of the
+    // one rendering now are the only `currentThemeReads`.
+    const outerThemeReads = sharedGlobals?.currentThemeReads;
+    if (themeReads) sharedGlobals.currentThemeReads = themeReads;
     try {
-      return await engine.parseAndRender(templateForRender, renderContext, {
+      const html = await engine.parseAndRender(templateForRender, renderContext, {
         globals: renderContext.globals,
       });
+      if (themeReads) {
+        sharedGlobals.themeReads.widgets ||= {};
+        sharedGlobals.themeReads.widgets[widgetId] = [...themeReads];
+      }
+      return html;
     } finally {
       if (paginationPlan) delete sharedGlobals.collectionSlice;
+      if (themeReads) sharedGlobals.currentThemeReads = outerThemeReads;
     }
   } catch (error) {
     console.error(`Error rendering widget ${widgetId} (Project: ${deps.projectId}):`, error);
+    recordRenderError(sharedGlobals, { kind: "widget", widgetId, type: widgetData?.type, message: error.message });
     // Return a more informative error message in the HTML
     // Everything interpolated here comes from page JSON (widget id and type are
     // author-controlled keys/values) or from an error message that can quote it.
@@ -1478,6 +1889,7 @@ async function renderPageLayout(
       layoutTemplate = await fs.readFile(layoutPath, "utf-8");
     } catch (readErr) {
       console.error(`Layout template not readable under ${projectDir}`);
+      recordRenderError(sharedGlobals, { kind: "layout", message: "layout.liquid could not be read" });
       return `<html><body><h1>Error: Layout template not found</h1><pre>${escapeHtml(readErr.message)}</pre></body></html>`;
     }
 
@@ -1502,11 +1914,15 @@ async function renderPageLayout(
     const breadcrumbs = await ensureBreadcrumbs(deps, sharedGlobals);
     const pagination = paginationContextFor(sharedGlobals);
 
+    const themeReads = sharedGlobals?.themeReads ? new Set() : null;
     const renderContext = {
       ...baseContext,
+      ...(themeReads ? { theme: trackThemeReads(baseContext.theme, themeReads) } : {}),
       header: contentSections.headerContent || "",
       main_content: contentSections.mainContent || "",
       footer: contentSections.footerContent || "",
+      // `{{ shared_areas.<id> | raw }}`; an area this page has none of renders nothing.
+      shared_areas: contentSections.sharedAreas || {},
       page: pageContextFor(
         pageData,
         breadcrumbs,
@@ -1522,14 +1938,22 @@ async function renderPageLayout(
     const themeSnippetsDir = path.join(projectDir, "snippets");
 
     // Get or create cached engine
-    const engine = getOrCreateEngine(projectDir, themeSnippetsDir, deps.coreSnippetsDir);
+    const engine = getOrCreateEngine(projectDir, deps.projectId, themeSnippetsDir, deps.coreSnippetsDir);
 
-    const renderedHtml = await engine.parseAndRender(layoutTemplate, renderContext, {
-      globals: renderContext.globals,
-    });
-    return renderedHtml;
+    const outerThemeReads = sharedGlobals?.currentThemeReads;
+    if (themeReads) sharedGlobals.currentThemeReads = themeReads;
+    try {
+      const renderedHtml = await engine.parseAndRender(layoutTemplate, renderContext, {
+        globals: renderContext.globals,
+      });
+      if (themeReads) sharedGlobals.themeReads.layout = [...themeReads];
+      return renderedHtml;
+    } finally {
+      if (themeReads) sharedGlobals.currentThemeReads = outerThemeReads;
+    }
   } catch (error) {
     console.error(`Error rendering page layout for project ${deps.projectId}:`, error);
+    recordRenderError(sharedGlobals, { kind: "layout", message: error.message });
     return `<html><body><h1>Error rendering page</h1><pre>${escapeHtml(error.message)}</pre></body></html>`;
   }
 }
@@ -1567,6 +1991,39 @@ async function renderPageLayout(
  * @param {Function} args.buildItemPageData - collectionService.buildCollectionItemPageData
  * @returns {Promise<{ html: string, mainContentHtml: string, itemPageData: object, resolvedItem: object }>}
  */
+/**
+ * Renders a page's shared areas, each an ordered list of ordinary widgets, for the
+ * layout's `shared_areas`. Call after the page context is in `sharedGlobals`, so area
+ * widgets see the page they are on (menus, breadcrumbs, translations, links), and
+ * before the layout, so their enqueued assets are emitted with the page's.
+ * @param {RenderDeps} deps
+ * @param {Record<string, { widgets?: object, widgetsOrder?: string[] }>|null} areasById
+ * @returns {Promise<Record<string, string>>} Rendered HTML per area id
+ */
+async function renderSharedAreas(deps, areasById, rawThemeSettings, renderMode = "preview", sharedGlobals = null) {
+  const rendered = {};
+  for (const [areaId, area] of Object.entries(areasById || {})) {
+    const widgets = area?.widgets || {};
+    let html = "";
+    // As a page's: never one stored under the header's or footer's id, which would
+    // carry their data-widget-id into the page.
+    for (const widgetId of renderedWidgetOrder(widgets, area?.widgetsOrder)) {
+      const widget = widgets[widgetId];
+      if (!widget?.type) continue;
+      html += await renderWidget(deps, widgetId, widget, rawThemeSettings, renderMode, sharedGlobals, null, {
+        area: areaId,
+      });
+    }
+    // The editor's preview finds an area, empty or not, by this wrapper, and
+    // `display: contents` keeps it out of the theme's layout. Area ids are plain
+    // (`^[a-z][a-z0-9_]*$`), so one is safe in an attribute. Published pages get
+    // the widgets alone, and an empty area nothing at all.
+    rendered[areaId] =
+      renderMode === "preview" ? `<div data-shared-area="${areaId}" style="display: contents">${html}</div>` : html;
+  }
+  return rendered;
+}
+
 async function renderCollectionItemPage(
   deps,
   {
@@ -1578,6 +2035,7 @@ async function renderCollectionItemPage(
     sharedGlobals,
     headerData,
     footerData,
+    areasData,
     projectData,
     siteUrl,
     prepareItem,
@@ -1587,7 +2045,7 @@ async function renderCollectionItemPage(
   // Resolve `menu`-type item settings the same way widgets do, when the maps are
   // present. Menu maps are engine-internal (fs-based) — load them lazily if the
   // caller didn't supply them, so prep below sees the same maps the layout will.
-  if (!sharedGlobals.menuMaps) sharedGlobals.menuMaps = await loadMenuMaps(deps);
+  if (!sharedGlobals.menuMaps) sharedGlobals.menuMaps = await ensureMenuMaps(deps, sharedGlobals);
   // Item pages have the project row in hand, so the flag is stamped here rather
   // than lazily as renderWidget does; a caller-set value still wins.
   if (sharedGlobals.cleanUrls === undefined) sharedGlobals.cleanUrls = !!projectData?.cleanUrls;
@@ -1604,13 +2062,18 @@ async function renderCollectionItemPage(
       : null;
 
   // Base context first: its mode-aware media bases (imagePath/filePath) resolve
-  // embedded media paths in the item's richtext fields during prep below.
-  const baseContext = await createBaseRenderContext(deps, rawThemeSettings, renderMode, sharedGlobals);
+  // embedded media paths in the item's richtext fields during prep below. Pass
+  // the item's language explicitly because `currentPageData` is stamped later,
+  // so theme-level menu references resolve in the same language as header/layout.
+  const baseContext = await createBaseRenderContext(deps, rawThemeSettings, renderMode, sharedGlobals, {
+    language: item?.language ?? "",
+  });
 
   // Resolve item links at the layout's depth + sanitize + resolve richtext media.
   const resolvedItem = prepareItem(item, schema, sharedGlobals.pagesByUuid, sharedGlobals.outputPathPrefix, menuDeps, {
     imagePath: baseContext.imagePath,
     filePath: baseContext.filePath,
+    publishedImageName: baseContext.publishedImageName,
   });
 
   // Seed the trail before the header renders: an item's label comes from the item,
@@ -1618,7 +2081,7 @@ async function renderCollectionItemPage(
   if (!sharedGlobals.breadcrumbs) {
     if (!sharedGlobals.pagesByUuid) sharedGlobals.pagesByUuid = await loadPagesByUuid(deps);
     if (!sharedGlobals.listingPages) {
-      sharedGlobals.listingPages = await loadListingIndex(deps, sharedGlobals.pagesByUuid);
+      sharedGlobals.listingPages = await ensureListingPages(deps, sharedGlobals, sharedGlobals.pagesByUuid);
     }
     const titleField = (schema.settings || []).find((setting) => setting.usedAsTitle);
     const itemLanguage = resolveLanguage(resolvedItem.language, itemDefaultLanguage);
@@ -1668,10 +2131,11 @@ async function renderCollectionItemPage(
   if (footerData) {
     footerContent = await renderWidget(deps, "footer", footerData, rawThemeSettings, renderMode, sharedGlobals, null);
   }
+  const sharedAreas = await renderSharedAreas(deps, areasData, rawThemeSettings, renderMode, sharedGlobals);
 
   // Render the collection type's template.liquid against the item context.
   const themeSnippetsDir = path.join(deps.projectDir, "snippets");
-  const engine = getOrCreateEngine(deps.projectDir, themeSnippetsDir, deps.coreSnippetsDir);
+  const engine = getOrCreateEngine(deps.projectDir, deps.projectId, themeSnippetsDir, deps.coreSnippetsDir);
   const itemRenderContext = {
     ...baseContext,
     item: resolvedItem,
@@ -1679,9 +2143,17 @@ async function renderCollectionItemPage(
     page: itemPageData,
     project: projectContextFor(projectData, sharedGlobals),
   };
-  const mainContentHtml = await engine.parseAndRender(template, itemRenderContext, {
-    globals: itemRenderContext.globals,
-  });
+  let mainContentHtml;
+  try {
+    mainContentHtml = await engine.parseAndRender(template, itemRenderContext, {
+      globals: itemRenderContext.globals,
+    });
+  } catch (error) {
+    // A site build records it like a failed widget; anyone else gets the throw as before.
+    if (!Array.isArray(sharedGlobals?.renderErrors)) throw error;
+    recordRenderError(sharedGlobals, { kind: "item", type: schema.type, message: error.message });
+    mainContentHtml = "";
+  }
 
   // Item-specific body class so a `.page-{slug}` index rule never leaks here.
   const html = await renderPageLayout(
@@ -1690,6 +2162,7 @@ async function renderCollectionItemPage(
       headerContent,
       mainContent: mainContentHtml,
       footerContent,
+      sharedAreas,
       bodyClass: `collection-${schema.type} item-${resolvedItem.slug}`,
     },
     itemPageData,
@@ -1774,8 +2247,11 @@ async function widgetSupportsTransparentHeader(deps, widgetType) {
 export {
   renderWidget,
   renderPageLayout,
+  renderSharedAreas,
   renderCollectionItemPage,
   renderEnqueuedAssetTags,
   widgetSupportsTransparentHeader,
   planPagination,
+  createRenderResources,
+  attachRenderResources,
 };

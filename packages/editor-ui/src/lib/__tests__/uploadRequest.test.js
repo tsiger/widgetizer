@@ -31,6 +31,10 @@ class MockXMLHttpRequest {
     this.headers[key] = value;
   }
 
+  getResponseHeader(name) {
+    return this.responseHeaders?.[name.toLowerCase()] ?? null;
+  }
+
   send(body) {
     this.body = body;
   }
@@ -52,6 +56,7 @@ describe("uploadFormData", () => {
   afterEach(() => {
     vi.clearAllMocks();
     delete globalThis.XMLHttpRequest;
+    vi.unstubAllGlobals();
   });
 
   it("uploads form data, reports progress, and resolves parsed JSON", async () => {
@@ -78,6 +83,29 @@ describe("uploadFormData", () => {
     expect(xhr.headers["X-Project-Id"]).toBe("project-123");
     expect(xhr.body).toBe(formData);
     expect(onProgress).toHaveBeenCalledWith(25);
+  });
+
+  it("adds the registered hook headers and reports the response to the hook", async () => {
+    const { setRequestHooks } = await import("../requestHooks");
+    const { uploadFormData } = await import("../uploadRequest");
+    const observeResponse = vi.fn();
+    setRequestHooks({ requestHeaders: async () => ({ "X-Shell": "a" }), observeResponse });
+
+    const promise = uploadFormData("/api/media", {});
+    const xhr = xhrInstances[0];
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(xhr.headers["X-Shell"]).toBe("a");
+    expect(xhr.headers["X-Project-Id"]).toBe("project-123");
+    xhr.status = 409;
+    xhr.responseHeaders = { "x-shell-state": "b" };
+    xhr.responseText = "{}";
+    xhr.onload();
+    await expect(promise).rejects.toMatchObject({ status: 409 });
+
+    expect(observeResponse).toHaveBeenCalledTimes(1);
+    const seen = observeResponse.mock.calls[0][0];
+    expect(seen).toMatchObject({ status: 409, method: "POST", path: "/api/media" });
+    expect(seen.getHeader("X-Shell-State")).toBe("b");
   });
 
   it("rejects with a normalized error from a JSON message payload", async () => {
@@ -173,6 +201,47 @@ describe("uploadFormData", () => {
     xhr.status = 200;
     // Simulate a followed redirect: the final URL differs from the requested one.
     xhr.responseURL = "http://api.test/login";
+    xhr.responseText = JSON.stringify({ ok: true });
+    xhr.onload();
+    await promise;
+
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("notifies when the API base is relative and the browser reports the absolute response URL", async () => {
+    const { API_URL } = await import("../config");
+    API_URL.mockImplementation((path) => path);
+    vi.stubGlobal("location", { href: "http://localhost:3000/editor" });
+    const { uploadFormData } = await import("../uploadRequest");
+    const { subscribeMutationSuccess } = await import("../mutationEvents");
+    const handler = vi.fn();
+    subscribeMutationSuccess(handler);
+
+    const promise = uploadFormData("/api/projects/p1/media", {});
+    const xhr = xhrInstances[0];
+    xhr.status = 201;
+    // Real XHR always reports an absolute responseURL, even for a relative request.
+    xhr.responseURL = new URL("/api/projects/p1/media", "http://localhost:3000/").href;
+    xhr.responseText = JSON.stringify({ ok: true });
+    xhr.onload();
+    await promise;
+
+    expect(handler).toHaveBeenCalledWith({ method: "POST", path: "/api/projects/p1/media" });
+  });
+
+  it("does not notify when the API base is relative and the request was redirected elsewhere", async () => {
+    const { API_URL } = await import("../config");
+    API_URL.mockImplementation((path) => path);
+    vi.stubGlobal("location", { href: "http://localhost:3000/editor" });
+    const { uploadFormData } = await import("../uploadRequest");
+    const { subscribeMutationSuccess } = await import("../mutationEvents");
+    const handler = vi.fn();
+    subscribeMutationSuccess(handler);
+
+    const promise = uploadFormData("/api/projects/p1/media", {});
+    const xhr = xhrInstances[0];
+    xhr.status = 200;
+    xhr.responseURL = new URL("/login", "http://localhost:3000/").href;
     xhr.responseText = JSON.stringify({ ok: true });
     xhr.onload();
     await promise;

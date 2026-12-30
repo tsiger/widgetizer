@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useOutletContext } from "react-router-dom";
 
 import usePageStore from "@widgetizer/editor-ui/stores/pageStore";
@@ -16,7 +16,8 @@ import { buildPreviewUrl } from "@widgetizer/editor-ui/lib/previewBase";
  *
  * Unlike the editor, this is a *one-shot* render — there is no live editing in a
  * standalone preview window, so it does not mount PreviewPanel's diff/morph
- * machinery; it just resolves the saved page to a render token once.
+ * machinery; it just resolves the saved page to a render token once. A theme update
+ * applied in another tab makes it render again, with the page on show until then.
  */
 export default function PagePreview() {
   const { pageId, pageNumber, lang } = useParams();
@@ -26,6 +27,7 @@ export default function PagePreview() {
   const loading = usePageStore((state) => state.loading);
   const error = usePageStore((state) => state.error);
   const page = usePageStore((state) => state.page);
+  const themeRevision = usePageStore((state) => state.themeRevision);
   // The slug this route resolved to, kept with the route it belongs to. While
   // the current route is still being resolved it is null, so a render for the
   // previous route cannot be reported under this one.
@@ -64,38 +66,47 @@ export default function PagePreview() {
     };
   }, [pageId, lang, activeProjectId, loadPage]);
 
+  // The page and page number on show: rendering the same one again must not take it away.
+  const shown = useRef(null);
   useEffect(() => {
     // Hold the layout at its loader until the project is seeded and the page
     // store has finished loading.
     if (!activeProjectId || loading || !resolvedSlug) {
+      shown.current = null;
       setPreview({ src: null, loading: true, notFound: false });
       return undefined;
     }
     if (error || !page) {
+      shown.current = null;
       setPreview({ src: null, loading: false, notFound: true });
       return undefined;
     }
 
+    const showing = `${routeKey}/${pageNumber ?? ""}`;
     let cancelled = false;
     (async () => {
       try {
-        const { globalWidgets } = usePageStore.getState();
+        // The areas go with the page as the store holds them: a load can repair ids
+        // in both, and the server renders its stored copy of any area not sent.
+        const { globalWidgets, sharedAreas } = usePageStore.getState();
         const themeSettings = useThemeStore.getState().settings;
         const { token } = await fetchPreviewToken(
-          { ...page, globalWidgets },
+          { ...page, globalWidgets, sharedAreas },
           themeSettings,
           "standalone",
           Number(pageNumber) || 1,
         );
-        if (!cancelled) setPreview({ src: buildPreviewUrl(token), loading: false, notFound: false });
+        if (cancelled) return;
+        shown.current = showing;
+        setPreview({ src: buildPreviewUrl(token), loading: false, notFound: false });
       } catch {
-        if (!cancelled) setPreview({ src: null, loading: false, notFound: true });
+        if (!cancelled && shown.current !== showing) setPreview({ src: null, loading: false, notFound: true });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeProjectId, loading, error, page, pageNumber, resolvedSlug, setPreview]);
+  }, [activeProjectId, loading, error, page, pageNumber, resolvedSlug, routeKey, themeRevision, setPreview]);
 
   return null;
 }

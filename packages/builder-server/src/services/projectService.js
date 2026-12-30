@@ -1,6 +1,8 @@
 import fs from "fs-extra";
+import { forgetProjectRenderCaches } from "@widgetizer/render-engine";
 import { getProjectDir } from "../config.js";
 import * as projectRepo from "../db/repositories/projectRepository.js";
+import { noteSiteChange } from "./writeGate.js";
 import { withContentWriteLock } from "./contentCoordination.js";
 
 /**
@@ -53,7 +55,10 @@ export async function deleteProjectById(projectId) {
       // The project is already gone from the database, so a folder that cannot be
       // removed (a file locked by another program, on Windows) does not undo the
       // deletion; the caller reports what was left behind instead of a failure.
+      // Its render caches go whether or not the folder does: another project may be given its name.
       const projectDir = getProjectDir(projectFolderName);
+      forgetProjectRenderCaches(projectDir);
+      await noteSiteChange(projectId, "deleted");
       try {
         await fs.remove(projectDir);
       } catch (removeError) {

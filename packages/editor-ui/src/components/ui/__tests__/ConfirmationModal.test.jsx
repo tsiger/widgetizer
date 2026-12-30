@@ -100,6 +100,42 @@ describe("ConfirmationModal keyboard", () => {
   });
 });
 
+describe("ConfirmationModal and the Mac app menu", () => {
+  const press = (init) => {
+    const ev = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    document.body.dispatchEvent(ev);
+    return ev;
+  };
+
+  it("leaves Cmd+Q, Cmd+W, Cmd+H and Cmd+M to the menu, and keeps them from the page behind", () => {
+    const seen = [];
+    const listener = (e) => seen.push(e.key);
+    window.addEventListener("keydown", listener);
+    render(<ConfirmationModal isOpen onClose={() => {}} onConfirm={() => {}} />);
+
+    for (const key of ["q", "w", "h", "m"]) {
+      expect(press({ key, code: `Key${key.toUpperCase()}`, metaKey: true }).defaultPrevented).toBe(false);
+    }
+    // Caps Lock on: the same shortcut, with the letter in upper case.
+    expect(press({ key: "Q", code: "KeyQ", metaKey: true }).defaultPrevented).toBe(false);
+    expect(seen).toEqual([]);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    window.removeEventListener("keydown", listener);
+  });
+
+  it("still swallows other Cmd shortcuts, and these letters with another modifier or none", () => {
+    render(<ConfirmationModal isOpen onClose={() => {}} onConfirm={() => {}} />);
+    expect(press({ key: "s", code: "KeyS", metaKey: true }).defaultPrevented).toBe(true);
+    expect(press({ key: "q", code: "KeyQ", ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(press({ key: "h", code: "KeyH", metaKey: true, altKey: true }).defaultPrevented).toBe(true);
+    expect(press({ key: "Q", code: "KeyQ", metaKey: true, shiftKey: true }).defaultPrevented).toBe(true);
+    expect(press({ key: "w", code: "KeyW", metaKey: true, ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(press({ key: "q", code: "KeyQ" }).defaultPrevented).toBe(true);
+    // The physical key doesn't count: AZERTY's comma sits on M.
+    expect(press({ key: ",", code: "KeyM", metaKey: true }).defaultPrevented).toBe(true);
+  });
+});
+
 describe("ConfirmationModal stacking", () => {
   it("keys go to the topmost of two open dialogs, then to the survivor", async () => {
     const user = userEvent.setup();

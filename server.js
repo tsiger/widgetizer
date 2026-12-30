@@ -5,5 +5,7 @@
 import "@widgetizer/builder-server/env";
 import { startOssServer } from "./app/server-common.js";
 
-// Web mode defaults to port 3001; PORT=0 still yields an ephemeral port.
-await startOssServer({ defaultPort: 3001 });
+// Web mode defaults to port 3001; PORT=0 still yields an ephemeral port. AI
+// assistants connect to the desktop app only; `npm run electron:dev`, whose app
+// uses this server, turns them on here.
+await startOssServer({ defaultPort: 3001, assistant: process.env.WIDGETIZER_ASSISTANT === "1" });

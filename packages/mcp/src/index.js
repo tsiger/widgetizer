@@ -1,5 +1,4 @@
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CLIENT_INFO_META_KEY, Server } from "@modelcontextprotocol/server";
 import { BridgeClient, BridgeError } from "./bridgeClient.js";
 
 export { resolveDataRoot, defaultDataRoot } from "./discovery.js";
@@ -46,12 +45,13 @@ function toToolResult(outcome) {
  */
 export async function createRelay({ dataRoot, version }) {
   let server;
+  let client;
   let catalog = null;
 
   const bridge = new BridgeClient({
     dataRoot,
     relayVersion: version,
-    client: () => server?.getClientVersion(),
+    client: () => client,
     onInstanceChange: () => {
       catalog = null;
       server?.sendToolListChanged().catch(() => {});
@@ -79,11 +79,21 @@ export async function createRelay({ dataRoot, version }) {
     { capabilities: { tools: { listChanged: true } }, instructions },
   );
 
-  server.oninitialized = () => {
-    bridge.updateClient();
-  };
+  async function reportClient(info) {
+    if (!info || (info.name === client?.name && info.version === client?.version)) return;
+    client = { name: info.name, version: info.version };
+    await bridge.updateClient();
+  }
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.oninitialized = () => reportClient(server.getClientVersion());
+  for (const method of ["server/discover", "ping", "tools/list", "tools/call"]) {
+    server.use(method, async (request, ctx, next) => {
+      await reportClient(ctx.mcpReq.envelope?.[CLIENT_INFO_META_KEY]);
+      return next(request, ctx);
+    });
+  }
+
+  server.setRequestHandler("tools/list", async () => {
     try {
       const { tools } = await loadCatalog();
       return { tools: [...tools, CONNECT_TOOL] };
@@ -92,15 +102,13 @@ export async function createRelay({ dataRoot, version }) {
     }
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler("tools/call", async (request) => {
     const { name, arguments: args } = request.params;
     if (name === CONNECT_TOOL.name) {
       const hadTools = Boolean(catalog);
       try {
-        bridge.session = null;
-        await bridge.connect();
-        catalog = null;
-        await loadCatalog();
+        await bridge.probeSession();
+        catalog = await bridge.catalog();
         if (!hadTools) server.sendToolListChanged().catch(() => {});
         return textResult(`Connected to Widgetizer ${bridge.app?.version ?? ""}.`.trim());
       } catch (error) {

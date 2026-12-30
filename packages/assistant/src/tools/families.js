@@ -1,3 +1,6 @@
+import { hrefFragment } from "@widgetizer/core/internalHref";
+import { isNotFoundSlug } from "@widgetizer/core/contentAddress";
+import { themeValueProblems } from "@widgetizer/core/settingValues";
 import { findThemeSetting } from "@widgetizer/core/themeSettingChanges";
 import { normalizeSiteIdentity } from "@widgetizer/core/siteIdentity";
 import { APPROVAL_ID, languageArg, nameArg } from "./shared.js";
@@ -66,22 +69,65 @@ function mergeIdentity(current, patch) {
 const languageQuery = (lang) => ({ language: lang.language });
 const pageLabel = (slug, lang) => `the page "${slug}" (${lang.language})`;
 
-function flattenMenu(items, out = []) {
+function menuLabels(items, out = []) {
   for (const item of Array.isArray(items) ? items : []) {
-    out.push(`${item?.label ?? ""}|${item?.link ?? ""}`);
-    flattenMenu(item?.items, out);
+    out.push(item?.label ?? "");
+    menuLabels(item?.items, out);
   }
   return out;
+}
+
+function flatMenu(items, out = []) {
+  for (const item of Array.isArray(items) ? items : []) {
+    out.push({
+      id: item?.id ?? null,
+      uuid: item?.collectionItemUuid ?? item?.pageUuid ?? null,
+      link: item?.link && item.link !== "#" ? item.link : null,
+      label: item?.label ?? "",
+    });
+    flatMenu(item?.items, out);
+  }
+  return out;
+}
+
+const menuPlaces = (items) => flatMenu(items).map((item, index) => JSON.stringify({ index, ...item }));
+
+// Theme menus carry no item ids, so an item is also known by where it points or what it says:
+// moving, translating or relinking one keeps it, and changing both replaces it.
+const SAME_MENU_ITEM = [
+  (a, b) => a.id != null && a.id === b.id,
+  (a, b) => a.label === b.label && pointsAlike(a, b),
+  (a, b) => pointsAlike(a, b),
+  (a, b) => a.label !== "" && a.label === b.label,
+];
+// A one-page site's items all share the page, so the section they point to counts too.
+const pointsAlike = (a, b) =>
+  (a.uuid != null && a.uuid === b.uuid && hrefFragment(a.link) === hrefFragment(b.link)) || (a.link != null && a.link === b.link);
+
+/** Which of a menu's original places the new items still hold; each new item stands for one of them. */
+function keptMenuPlaces(places, items) {
+  const left = flatMenu(items);
+  const kept = new Set();
+  for (const same of SAME_MENU_ITEM) {
+    for (const place of places) {
+      if (kept.has(place)) continue;
+      const found = left.findIndex((item) => same(JSON.parse(place), item));
+      if (found === -1) continue;
+      left.splice(found, 1);
+      kept.add(place);
+    }
+  }
+  return [...kept];
 }
 
 async function resolveMenuItems(items, context) {
   const out = [];
   for (const item of items) {
-    const { page, item: target, items: children, ...rest } = item;
-    const entry = { label: String(rest.label ?? ""), link: rest.link ?? "", items: [] };
+    const { page, item: target, fragment, items: children, ...rest } = item;
+    const entry = { ...(typeof rest.id === "string" ? { id: rest.id } : {}), label: String(rest.label ?? ""), link: rest.link ?? "", items: [] };
     if (page || target) {
       const [{ settings }] = await resolveReferences(
-        [{ op: "values", settings: { link: { text: entry.label, page, item: target } } }],
+        [{ op: "values", settings: { link: { text: entry.label, page, item: target, fragment } } }],
         context,
       );
       entry.link = settings.link.href;
@@ -103,7 +149,7 @@ const MENU_ITEMS = {
   type: "array",
   maxItems: 200,
   description:
-    "The menu's items in order, each { label, link } or { label, page: slug } or { label, item: { type, slug } }, with optional items: [...] for a submenu. Items kept from read_menus may keep their pageUuid.",
+    "The menu's items in order, each { label, link } or { label, page: slug } or { label, item: { type, slug } }, with optional items: [...] for a submenu, and optional fragment: a section's id on that page. Send items from read_menus back as they are to keep them.",
   items: { type: "object" },
 };
 
@@ -151,7 +197,7 @@ export const updatePageTool = {
   name: "update_page",
   title: "Update page details",
   description:
-    "Renames a page or changes its address (slug) or its SEO title and description, in a running job. Only what you pass changes.",
+    "Changes a page's name (its title in browser tabs and search results), its address (slug), or how it appears in search and when shared, in a running job. Only what you pass changes.",
   inputSchema: schemaFor(
     {
       page: nameArg("The page's slug."),
@@ -162,8 +208,8 @@ export const updatePageTool = {
         type: "object",
         properties: {
           description: { type: "string", maxLength: 500 },
-          og_title: { type: "string", maxLength: 200 },
-          og_image: { type: "object", description: "{ media: id } from list_media." },
+          og_title: { type: "string", maxLength: 200, description: "The title when shared; empty uses the page's name." },
+          og_image: { description: "{ media: id } from list_media, or null for no image." },
           robots: { type: "string", enum: ["index,follow", "noindex,follow", "index,nofollow", "noindex,nofollow"] },
         },
         additionalProperties: false,
@@ -183,8 +229,18 @@ export const updatePageTool = {
       build: async () => {
         const current = await ctx.reader.readPage(scope, ctx.args.page, lang);
         if (!current) throw toolError("PAGE_NOT_FOUND", `There's no page "${ctx.args.page}" in ${lang.language}.`);
+        const notFoundPage = isNotFoundSlug(current.slug ?? ctx.args.page);
+        if (notFoundPage && (ctx.args.seo || (ctx.args.slug && !isNotFoundSlug(ctx.args.slug)))) {
+          throw toolError(
+            "INVALID_EDIT",
+            "This is the page visitors get for a missing address: its address stays 404 and search engines skip it. You can change its name and its sections.",
+          );
+        }
         let seo = ctx.args.seo;
-        if (seo?.og_image) {
+        if (seo && "og_image" in seo && !isPlain(seo.og_image)) {
+          if (seo.og_image) throw toolError("INVALID_EDIT", "og_image must be { media: id } from list_media, or null for no image.");
+          seo = { ...seo, og_image: "" };
+        } else if (seo?.og_image) {
           const [{ settings }] = await resolveReferences([{ op: "values", settings: { image: seo.og_image } }], {
             reader: ctx.reader,
             scope,
@@ -331,11 +387,9 @@ export const updateMenuTool = {
               counts: false,
               label,
               unit: "items",
-              before: flattenMenu(current.items),
-              after: flattenMenu(items),
-              summary: `Change ${label} to: ${flattenMenu(items)
-                .map((entry) => entry.split("|")[0])
-                .join(", ")}`,
+              before: menuPlaces(current.items),
+              after: (original) => keptMenuPlaces(original, items),
+              summary: `Change ${label} to: ${menuLabels(items).join(", ")}`,
               changes: { updated: ["items"] },
             },
           ],
@@ -408,7 +462,7 @@ export const updateLookTool = {
   name: "update_look",
   title: "Change the site's look",
   description:
-    "Changes theme settings (colours, fonts, style options) in a running job. Use the ids read_look shows; values must fit each setting.",
+    "Changes theme settings (colours, fonts, style options) in a running job. Use the ids read_look shows; values must fit each setting (a colour is #rrggbb). A null value puts a setting back to its default.",
   inputSchema: schemaFor(
     {
       changes: {
@@ -422,7 +476,7 @@ export const updateLookTool = {
             group: { type: "string", maxLength: 100 },
             value: {},
           },
-          required: ["id"],
+          required: ["id", "value"],
           additionalProperties: false,
         },
       },
@@ -435,7 +489,7 @@ export const updateLookTool = {
     const { scope, project } = await ctx.openSite();
     const lang = ctx.language();
     let changes = [];
-    const { receipt } = await routeEdit(ctx, {
+    const { data, receipt } = await routeEdit(ctx, {
       languages: [],
       build: async () => {
         const theme = await ctx.reader.readThemeJson(scope);
@@ -450,13 +504,19 @@ export const updateLookTool = {
                 : `The theme has no setting "${change.id}".`,
             );
           }
+          const base = { group: found.group, id: change.id, baseValue: found.item.value };
+          if (change.value === null) {
+            changes.push(base);
+            continue;
+          }
           const checked = await checkedValues({ [change.id]: change.value }, new Map([[change.id, found.item]]), {
             reader: ctx.reader,
             scope,
             lang,
             where: "The look",
+            problemsOf: themeValueProblems,
           });
-          changes.push({ group: found.group, id: change.id, baseValue: found.item.value, value: checked[change.id] });
+          changes.push({ ...base, value: checked[change.id] });
         }
         return {
           entries: [
@@ -473,7 +533,14 @@ export const updateLookTool = {
         };
       },
     });
-    return { data: { changed: changes.map((change) => change.id), changedSoFar: receipt } };
+    const refused = (data?.warnings ?? []).filter((warning) => warning.id).map((warning) => warning.id);
+    return {
+      data: {
+        changed: changes.map((change) => change.id).filter((id) => !refused.includes(id)),
+        ...(refused.length ? { notSaved: refused, note: "Widgetizer didn't take these values; read_look shows what they are now." } : {}),
+        changedSoFar: receipt,
+      },
+    };
   },
 };
 
@@ -750,7 +817,7 @@ export const updateMediaDetailsTool = {
   annotations: WRITE,
   recordsOutcome: true,
   async run(ctx) {
-    const { scope, project } = await ctx.openSite();
+    const { scope } = await ctx.openSite();
     const lang = ctx.language(ctx.args.language);
     const isDefault = lang.language === lang.defaultLanguage;
     const given = Object.fromEntries(
@@ -782,7 +849,7 @@ export const updateMediaDetailsTool = {
           request: (call) =>
             call({
               method: "PUT",
-              path: `/api/media/projects/${encodeURIComponent(project.id)}/media/${encodeURIComponent(file.id)}/metadata`,
+              path: `/api/media/${encodeURIComponent(file.id)}/metadata`,
               query: languageQuery(lang),
               body,
             }),
@@ -797,7 +864,7 @@ export const addLanguageTool = {
   name: "add_language",
   title: "Add a language",
   description:
-    "Adds a language to the site in a running job that declared it in start_job's addLanguages. It creates that language's starting menus and header/footer; translate pages with translate_page.",
+    "Adds a language to the site in a running job that declared it in start_job's addLanguages. It creates that language's starting menus, header/footer and shared areas; translate pages with translate_page.",
   inputSchema: schemaFor({ code: { type: "string", pattern: "^[a-z]{2}(-[a-z0-9]{2,8})?$" } }, ["code"]),
   annotations: WRITE,
   recordsOutcome: true,
@@ -867,6 +934,9 @@ export const translatePageTool = {
     await ctx.openSite();
     const lang = ctx.language(ctx.args.language);
     const target = ctx.language(ctx.args.to);
+    if (ctx.args.slug && isNotFoundSlug(ctx.args.slug) !== isNotFoundSlug(ctx.args.page)) {
+      throw toolError("INVALID_EDIT", "The page for missing addresses has the slug 404 in every language, and no other page can have it. Leave slug out.");
+    }
     const label = `the ${target.language} version of ${pageLabel(ctx.args.page, lang)}`;
     const { data, receipt } = await routeEdit(ctx, {
       languages: [target.language],

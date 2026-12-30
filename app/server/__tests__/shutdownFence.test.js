@@ -17,7 +17,7 @@ afterAll(() => {
 
 describe("shutdown and the data folder lock", () => {
   it("keeps the folder owned after shutdown, since a handler can still be running", async () => {
-    const { shutdown, releaseDataFolder } = await startOssServer({ defaultPort: 0 });
+    const { shutdown, releaseDataFolder } = await startOssServer({ defaultPort: 0, assistant: true });
     await shutdown();
     await expect(acquireOwnerFence(dataRoot, { deadlineMs: 200 })).rejects.toMatchObject({ code: "ALREADY_RUNNING" });
     releaseDataFolder();

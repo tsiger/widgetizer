@@ -1,16 +1,19 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, utilityProcess } from "electron";
-import crypto from "crypto";
+import crypto from "node:crypto";
 import pkg from "electron-updater";
 const { autoUpdater } = pkg;
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { isSafePreviewPath } from "./previewPath.js";
 import { createServerRpc } from "./serverRpc.js";
 import { createEnableGate, isTrustedSender } from "./assistantPrompt.js";
 import { promptHtml, actionFromUrl, serverCallFor } from "./assistantPromptWindow.js";
+import { openLogFile } from "./logFile.js";
 import { windowOpenTarget } from "./windowOpenPolicy.js";
 import { claudeDesktopInstalled, createExtensionGate, relayDirFor } from "./assistantExtension.js";
+import { viewerOriginsFromEnv } from "./viewerOrigins.js";
+import { createCloseGuard } from "./closeGuard.js";
 
 // Constants
 const DEFAULT_PORT = "3001";
@@ -23,6 +26,22 @@ const EDITOR_SECRET = crypto.randomBytes(32).toString("base64url");
 // State
 let mainWindow = null;
 let previewWindow = null;
+
+// Asks before the main window closes, or the app quits, with unsaved edits.
+const closeGuard = createCloseGuard({
+  askPage: () => {
+    if (!mainWindow) return;
+    // The dialog is in the window: a minimized or hidden one would leave a quit
+    // that seems to do nothing.
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send("close-requested");
+  },
+  closeWindow: () => mainWindow?.close(),
+  quitApp: () => app.quit(),
+  log: (message) => log(message),
+});
 let serverProcess = null;
 let serverRpc = null;
 let logFile = null;
@@ -41,6 +60,11 @@ let logsDir = null;
 // the "server-ready" IPC message. When the internal server is disabled, falls
 // back to the env/default port so the renderer can still target an external API.
 let serverPort = null;
+
+// Origins of the export viewer, which serves exports on its own port. The
+// content window may load them. Set from "server-ready", or from the env when
+// the internal server is disabled.
+let viewerOrigins = [];
 
 // Determine if we're in development mode
 function getIsDev() {
@@ -100,13 +124,7 @@ function initPaths() {
 function log(message) {
   const line = `[${new Date().toISOString()}] ${message}`;
   console.log(line);
-  if (logFile) {
-    try {
-      logFile.write(line + "\n");
-    } catch (err) {
-      console.error("Failed to write to log file:", err);
-    }
-  }
+  logFile?.write(line + "\n");
 }
 
 function getUpdaterOverrideUrl() {
@@ -143,7 +161,7 @@ function initLogging() {
   try {
     const logsPath = path.join(app.getPath("userData"), "logs");
     fs.mkdirSync(logsPath, { recursive: true });
-    logFile = fs.createWriteStream(path.join(logsPath, "widgetizer.log"), { flags: "a" });
+    logFile = openLogFile(path.join(logsPath, "widgetizer.log"));
     log("=".repeat(60));
     log(`Widgetizer starting at ${new Date().toISOString()}`);
     log(`Electron version: ${process.versions.electron}`);
@@ -238,6 +256,9 @@ function startServer() {
     serverProcess.on("message", (msg) => {
       if (msg && msg.type === "server-ready" && typeof msg.port === "number") {
         serverPort = String(msg.port);
+        if (Array.isArray(msg.viewerOrigins) && msg.viewerOrigins.every((o) => typeof o === "string")) {
+          viewerOrigins = msg.viewerOrigins;
+        }
         log(`Server reported ready on port ${serverPort}`);
         serverReadyDeferred?.resolve();
       }
@@ -416,8 +437,11 @@ function createWindow() {
 
   applyWindowOpenPolicy(mainWindow);
 
+  mainWindow.on("close", () => closeGuard.onClose());
+
   mainWindow.on("closed", () => {
     log("Main window closed");
+    closeGuard.onClosed();
     mainWindow = null;
   });
 
@@ -432,9 +456,26 @@ function createWindow() {
     log(`Page failed to load: ${errorDescription} (${errorCode}) - URL: ${validatedURL}`);
   });
 
-  // Handle unresponsive renderer — offer to wait or force-reload
-  mainWindow.on("unresponsive", () => {
+  // Handle unresponsive renderer — offer to wait or force-reload. Electron also
+  // reports a window as unresponsive a few seconds after a close the page kept
+  // open to ask about unsaved edits; a page that still runs code is not hung,
+  // and offering "Reload" there would throw the edits away.
+  mainWindow.on("unresponsive", async () => {
     log("Window became unresponsive");
+    const window = mainWindow;
+    const answers = await Promise.race([
+      window.webContents.executeJavaScript("true").then(
+        () => true,
+        () => false,
+      ),
+      new Promise((resolve) => setTimeout(() => resolve(false), 1000)),
+    ]);
+    if (answers) {
+      log("The page still answers — not offering to reload");
+      return;
+    }
+    if (!mainWindow || mainWindow !== window || window.isDestroyed()) return;
+    log("Offering to reload the unresponsive window");
     dialog
       .showMessageBox(mainWindow, {
         type: "warning",
@@ -459,6 +500,7 @@ function createWindow() {
   // Handle renderer process crash — reload or show error page
   mainWindow.webContents.on("render-process-gone", (event, details) => {
     log(`Renderer process gone: reason=${details.reason}, exitCode=${details.exitCode}`);
+    closeGuard.onPageGone();
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (details.reason === "clean-exit") return;
       showError(
@@ -470,16 +512,12 @@ function createWindow() {
     }
   });
 
-  // Don't let a stuck beforeunload handler prevent window close. Electron shows no
-  // leave-page prompt of its own, and this can't distinguish a hung page from the
-  // navigation guards' legitimate "unsaved changes" objection — so on desktop the
-  // window closes without asking and unsaved edits are discarded. The in-app
-  // guards only cover navigation inside the app. Whether the desktop app
-  // should warn on close instead is an open product question.
-  mainWindow.webContents.on("will-prevent-unload", (event) => {
-    log("Renderer attempted to prevent unload — allowing close");
-    event.preventDefault();
-  });
+  // The navigation guards object to unloading with unsaved edits. On a close or
+  // quit the page asks in the app's dialog; see closeGuard.js.
+  mainWindow.webContents.on("will-prevent-unload", (event) => closeGuard.onWillPreventUnload(event));
+  // A new document (a reload) has no dialog open; route changes inside the app
+  // are in-page navigations and do not count.
+  mainWindow.webContents.on("did-navigate", () => closeGuard.onPageGone());
 
   return mainWindow;
 }
@@ -579,7 +617,7 @@ function showAssistantPrompt(prompt) {
     });
     // Closing a question is Cancel; the keep-or-undo choice stays until it is answered.
     promptWindow.on("close", (event) => {
-      if (closingPrompt || isQuitting) return;
+      if (closingPrompt || quitRequested || isQuitting) return;
       if (shownPrompt?.kind === "decision") {
         event.preventDefault();
         return;
@@ -1013,7 +1051,9 @@ function createAppMenu() {
 }
 
 function contentOrigins() {
-  return serverPort ? [`http://127.0.0.1:${serverPort}`, `http://localhost:${serverPort}`] : [];
+  return serverPort
+    ? [`http://127.0.0.1:${serverPort}`, `http://localhost:${serverPort}`, ...viewerOrigins]
+    : [];
 }
 
 // Pages shown in the app (the preview, an exported site, a theme's script) can call
@@ -1069,10 +1109,37 @@ function setupIpcHandlers() {
   });
   ipcMain.on("assistant:drag-extension", (event) => dragAssistantExtension(event));
 
+  // Only the main window's page answers a close request.
+  const fromMainWindow = (event) => mainWindow && event.sender === mainWindow.webContents;
+  ipcMain.on("close-request-asking", (event) => {
+    if (fromMainWindow(event)) closeGuard.onAsking();
+  });
+  ipcMain.on("close-request-answer", (event, discard) => {
+    if (!fromMainWindow(event)) return;
+    closeGuard.onAnswer(discard === true);
+    if (discard === true) return;
+    // The quit was called off; it had closed the assistant's question with it.
+    quitRequested = false;
+    if (shownPrompt) showAssistantPrompt(shownPrompt);
+  });
+
   ipcMain.on("open-preview-window", (_event, previewPath) => {
     openPreviewWindow(previewPath).catch((err) => {
       log(`Failed to open preview window: ${err.message}`);
     });
+  });
+}
+
+// The server was stopped for an install that then failed: start it again, or the open app has nothing behind it.
+function resumeAfterFailedInstall() {
+  installingUpdate = false;
+  isQuitting = false;
+  stopServer().then(() => {
+    serverStopping = null;
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    showLoadingScreen();
+    startServer();
+    loadContent();
   });
 }
 
@@ -1135,13 +1202,21 @@ function setupAutoUpdater() {
 
   autoUpdater.on("error", (err) => {
     log(`Update error: ${err.message}`);
+    // A restart that failed leaves the app open: later closes must ask again.
+    closeGuard.revokeAllowClose();
+    if (installingUpdate) resumeAfterFailedInstall();
   });
 
   ipcMain.on("download-update", () => {
     autoUpdater.downloadUpdate();
   });
 
+  // The page has already asked about unsaved edits (UpdateBanner), and the
+  // installer may close the app whatever the page answers now. The server goes
+  // first: it takes the assistant's access down before its files are replaced.
   ipcMain.on("install-update", async () => {
+    closeGuard.allowClose();
+    installingUpdate = true;
     isQuitting = true;
     await stopServer();
     autoUpdater.quitAndInstall();
@@ -1179,6 +1254,7 @@ app.whenReady().then(async () => {
     // later by the "server-ready" message.
     if (process.env.ELECTRON_DISABLE_INTERNAL_SERVER === "1") {
       serverPort = process.env.PORT || DEFAULT_PORT;
+      viewerOrigins = viewerOriginsFromEnv(process.env);
     }
 
     // Start server (non-blocking)
@@ -1209,8 +1285,16 @@ app.on("activate", () => {
   }
 });
 
-app.on("before-quit", (event) => {
+app.on("before-quit", () => {
   log("App before-quit event");
+  quitRequested = true;
+  closeGuard.onBeforeQuit();
+});
+
+// Not before-quit: a window with unsaved edits can still cancel the quit then,
+// and the app must keep working when the user keeps editing.
+app.on("will-quit", (event) => {
+  log("App will-quit event");
   isQuitting = true;
   if (serverProcess) {
     event.preventDefault();
@@ -1227,6 +1311,8 @@ app.on("window-all-closed", () => {
 
 // Handle uncaught exceptions — avoid blocking dialog during quit
 let isQuitting = false;
+let quitRequested = false;
+let installingUpdate = false;
 
 process.on("uncaughtException", (err) => {
   log(`Uncaught exception: ${err.message}\n${err.stack}`);

@@ -3,6 +3,8 @@ import { Save, ChevronDown, Monitor, Smartphone, Eye, ArrowLeft, Undo2, Redo2, C
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { getAllPages, createPageLanguageVersion } from "../../queries/pageManager";
+import { createLoadOrder } from "../../lib/loadOrder";
+import useOnThemeUpdate from "../../hooks/useOnThemeUpdate";
 import useAutoSave from "../../stores/saveStore";
 import useToastStore from "../../stores/toastStore";
 import usePageStore from "../../stores/pageStore";
@@ -14,6 +16,7 @@ import { useEditorPath } from "../../lib/routeBase.jsx";
 import { openPagePreview } from "../../lib/openSitePreview.js";
 import { SlotOutlet } from "../../extension/PluginProvider.jsx";
 import { isEditorLocked } from "../../lib/editorLock";
+import { saveFailureMessageKey } from "../../utils/saveFailureMessage.js";
 
 export default function EditorTopBar({
   pageName,
@@ -25,9 +28,11 @@ export default function EditorTopBar({
   const { t } = useTranslation();
   const { hasUnsavedChanges, hasUnsavedPageChanges, isSaving, save, stopAutoSave } = useAutoSave();
 
-  // A manual save that the server refused. Nothing was written and the editor still
-  // holds every edit, so the one thing that must not happen is failing silently —
-  // the refusal the user can act on is an image that has left the library.
+  // A manual save that the server refused. The refused part wrote nothing and the
+  // editor still holds its edits (the page may already be saved when the site
+  // settings are the part refused), so the one thing that must not happen is
+  // failing silently — the refusal the user can act on is an image that has left
+  // the library.
   const saveAndReport = useCallback(() => {
     save(false)
       .then((result) => {
@@ -38,11 +43,7 @@ export default function EditorTopBar({
         }
       })
       .catch((err) => {
-        if (err?.code === "MEDIA_REFERENCE_MISSING") {
-          useToastStore.getState().showToast(t("pageEditor.mediaUsage.missing"), "error");
-        } else {
-          useToastStore.getState().showToast(t("pageEditor.toolbar.saveFailed"), "error");
-        }
+        useToastStore.getState().showToast(t(saveFailureMessageKey(err)), "error");
         console.error("Failed to save:", err);
       });
   }, [save, t]);
@@ -100,18 +101,37 @@ export default function EditorTopBar({
     useAutoSave.getState().reconcileModifiedWidgets();
   }, []);
 
+  const [pageLoads] = useState(createLoadOrder);
   useEffect(() => {
     const loadPages = async () => {
+      const isNewest = pageLoads.start();
       try {
-        setAllPages(await getAllPages());
+        const pages = await getAllPages();
+        if (!isNewest()) return;
+        setAllPages(pages);
         setAllPagesState("ready");
       } catch (error) {
+        if (isNewest.superseded()) return;
         console.error("Failed to load pages:", error);
         setAllPagesState("unknown");
       }
     };
     loadPages();
-  }, []);
+  }, [pageLoads]);
+
+  // A theme update can add pages. The list stays as it is if this read fails.
+  useOnThemeUpdate(async () => {
+    const isNewest = pageLoads.start();
+    try {
+      const pages = await getAllPages();
+      if (!isNewest()) return;
+      setAllPages(pages);
+      setAllPagesState("ready");
+    } catch (error) {
+      console.error("Failed to load pages after a theme update:", error);
+      return false;
+    }
+  });
 
   // Cleanup auto-save timer when component unmounts
   useEffect(() => {

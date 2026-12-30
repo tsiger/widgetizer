@@ -169,14 +169,15 @@ function ThemeSection({ theme, onUpdate, onDelete, updatingThemeId }) {
       {/* Presets grid (collapsible) */}
       {hasPresets && isExpanded && presetsLoaded && presets.length > 0 && (
         <div className="rounded-b-lg border-t border-slate-100 bg-slate-50 px-5 py-4">
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
             {presets.map((preset) => (
               <div key={preset.id} className="min-w-0">
-                <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm">
                   <img
                     src={getPresetScreenshotUrl(theme.id, preset.id, preset.hasScreenshot)}
                     alt={`${preset.name} preset`}
-                    className="w-full aspect-square object-cover"
+                    className="w-full aspect-[4/5] object-cover object-top"
+                    loading="lazy"
                   />
                 </div>
                 <p className="mt-2 text-center text-sm font-medium text-slate-800">{preset.name}</p>
@@ -200,15 +201,15 @@ function ThemeSection({ theme, onUpdate, onDelete, updatingThemeId }) {
         </div>
       )}
 
-      {/* No presets — show theme screenshot inline */}
+      {/* No presets: show theme screenshot inline */}
       {!hasPresets && (
         <div className="rounded-b-lg border-t border-slate-100 bg-slate-50 px-5 py-4">
-          <div className="w-48 overflow-hidden rounded-md border border-slate-200">
-            <div className="aspect-video overflow-hidden bg-slate-100">
+          <div className="w-48 overflow-hidden rounded-md border border-slate-200 shadow-sm">
+            <div className="aspect-[4/5] overflow-hidden bg-slate-100">
               <img
                 src={getThemeScreenshotUrl(theme.id)}
                 alt={`${theme.name} preview`}
-                className="h-full w-full object-cover"
+                className="h-full w-full object-cover object-top"
               />
             </div>
           </div>
@@ -222,6 +223,8 @@ export default function Themes() {
   const { t } = useTranslation();
   const [themes, setThemes] = useState([]);
   const [loading, setLoading] = useState(true);
+  // The last load failed, so the list shown is empty or out of date, not what's installed.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState({});
   const [updatingThemeId, setUpdatingThemeId] = useState(null);
@@ -231,21 +234,63 @@ export default function Themes() {
   const { settings } = useAppSettings();
   const maxSizeMB = settings?.export?.maxImportSizeMB || 500;
 
-  const fetchThemes = useCallback(async () => {
-    try {
-      setLoading(true);
-      const themesData = await getAllThemes();
-      setThemes(themesData);
-    } catch (error) {
-      console.error("Error fetching themes:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+  // The list loads read the latest `t` through a ref rather than depend on it,
+  // so a translation change never reloads the list.
+  const tRef = useRef(t);
   useEffect(() => {
-    fetchThemes();
-  }, [fetchThemes]);
+    tRef.current = t;
+  });
+
+  // Reloads can overlap (two theme updates finishing close together); only the
+  // newest one's result is applied, so an older one that settles late, failed
+  // or not, can't overwrite it.
+  const latestLoadRef = useRef(0);
+
+  const fetchThemes = useCallback(
+    async ({ forceRefresh } = {}) => {
+      const load = ++latestLoadRef.current;
+      const isLatest = () => load === latestLoadRef.current;
+      try {
+        setLoading(true);
+        const themesData = await getAllThemes(forceRefresh ? { forceRefresh } : undefined);
+        if (!isLatest()) return;
+        setThemes(themesData);
+        setLoadFailed(false);
+      } catch (error) {
+        if (!isLatest()) return;
+        console.error("Error fetching themes:", error);
+        setLoadFailed(true);
+        showToast(tRef.current("themes.toasts.loadError"), "error");
+      } finally {
+        if (isLatest()) setLoading(false);
+      }
+    },
+    [showToast],
+  );
+
+  // The first load runs here rather than through fetchThemes: the lint rule
+  // react-hooks/set-state-in-effect flags an effect that calls a function of
+  // this component that sets state. It does the same as fetchThemes (loading is
+  // already on when the page opens); change both together.
+  useEffect(() => {
+    const load = ++latestLoadRef.current;
+    const isLatest = () => load === latestLoadRef.current;
+    (async () => {
+      try {
+        const themesData = await getAllThemes(undefined);
+        if (!isLatest()) return;
+        setThemes(themesData);
+        setLoadFailed(false);
+      } catch (error) {
+        if (!isLatest()) return;
+        console.error("Error fetching themes:", error);
+        setLoadFailed(true);
+        showToast(tRef.current("themes.toasts.loadError"), "error");
+      } finally {
+        if (isLatest()) setLoading(false);
+      }
+    })();
+  }, [showToast]);
 
   const handleUploadSuccess = useCallback((newTheme) => {
     if (newTheme.isUpdate) {
@@ -371,9 +416,9 @@ export default function Themes() {
 
   const onThemeReject = useCallback(
     (fileRejections) => {
-      showRejectedFiles(showToast, mapDropzoneRejections(fileRejections));
+      showRejectedFiles(showToast, mapDropzoneRejections(fileRejections, { maxSizeMB }));
     },
-    [showToast],
+    [maxSizeMB, showToast],
   );
 
   if (loading) {
@@ -384,8 +429,30 @@ export default function Themes() {
     );
   }
 
+  const retryButton = (
+    <Button variant="secondary" onClick={() => fetchThemes({ forceRefresh: true })}>
+      {t("themes.retry")}
+    </Button>
+  );
+
+  // Not "No themes available": the themes are installed, only the list didn't
+  // load. Uploading isn't offered until it does.
+  if (loadFailed && themes.length === 0) {
+    return (
+      <PageLayout title={t("themes.title")} description={t("themes.description")}>
+        <EmptyState title={t("themes.loadFailedTitle")} description={t("themes.loadFailedDesc")} action={retryButton} />
+      </PageLayout>
+    );
+  }
+
   return (
     <PageLayout title={t("themes.title")} description={t("themes.description")}>
+      {loadFailed && (
+        <div className="mb-6 flex items-center justify-between gap-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{t("themes.loadFailedStale")}</span>
+          {retryButton}
+        </div>
+      )}
       <div className="mb-6">
         <FileUploader
           onUpload={onThemeDrop}

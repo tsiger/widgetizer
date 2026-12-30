@@ -15,8 +15,8 @@
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 
 // ============================================================================
 // Isolated test environment
@@ -445,6 +445,86 @@ describe("updatePage", () => {
     assert.equal(res._json.data.name, "New Name");
   });
 
+  // The page settings form sends only its own fields. Everything else is the stored
+  // page's, read as the update writes, so content saved after the form opened stays.
+  it("keeps the stored content and other fields when the request doesn't send them", async () => {
+    const page = await createTestPage("Keeps Content");
+    await callController(savePageContent, {
+      params: { id: page.slug },
+      body: {
+        name: page.name,
+        slug: page.slug,
+        widgets: { w1: { type: "text", settings: { text: "Saved since" } } },
+        widgetsOrder: ["w1"],
+        extra: "kept",
+      },
+    });
+
+    const res = await callController(updatePage, {
+      params: { id: page.slug },
+      body: { name: "Renamed", slug: page.slug, seo: { description: "New" } },
+    });
+    assert.equal(res._status, 200);
+
+    const read = await callController(getPage, { params: { id: page.slug } });
+    assert.equal(read._json.name, "Renamed");
+    assert.equal(read._json.seo.description, "New");
+    assert.deepEqual(read._json.widgetsOrder, ["w1"]);
+    assert.equal(read._json.widgets.w1.settings.text, "Saved since");
+    assert.equal(read._json.extra, "kept");
+  });
+
+  // The stored page is read once the update holds the write section, so a content
+  // save that got there first is the one the update builds on.
+  it("builds on a content save that holds the write section when it arrives", async () => {
+    const page = await createTestPage("Queued Behind Save");
+    const pagePath = path.join(getProjectPagesDir(activeProject.folderName), `${page.slug}.json`);
+    let update;
+    await withContentWriteLock(activeProject.id, async () => {
+      update = callController(updatePage, { params: { id: page.slug }, body: { name: "Renamed Later", slug: page.slug } });
+      // Let the update run up to the section it waits for.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const stored = await fs.readJson(pagePath);
+      await fs.writeJson(pagePath, { ...stored, widgets: { w1: { type: "text", settings: {} } }, widgetsOrder: ["w1"] });
+    });
+    const res = await update;
+    assert.equal(res._status, 200);
+    const read = await fs.readJson(pagePath);
+    assert.equal(read.name, "Renamed Later");
+    assert.deepEqual(read.widgetsOrder, ["w1"]);
+  });
+
+  it("keeps the parent page when the request doesn't name one, and clears it when sent empty", async () => {
+    const parent = await createTestPage("Kept Parent");
+    const child = await createTestPage("Kept Child");
+    await callController(updatePage, {
+      params: { id: child.slug },
+      body: { name: child.name, slug: child.slug, parentPageUuid: parent.uuid },
+    });
+
+    await callController(updatePage, { params: { id: child.slug }, body: { name: "Kept Child", slug: child.slug } });
+    let read = await callController(getPage, { params: { id: child.slug } });
+    assert.equal(read._json.parentPageUuid, parent.uuid);
+
+    await callController(updatePage, {
+      params: { id: child.slug },
+      body: { name: "Kept Child", slug: child.slug, parentPageUuid: "" },
+    });
+    read = await callController(getPage, { params: { id: child.slug } });
+    assert.equal("parentPageUuid" in read._json, false);
+  });
+
+  it("still takes widgets the request does send", async () => {
+    const page = await createTestPage("Takes Widgets");
+    const res = await callController(updatePage, {
+      params: { id: page.slug },
+      body: { name: page.name, slug: page.slug, widgets: { w2: { type: "text", settings: {} } }, widgetsOrder: ["w2"] },
+    });
+    assert.equal(res._status, 200);
+    const read = await callController(getPage, { params: { id: page.slug } });
+    assert.deepEqual(read._json.widgetsOrder, ["w2"]);
+  });
+
   it("preserves UUID across updates", async () => {
     const page = await createTestPage("UUID Preserve");
 
@@ -599,6 +679,30 @@ describe("savePageContent", () => {
     const onDisk = await fs.readJson(getPagePath(activeProject.folderName, page.slug));
     assert.equal(Object.keys(onDisk.widgets).length, 2);
     assert.equal(onDisk.widgets.w1.settings.title, "Hero Title");
+  });
+
+  // The stored page is read once the save holds the write section, so a page
+  // settings save that lands while it waits is the one it builds on.
+  it("keeps a settings change that lands while the save waits for the write section", async () => {
+    const page = await createTestPage("Queued Content Save");
+    const pagePath = path.join(getProjectPagesDir(activeProject.folderName), `${page.slug}.json`);
+    let save;
+    await withContentWriteLock(activeProject.id, async () => {
+      save = callController(savePageContent, {
+        params: { id: page.slug },
+        body: { name: page.name, slug: page.slug, widgets: { w1: { type: "text", settings: {} } }, widgetsOrder: ["w1"] },
+      });
+      // Let the save run up to the section it waits for.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const stored = await fs.readJson(pagePath);
+      await fs.writeJson(pagePath, { ...stored, extra: "set in settings", seo: { description: "From settings" } });
+    });
+    const res = await save;
+    assert.equal(res._status, 200);
+    const read = await fs.readJson(pagePath);
+    assert.deepEqual(read.widgetsOrder, ["w1"]);
+    assert.equal(read.extra, "set in settings");
+    assert.equal(read.seo.description, "From settings");
   });
 
   it("preserves uuid and created date", async () => {
@@ -814,6 +918,21 @@ describe("duplicatePage", () => {
     const res = await callController(duplicatePage, { params: { id: page.slug } });
     assert.equal(res._status, 201);
     assert.equal(res._json.name, "Original Page (Copy)");
+  });
+
+  // The editor renames a `__proto__` widget when it opens the copy; the copy must
+  // still hold it as an ordinary key for that.
+  it("keeps a widget stored under `__proto__`", async () => {
+    const page = await createTestPage("Proto Original");
+    const body = JSON.parse(
+      `{"name": "${page.name}", "slug": "${page.slug}", "widgets": {"__proto__": {"type": "text", "settings": {}}}, "widgetsOrder": ["__proto__"]}`,
+    );
+    await callController(savePageContent, { params: { id: page.slug }, body });
+
+    const res = await callController(duplicatePage, { params: { id: page.slug } });
+    assert.equal(res._status, 201, JSON.stringify(res._json));
+    const copy = JSON.parse(await fs.readFile(path.join(getProjectPagesDir(activeProject.folderName), `${res._json.slug}.json`), "utf8"));
+    assert.equal(Object.hasOwn(copy.widgets, "__proto__"), true);
   });
 
   it("assigns a new UUID to the copy", async () => {
@@ -1068,6 +1187,26 @@ describe("parentPageUuid", () => {
     assert.equal("parentPageUuid" in read._json, false);
   });
 
+  // The reference sweep rewrites pages that linked to the deleted one; a widget held
+  // under `__proto__` (parsed JSON) has to survive it for the editor to rename it.
+  it("keeps a `__proto__` widget on a page the reference sweep rewrites", async () => {
+    const target = await createTestPage("Doomed Target");
+    const linker = await createTestPage("Proto Linker");
+    const body = JSON.parse(
+      JSON.stringify({ name: linker.name, slug: linker.slug, widgetsOrder: ["w1", "__proto__"] }).replace(
+        /}$/,
+        `, "widgets": {"w1": {"type": "text", "settings": {"link": {"href": "${target.slug}.html", "text": "Go", "pageUuid": "${target.uuid}"}}}, "__proto__": {"type": "text", "settings": {}}}}`,
+      ),
+    );
+    await callController(savePageContent, { params: { id: linker.slug }, body });
+
+    await callController(deletePage, { params: { id: target.slug } });
+
+    const file = JSON.parse(await fs.readFile(path.join(getProjectPagesDir(activeProject.folderName), `${linker.slug}.json`), "utf8"));
+    assert.equal(file.widgets.w1.settings.link.pageUuid, undefined, "the sweep ran on this page");
+    assert.equal(Object.hasOwn(file.widgets, "__proto__"), true);
+  });
+
   it("clears the pointer on pages whose parent is deleted", async () => {
     const parent = await createTestPage("Doomed Parent");
     const child = await createTestPage("Surviving Child");
@@ -1190,6 +1329,92 @@ describe("listing anchor (one page per collection)", () => {
     assert.equal(res._status, 422);
     const read = await callController(getPage, { params: { id: page.slug } });
     assert.deepEqual(read._json.widgets, {});
+  });
+
+  // A widget in the page's map but not in its order renders nowhere (hand-made or
+  // old content), so it holds no listing role: the rules go by what the page shows.
+  describe("a widget the page doesn't show", () => {
+    const hidden = (settings) => ({
+      widgets: {
+        w1: { type: "news-grid", settings: { paginate: true } },
+        w9: { type: "news-grid", settings },
+      },
+      widgetsOrder: ["w1"],
+    });
+
+    it("isn't a second paginating widget", async () => {
+      const page = await createTestPage("Hidden Pager");
+      const { widgets, widgetsOrder } = hidden({ paginate: true });
+      const res = await callController(savePageContent, {
+        params: { id: page.slug },
+        body: { name: page.name, slug: page.slug, widgets, widgetsOrder },
+      });
+      assert.equal(res._status, 200);
+    });
+
+    it("takes no listing anchor from another page", async () => {
+      const holder = await createTestPage("Anchor Holder Visible");
+      await saveWith(holder.slug, holder.name, { w1: { type: "news-grid", settings: { listing_anchor: true } } });
+      const page = await createTestPage("Hidden Anchor");
+      const { widgets } = hidden({ listing_anchor: true });
+      const res = await callController(savePageContent, {
+        params: { id: page.slug },
+        body: { name: page.name, slug: page.slug, widgets: { w1: { type: "news-grid", settings: {} }, w9: widgets.w9 }, widgetsOrder: ["w1"] },
+      });
+      assert.equal(res._status, 200);
+      assert.deepEqual(res._json.listingAnchorMovedFrom ?? [], []);
+      const holderRead = await callController(getPage, { params: { id: holder.slug } });
+      assert.equal(holderRead._json.widgets.w1.settings.listing_anchor, true);
+    });
+
+    it("keeps its listing anchor when another page claims the collection", async () => {
+      const page = await createTestPage("Hidden Anchor Kept");
+      await callController(savePageContent, {
+        params: { id: page.slug },
+        body: {
+          name: page.name,
+          slug: page.slug,
+          widgets: { w1: { type: "news-grid", settings: {} }, w9: { type: "news-grid", settings: { listing_anchor: true } } },
+          widgetsOrder: ["w1"],
+        },
+      });
+      const claimant = await createTestPage("Visible Claimant");
+      const res = await saveWith(claimant.slug, claimant.name, { w1: { type: "news-grid", settings: { listing_anchor: true } } });
+      assert.equal(res._status, 200);
+      assert.equal((res._json.listingAnchorMovedFrom ?? []).includes("Hidden Anchor Kept"), false);
+      const read = await callController(getPage, { params: { id: page.slug } });
+      assert.equal(read._json.widgets.w9.settings.listing_anchor, true);
+    });
+
+    it("still has pagination turned off when its schema cannot paginate", async () => {
+      await fs.outputFile(
+        path.join(getProjectDir(activeProject.folderName), "widgets", "plain-grid", "schema.json"),
+        JSON.stringify({ type: "plain-grid", settings: [] }),
+      );
+      const page = await createTestPage("Hidden Cannot Paginate");
+      const res = await callController(savePageContent, {
+        params: { id: page.slug },
+        body: {
+          name: page.name,
+          slug: page.slug,
+          widgets: { w1: { type: "news-grid", settings: {} }, w9: { type: "plain-grid", settings: { paginate: true } } },
+          widgetsOrder: ["w1"],
+        },
+      });
+      assert.equal(res._status, 200);
+      const read = await callController(getPage, { params: { id: page.slug } });
+      assert.equal(read._json.widgets.w9.settings.paginate, false);
+    });
+
+    it("isn't a second paginating widget through the page details update either", async () => {
+      const page = await createTestPage("Hidden Pager Details");
+      const { widgets, widgetsOrder } = hidden({ paginate: true });
+      const res = await callController(updatePage, {
+        params: { id: page.slug },
+        body: { name: page.name, slug: page.slug, widgets, widgetsOrder },
+      });
+      assert.equal(res._status, 200);
+    });
   });
 
   it("keeps pagination on a duplicated page, but not the anchor", async () => {
@@ -1516,26 +1741,87 @@ describe("one homepage per language", () => {
 describe("two writes that pick the same slug while the section is busy", () => {
   beforeEach(resetPages);
 
-  /** Run `start` while another write holds the section, then let it go. */
-  async function whileSectionBusy(start) {
+  // A request is queued for the section once its early checks are done. Those
+  // all go through the storage adapters, so each request gets its own copies
+  // that count the calls still under way: with none under way across two turns
+  // of the event loop, all that is left is the wait for the section.
+  function trackedAdapter(adapter, inFlight) {
+    return new Proxy(adapter, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target);
+        if (typeof value !== "function") return value;
+        return (...args) => {
+          const result = value.apply(target, args);
+          if (typeof result?.then !== "function") return result;
+          inFlight.count++;
+          return result.finally(() => inFlight.count--);
+        };
+      },
+    });
+  }
+
+  /** A request to start later: `start()` gives its response and a way to wait until it queues. */
+  function request(controllerFn, options) {
+    return () => {
+      const inFlight = { count: 0 };
+      const req = mockReq(options);
+      req.adapters = {
+        storage: trackedAdapter(pageStorage, inFlight),
+        assetStorage: trackedAdapter(pageAssetStorage, inFlight),
+      };
+      const res = mockRes();
+      const response = controllerFn(req, res).then(() => res);
+      const queued = async () => {
+        for (let quiet = 0; quiet < 2; ) {
+          await new Promise((resolve) => setImmediate(resolve));
+          quiet = inFlight.count === 0 ? quiet + 1 : 0;
+        }
+      };
+      return { response, queued };
+    };
+  }
+
+  /** Run `body` while another write holds the section, then let it go. */
+  async function whileSectionBusy(body) {
     let release;
     const busy = withContentWriteLock(PROJECT_ID, () => new Promise((resolve) => (release = resolve)));
-    const pending = start();
-    // Long enough for every request to finish its early checks and queue.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const responses = await body();
     release();
     await busy;
-    return pending;
+    return Promise.all(responses);
   }
+
+  /** Start the requests together, while the section is busy; they queue in whatever order they get there. */
+  const togetherWhileSectionBusy = (...requests) =>
+    whileSectionBusy(async () => {
+      const started = requests.map((start) => start());
+      await Promise.all(started.map(({ queued }) => queued()));
+      return started.map(({ response }) => response);
+    });
+
+  /**
+   * Start the requests in turn, each queued before the next starts, while the
+   * section is busy. Started together, the order they queue in comes down to
+   * disk timing; a case about the later one finding what the earlier one wrote
+   * needs that order fixed.
+   */
+  const inTurnWhileSectionBusy = (...requests) =>
+    whileSectionBusy(async () => {
+      const responses = [];
+      for (const start of requests) {
+        const { response, queued } = start();
+        responses.push(response);
+        await queued();
+      }
+      return responses;
+    });
 
   const pageFile = (slug) => getPagePath(activeProject.folderName, slug);
 
   it("keeps both new pages, the second under the next free slug", async () => {
-    const [first, second] = await whileSectionBusy(() =>
-      Promise.all([
-        callController(createPage, { body: { name: "About", slug: "about" } }),
-        callController(createPage, { body: { name: "About us", slug: "about" } }),
-      ]),
+    const [first, second] = await togetherWhileSectionBusy(
+      request(createPage, { body: { name: "About", slug: "about" } }),
+      request(createPage, { body: { name: "About us", slug: "about" } }),
     );
 
     assert.equal(first._status, 201);
@@ -1548,11 +1834,9 @@ describe("two writes that pick the same slug while the section is busy", () => {
 
   it("keeps a duplicate and a new page that pick the same slug", async () => {
     await createTestPage("Team");
-    const [created, duplicated] = await whileSectionBusy(() =>
-      Promise.all([
-        callController(createPage, { body: { name: "Team (Copy)" } }),
-        callController(duplicatePage, { params: { id: "team" } }),
-      ]),
+    const [created, duplicated] = await togetherWhileSectionBusy(
+      request(createPage, { body: { name: "Team (Copy)" } }),
+      request(duplicatePage, { params: { id: "team" } }),
     );
 
     assert.equal(created._status, 201);
@@ -1565,14 +1849,12 @@ describe("two writes that pick the same slug while the section is busy", () => {
   it("refuses a rename onto a page created meanwhile, and keeps both pages", async () => {
     await createTestPage("Team");
     const team = await fs.readJson(pageFile("team"));
-    const [created, renamed] = await whileSectionBusy(() =>
-      Promise.all([
-        callController(createPage, { body: { name: "Contact", slug: "contact" } }),
-        callController(savePageContent, {
-          params: { id: "team" },
-          body: { ...team, slug: "contact", widgets: {}, widgetsOrder: [] },
-        }),
-      ]),
+    const [created, renamed] = await inTurnWhileSectionBusy(
+      request(createPage, { body: { name: "Contact", slug: "contact" } }),
+      request(savePageContent, {
+        params: { id: "team" },
+        body: { ...team, slug: "contact", widgets: {}, widgetsOrder: [] },
+      }),
     );
 
     assert.equal(created._status, 201);
@@ -1584,25 +1866,22 @@ describe("two writes that pick the same slug while the section is busy", () => {
 
   it("refuses a page-details rename onto a page created meanwhile", async () => {
     await createTestPage("Team");
-    const [created, renamed] = await whileSectionBusy(() =>
-      Promise.all([
-        callController(createPage, { body: { name: "Contact", slug: "contact" } }),
-        callController(updatePage, { params: { id: "team" }, body: { name: "Team", slug: "contact" } }),
-      ]),
+    const [created, renamed] = await inTurnWhileSectionBusy(
+      request(createPage, { body: { name: "Contact", slug: "contact" } }),
+      request(updatePage, { params: { id: "team" }, body: { name: "Team", slug: "contact" } }),
     );
 
     assert.equal(created._status, 201);
     assert.equal(renamed._status, 409);
+    assert.equal(renamed._json.code, "SLUG_TAKEN");
     assert.equal((await fs.readJson(pageFile("contact"))).uuid, created._json.uuid);
     assert.equal(await fs.pathExists(pageFile("team")), true);
   });
 
   it("does not create a second homepage when index and home are created together", async () => {
-    const [index, home] = await whileSectionBusy(() =>
-      Promise.all([
-        callController(createPage, { body: { name: "Welcome", slug: "index" } }),
-        callController(createPage, { body: { name: "Home", slug: "home" } }),
-      ]),
+    const [index, home] = await togetherWhileSectionBusy(
+      request(createPage, { body: { name: "Welcome", slug: "index" } }),
+      request(createPage, { body: { name: "Home", slug: "home" } }),
     );
 
     // Whichever queued first keeps its slug; the other moves on, as if it had arrived later.
@@ -1617,11 +1896,9 @@ describe("two writes that pick the same slug while the section is busy", () => {
 
   it("refuses renaming to home when index was created meanwhile", async () => {
     await createTestPage("About");
-    const [, renamed] = await whileSectionBusy(() =>
-      Promise.all([
-        callController(createPage, { body: { name: "Welcome", slug: "index" } }),
-        callController(updatePage, { params: { id: "about" }, body: { name: "About", slug: "home" } }),
-      ]),
+    const [, renamed] = await inTurnWhileSectionBusy(
+      request(createPage, { body: { name: "Welcome", slug: "index" } }),
+      request(updatePage, { params: { id: "about" }, body: { name: "About", slug: "home" } }),
     );
 
     assert.equal(renamed._status, 409);
@@ -1633,14 +1910,12 @@ describe("two writes that pick the same slug while the section is busy", () => {
   it("does not let a save for a page that was gone write over a page created meanwhile", async () => {
     // The editor still has "Team" open after it was deleted elsewhere; its save
     // finds no file and would recreate the page, but a new page took the slug.
-    const [created, stale] = await whileSectionBusy(() =>
-      Promise.all([
-        callController(createPage, { body: { name: "Team", slug: "team" } }),
-        callController(savePageContent, {
-          params: { id: "team" },
-          body: { name: "Team", slug: "team", widgets: {}, widgetsOrder: [] },
-        }),
-      ]),
+    const [created, stale] = await togetherWhileSectionBusy(
+      request(createPage, { body: { name: "Team", slug: "team" } }),
+      request(savePageContent, {
+        params: { id: "team" },
+        body: { name: "Team", slug: "team", widgets: {}, widgetsOrder: [] },
+      }),
     );
 
     // Either order is fine as long as neither page replaces the other: the save
@@ -1655,11 +1930,9 @@ describe("two writes that pick the same slug while the section is busy", () => {
   it("still saves a page in place, and saves an ordinary rename", async () => {
     await createTestPage("Team");
     const team = await fs.readJson(pageFile("team"));
-    const [inPlace, renamed] = await whileSectionBusy(() =>
-      Promise.all([
-        callController(savePageContent, { params: { id: "team" }, body: { ...team, widgets: {}, widgetsOrder: [] } }),
-        callController(updatePage, { params: { id: "team" }, body: { name: "Crew", slug: "crew" } }),
-      ]),
+    const [inPlace, renamed] = await togetherWhileSectionBusy(
+      request(savePageContent, { params: { id: "team" }, body: { ...team, widgets: {}, widgetsOrder: [] } }),
+      request(updatePage, { params: { id: "team" }, body: { name: "Crew", slug: "crew" } }),
     );
 
     assert.equal(inPlace._status, 200);
@@ -1872,5 +2145,103 @@ describe("deleting a parent page that has translations", () => {
     );
 
     assert.equal(await parentOf("de", "team"), "about-de");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A widget order naming the same widget more than once: every renderer would
+// render each entry, so the widget ceiling would not bound render work. Repeats
+// are dropped quietly (first one kept) rather than refused, because the editor
+// posts back whatever order it loaded, and a refusal would leave content that
+// already carries repeats unsaveable.
+// ---------------------------------------------------------------------------
+
+describe("a widget order that names a widget more than once", () => {
+  beforeEach(async () => {
+    await resetPages();
+  });
+
+  const widgets = {
+    a: { type: "text", settings: {} },
+    b: { type: "text", settings: {} },
+  };
+  const stored = async (slug) => (await fs.readJson(getPagePath(activeProject.folderName, slug))).widgetsOrder;
+
+  it("is stored once by a content save", async () => {
+    const page = await createTestPage("Repeats Saved");
+    const res = await callController(savePageContent, {
+      params: { id: page.slug },
+      body: { name: "Repeats Saved", slug: page.slug, widgets, widgetsOrder: ["a", "b", "a", "a", "b"] },
+    });
+    assert.equal(res._status, 200);
+    assert.deepEqual(await stored(page.slug), ["a", "b"]);
+  });
+
+  it("doesn't count repeats against the widget ceiling", async () => {
+    const page = await createTestPage("Repeats Counted");
+    const res = await callController(savePageContent, {
+      params: { id: page.slug },
+      body: { name: "Repeats Counted", slug: page.slug, widgets, widgetsOrder: Array(6000).fill("a") },
+    });
+    assert.equal(res._status, 200);
+    assert.deepEqual(await stored(page.slug), ["a"]);
+  });
+
+  it("is stored once by a page update", async () => {
+    const page = await createTestPage("Repeats Updated");
+    const res = await callController(updatePage, {
+      params: { id: page.slug },
+      body: { name: "Repeats Updated", slug: page.slug, widgets, widgetsOrder: ["b", "b", "a"] },
+    });
+    assert.equal(res._status, 200);
+    assert.deepEqual(await stored(page.slug), ["b", "a"]);
+  });
+
+  it("starts empty on a new page, which has no widgets yet", async () => {
+    const page = await createTestPage("Repeats Created", { widgetsOrder: ["a", "a", "a"] });
+    assert.deepEqual(await stored(page.slug), []);
+  });
+
+  // The same one level down: a widget's blocksOrder.
+  const withBlocks = (blocksOrder) => ({
+    a: { type: "text", settings: {}, blocks: { x: { type: "item", settings: {} }, y: { type: "item", settings: {} } }, blocksOrder },
+  });
+  const storedBlocks = async (slug) => (await fs.readJson(getPagePath(activeProject.folderName, slug))).widgets.a.blocksOrder;
+
+  it("stores a widget's repeated block once, on a content save and an update", async () => {
+    const page = await createTestPage("Block Repeats");
+    let res = await callController(savePageContent, {
+      params: { id: page.slug },
+      body: { name: "Block Repeats", slug: page.slug, widgets: withBlocks(["x", "x", "y", "x"]), widgetsOrder: ["a"] },
+    });
+    assert.equal(res._status, 200);
+    assert.deepEqual(await storedBlocks(page.slug), ["x", "y"]);
+
+    res = await callController(updatePage, {
+      params: { id: page.slug },
+      body: { name: "Block Repeats", slug: page.slug, widgets: withBlocks(["y", "y", "x"]), widgetsOrder: ["a"] },
+    });
+    assert.equal(res._status, 200);
+    assert.deepEqual(await storedBlocks(page.slug), ["y", "x"]);
+  });
+
+  it("copies a widget's repeated block once in a duplicate", async () => {
+    const page = await createTestPage("Block Source");
+    const file = getPagePath(activeProject.folderName, page.slug);
+    await fs.writeJson(file, { ...(await fs.readJson(file)), widgets: withBlocks(["x", "x", "y"]), widgetsOrder: ["a"] });
+    const res = await callController(duplicatePage, { params: { id: page.slug } });
+    assert.equal(res._status, 201);
+    assert.deepEqual(await storedBlocks(res._json.slug), ["x", "y"]);
+  });
+
+  it("is copied once by a duplicate", async () => {
+    const page = await createTestPage("Repeats Source");
+    // As a page written by hand or restored from a backup can be on disk.
+    const file = getPagePath(activeProject.folderName, page.slug);
+    await fs.writeJson(file, { ...(await fs.readJson(file)), widgets, widgetsOrder: ["a", "a", "b"] });
+
+    const res = await callController(duplicatePage, { params: { id: page.slug } });
+    assert.equal(res._status, 201);
+    assert.deepEqual(await stored(res._json.slug), ["a", "b"]);
   });
 });

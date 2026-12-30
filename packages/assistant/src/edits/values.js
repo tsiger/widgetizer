@@ -9,14 +9,14 @@ export function definitionsOf(settings) {
 }
 
 /** References resolved and every given value checked against its setting; rich text cleaned as it renders. */
-export async function checkedValues(values, definitions, { reader, scope, lang, where }) {
+export async function checkedValues(values, definitions, { reader, scope, lang, where, problemsOf = settingValueProblems }) {
   if (!isObject(values)) return {};
   const [{ settings }] = await resolveReferences([{ op: "values", settings: values }], { reader, scope, lang });
   const out = {};
   for (const [key, value] of Object.entries(settings)) {
     const setting = definitions.get(key);
     if (!setting) throw toolError("INVALID_EDIT", `${where} has no setting "${key}".`);
-    const problems = settingValueProblems(setting, value);
+    const problems = problemsOf(setting, value);
     if (problems.length) throw toolError("INVALID_EDIT", `${where}, "${key}" ${problems.join("; ")}.`);
     out[key] =
       setting.type === "richtext" && reader.sanitizeRichText

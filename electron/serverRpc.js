@@ -1,4 +1,4 @@
-import crypto from "crypto";
+import crypto from "node:crypto";
 
 export const RPC_DEADLINE_MS = 5000;
 

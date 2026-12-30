@@ -60,6 +60,7 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 }));
 
 import Menus from "../Menus.jsx";
+import { notifyThemeUpdated, onThemeRefreshFailed } from "../../lib/themeUpdateListeners.js";
 
 const EN_MAIN = { id: "main", uuid: "u-en-main", name: "Main", language: "en", updated: "2026-01-01" };
 const EL_MAIN = { id: "main", uuid: "u-el-main", name: "Kyrio", language: "el", updated: "2026-01-01" };
@@ -173,5 +174,30 @@ describe("menus row actions stay in the row's language", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /menus\.actions\.duplicate/ }));
     await waitFor(() => expect(duplicateMenu).toHaveBeenCalledWith("main", "el"));
+  });
+});
+
+describe("menus list after a theme update", () => {
+  it("shows the menus the update added", async () => {
+    getAllMenus.mockResolvedValue([EN_MAIN]);
+    renderList();
+    await screen.findByText("Main");
+    getAllMenus.mockResolvedValue([EN_MAIN, { ...EN_MAIN, id: "links", uuid: "u-links", name: "Footer links" }]);
+    notifyThemeUpdated("p1");
+    await screen.findByText("Footer links");
+  });
+
+  it("keeps the list when the read fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
+    getAllMenus.mockResolvedValue([EN_MAIN]);
+    renderList();
+    await screen.findByText("Main");
+    getAllMenus.mockRejectedValue(new Error("offline"));
+    notifyThemeUpdated("p1");
+    await waitFor(() => expect(getAllMenus).toHaveBeenCalledTimes(2));
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
+    expect(screen.getByText("Main")).toBeTruthy();
+    expect(showToast).not.toHaveBeenCalledWith("menus.toasts.loadError", "error");
   });
 });

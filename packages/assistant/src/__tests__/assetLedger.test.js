@@ -35,6 +35,46 @@ describe("asset ledger", () => {
     expect(held.size).toBe(1);
   });
 
+  it("reads a file about to be deleted only when a kept copy could need it", async () => {
+    const files = new Map([["images/a.png", Buffer.from("a")], ["images/b.png", Buffer.from("b")]]);
+    const { assetStorage, holdStore, held } = memoryStores(files);
+    let reads = 0;
+    const download = assetStorage.download;
+    assetStorage.download = async (...args) => {
+      reads += 1;
+      return download(...args);
+    };
+    const ledger = createAssetLedger({ assetStorage, holdStore });
+    await ledger.hold(scope, "images/a.png");
+    expect(reads).toBe(0);
+    ledger.setNeeded(async () => new Set([sha("a")]));
+    for (const key of ["images/b.png", "images/b.png"]) await ledger.hold(scope, key);
+    expect(reads).toBe(1);
+    for (const key of ["images/a.png", "images/a.png"]) await ledger.hold(scope, key);
+    expect(reads).toBe(3);
+    expect([...held.keys()]).toEqual([sha("a")]);
+  });
+
+  it("holds a whole batch without having more than one file in memory", async () => {
+    const files = new Map(["a", "b", "c", "d"].map((name) => [`images/${name}.png`, Buffer.from(name)]));
+    const { assetStorage, holdStore, held } = memoryStores(files);
+    let open = 0;
+    let most = 0;
+    const counted = (read) => async (...args) => {
+      most = Math.max(most, (open += 1));
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      open -= 1;
+      return read(...args);
+    };
+    assetStorage.download = counted(assetStorage.download);
+    holdStore.get = counted(holdStore.get);
+    const ledger = createAssetLedger({ assetStorage, holdStore });
+    ledger.setNeeded(async () => new Set(["a", "b", "c", "d"].map(sha)));
+    for (let round = 0; round < 2; round += 1) await Promise.all([...files.keys()].map((key) => ledger.hold(scope, key)));
+    expect(most).toBe(1);
+    expect(held.size).toBe(4);
+  });
+
   it("won't restore from a damaged held copy", async () => {
     const files = new Map([["images/a.png", Buffer.from("a")]]);
     const { assetStorage, holdStore, held } = memoryStores(files);

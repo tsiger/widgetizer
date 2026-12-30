@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, fireEvent, screen } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, render, fireEvent, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { PluginProvider } from "../../../extension/PluginProvider.jsx";
 import EditorTopBar from "../EditorTopBar.jsx";
@@ -8,6 +8,7 @@ import useAutoSave from "../../../stores/saveStore.js";
 import usePageStore from "../../../stores/pageStore.js";
 import useProjectStore from "../../../stores/projectStore.js";
 import useToastStore from "../../../stores/toastStore.js";
+import { notifyThemeUpdated, onThemeRefreshFailed } from "../../../lib/themeUpdateListeners.js";
 
 const getAllPages = vi.fn().mockResolvedValue([]);
 const createPageLanguageVersion = vi.fn();
@@ -327,6 +328,18 @@ describe("EditorTopBar language menu before it knows the versions", () => {
     fireEvent.click(unknown);
     expect(createPageLanguageVersion).not.toHaveBeenCalled();
   });
+
+  it("offers it when a refresh after a theme update loaded the list before the first load failed", async () => {
+    let failFirst;
+    getAllPages.mockReset().mockImplementationOnce(() => new Promise((_, reject) => (failFirst = reject)));
+    renderFor(EN_ABOUT);
+    openMenu();
+    getAllPages.mockResolvedValue([EN_ABOUT]);
+    await act(async () => notifyThemeUpdated("p1"));
+    await act(async () => failFirst(new Error("offline")));
+    expect(screen.queryByRole("button", { name: "common.languages.unknown" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "common.languages.checking" })).toBeNull();
+  });
 });
 
 // The pages list keeps its language tab in the URL; going back from the editor
@@ -358,5 +371,54 @@ describe("EditorTopBar back to pages", () => {
     renderFor(undefined);
     fireEvent.click(screen.getByTitle("pageEditor.toolbar.backToPages"));
     expect(navigate).toHaveBeenCalledWith("/pages");
+  });
+});
+
+// The site settings save after the page, so a refusal of theirs must not tell
+// the user the page uses the missing image.
+describe("EditorTopBar save refusals", () => {
+  const original = useAutoSave.getState();
+  afterEach(() => useAutoSave.setState({ save: original.save, hasUnsavedChanges: original.hasUnsavedChanges }));
+
+  async function refuseWith(err) {
+    useToastStore.setState({ toasts: [] });
+    useAutoSave.setState({ save: vi.fn().mockRejectedValue(err), hasUnsavedChanges: () => true });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    renderTopBar();
+    fireEvent.click(screen.getByTitle("pageEditor.toolbar.save (Ctrl+S)"));
+    await vi.waitFor(() => expect(useToastStore.getState().toasts.length).toBe(1));
+    return useToastStore.getState().toasts[0].message;
+  }
+
+  it("names the site settings when they were the part refused", async () => {
+    const err = Object.assign(new Error("missing"), { code: "MEDIA_REFERENCE_MISSING", savePart: "theme" });
+    expect(await refuseWith(err)).toBe("pageEditor.mediaUsage.missingSiteSettings");
+  });
+
+  it("names the page when the page was refused", async () => {
+    const err = Object.assign(new Error("missing"), { code: "MEDIA_REFERENCE_MISSING" });
+    expect(await refuseWith(err)).toBe("pageEditor.mediaUsage.missing");
+  });
+});
+
+describe("EditorTopBar page switcher after a theme update", () => {
+  it("lists the pages the update added, and keeps the list when that read fails", async () => {
+    const refreshFailed = vi.fn();
+    onThemeRefreshFailed(refreshFailed);
+    setSiteLanguages([]);
+    getAllPages.mockResolvedValue([{ id: "home", slug: "home", name: "Home", language: "en" }]);
+    renderTopBar();
+    fireEvent.click(await screen.findByRole("button", { name: /Home/ }));
+    const names = () => document.body.textContent;
+
+    getAllPages.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(refreshFailed.mock.calls).toEqual([["p1"]]);
+    getAllPages.mockResolvedValue([
+      { id: "home", slug: "home", name: "Home", language: "en" },
+      { id: "events", slug: "events", name: "Events", language: "en" },
+    ]);
+    await act(async () => notifyThemeUpdated("p1"));
+    expect(names()).toContain("Events");
   });
 });

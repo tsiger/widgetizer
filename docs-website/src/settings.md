@@ -113,7 +113,7 @@ High-resolution images for large desktop displays.
 - **Default:** Enabled
 - **Use case:** Large desktop screens, high-resolution displays
 
-**When a theme defines image sizes:** If the active project uses a theme that defines its own image sizes in its manifest, the Image Sizes controls above are hidden. A notice is shown that image sizes are managed by the theme. Other media settings (upload limits, image quality) remain available. See [Media Library](media.html#when-a-theme-defines-image-sizes) for details.
+**When a theme defines image sizes:** A project whose theme defines its own image sizes uses those instead. If that's the project you have open, a note under Image Sizes says so, and changes you make here only apply to your other projects. The other media settings (upload limits, image quality) apply either way. See [Media Library](media.html#when-a-theme-defines-image-sizes) for details.
 
 #### Smart Size Generation
 
@@ -160,6 +160,7 @@ Activates additional developer tools and diagnostics throughout the application.
 - **Default:** Disabled
 - **When enabled:**
   - **HTML Validation:** During [site export](export.html), all generated HTML is validated against best practices and accessibility standards
+  - **Formatted HTML:** Exported pages are neatly indented, so they are easier to read
   - **Issues Report:** If validation finds problems, an `__export__issues.html` file is created with detailed diagnostics including line numbers and source code snippets
 
 > **Tip:** Keep Developer Mode disabled for faster exports in production. Enable it when developing themes or troubleshooting HTML issues.

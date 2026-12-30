@@ -28,6 +28,7 @@ import ResolvedImage from "./ResolvedImage";
 import MediaSelectorDrawer from "../../media/MediaSelectorDrawer";
 import useProjectStore from "../../../stores/projectStore";
 import useLinkTargets from "../../../hooks/useLinkTargets";
+import LinkTargetsNotice from "./LinkTargetsNotice";
 import { useIsMultilang } from "../../../stores/projectStore";
 import { useEditingLanguage } from "../../../lib/editingLanguage.jsx";
 import { groupLinkTargets } from "../../../lib/linkTargetGroups";
@@ -40,35 +41,50 @@ import "./RichTextInput.css";
 /** A picker (mounted only when internal targets are allowed + the link row is open) so
  *  useLinkTargets fetches lazily. Selecting a page/item applies a stable internal link. */
 function InternalLinkPicker({ onPick }) {
-  const { options, loading } = useLinkTargets();
+  const { options, loading, failed, stale, retry } = useLinkTargets();
+  const selectRef = useRef(null);
   const isMultilang = useIsMultilang();
   const editingLanguage = useEditingLanguage();
   const groups = groupLinkTargets(options, { isMultilang, editingLanguage });
   return (
-    <select
-      className="richtext-link-input richtext-link-picker"
-      defaultValue=""
-      disabled={loading}
-      onChange={(e) => {
-        const opt = options.find((o) => o.value === e.target.value);
-        if (opt) onPick(opt);
-        e.target.value = "";
-      }}
-      title="Link to a page or collection item"
-    >
-      <option value="" disabled>
-        {loading ? "Loading…" : "Link to page/item…"}
-      </option>
-      {groups.map((g) => (
-        <optgroup key={g.key} label={g.label}>
-          {g.items.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </select>
+    <>
+      <select
+        ref={selectRef}
+        className="richtext-link-input richtext-link-picker"
+        defaultValue=""
+        disabled={loading}
+        onChange={(e) => {
+          const opt = options.find((o) => o.value === e.target.value);
+          if (opt) onPick(opt);
+          e.target.value = "";
+        }}
+        title="Link to a page or collection item"
+      >
+        <option value="" disabled>
+          {loading ? "Loading…" : "Link to page/item…"}
+        </option>
+        {groups.map((g) => (
+          <optgroup key={g.key} label={g.label}>
+            {g.items.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      {failed && (
+        <div className="mt-1">
+          <LinkTargetsNotice
+            stale={stale}
+            onRetry={() => {
+              selectRef.current?.focus();
+              retry();
+            }}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -460,12 +476,14 @@ export default function RichTextInput({
   // throws "Cannot read properties of null (reading 'cached')".
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    // Resolve internal-link hrefs to current slugs for display (Issue 3). setContent with
-    // emitUpdate=false means this is display-only — it does NOT fire onUpdate/onChange, so
-    // the field isn't dirtied and the stored value is untouched until a real edit.
+    // Resolve internal-link hrefs to current slugs for display. setContent with
+    // emitUpdate: false is display-only: it does NOT fire onUpdate/onChange, so the
+    // field isn't dirtied and the stored value is untouched until a real edit. The
+    // option has to be the object form; a bare `false` is read as "no options" and
+    // the update is emitted.
     const displayValue = resolveForDisplay(value);
     if (displayValue !== editor.getHTML()) {
-      editor.commands.setContent(displayValue, false);
+      editor.commands.setContent(displayValue, { emitUpdate: false });
       // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing external value to source mode
       setSourceValue(value); // source view shows the raw stored HTML, not the resolved display
     }
@@ -475,7 +493,7 @@ export default function RichTextInput({
   const handleToggleSource = useCallback(() => {
     if (isSourceMode && editor && !editor.isDestroyed) {
       // Switching from source to rich: apply source changes to editor
-      editor.commands.setContent(sourceValue, false);
+      editor.commands.setContent(sourceValue, { emitUpdate: false });
       onChange(sourceValue);
     }
     setIsSourceMode(!isSourceMode);
@@ -488,7 +506,7 @@ export default function RichTextInput({
   // Apply source changes on blur (when clicking away)
   const handleSourceBlur = useCallback(() => {
     if (editor && !editor.isDestroyed) {
-      editor.commands.setContent(sourceValue, false);
+      editor.commands.setContent(sourceValue, { emitUpdate: false });
       onChange(sourceValue);
     }
   }, [editor, sourceValue, onChange]);
@@ -504,7 +522,7 @@ export default function RichTextInput({
     document.body.style.overflow = "";
     // Apply any pending source changes when collapsing
     if (isSourceMode && editor && !editor.isDestroyed) {
-      editor.commands.setContent(sourceValue, false);
+      editor.commands.setContent(sourceValue, { emitUpdate: false });
       onChange(sourceValue);
     }
   }, [isSourceMode, editor, sourceValue, onChange]);

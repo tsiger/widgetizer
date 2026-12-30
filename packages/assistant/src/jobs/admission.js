@@ -6,7 +6,6 @@ const ALLOWED = [
   ["POST", /^\/api\/preview\/token$/i],
   ["POST", /^\/api\/preview\/collection$/i],
   ["POST", /^\/api\/preview\/widget$/i],
-  ["POST", /^\/api\/projects\/[^/]+\/export$/i],
   ["PUT", /^\/api\/settings$/i],
 ];
 const SWITCH_SITE = /^\/api\/projects\/active\/([^/]+)$/i;

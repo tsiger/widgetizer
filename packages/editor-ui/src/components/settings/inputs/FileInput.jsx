@@ -4,7 +4,8 @@ import { uploadProjectMedia, getProjectMedia } from "../../../queries/mediaManag
 import { FileText, Film, X, UploadCloud } from "lucide-react";
 import useProjectStore from "../../../stores/projectStore";
 import useToastStore from "../../../stores/toastStore";
-import useAppSettings from "../../../hooks/useAppSettings";
+import useProjectLimits from "../../../hooks/useProjectLimits";
+import { useUploadRefusalFormatter } from "../../../extension/PluginProvider";
 import MediaSelectorDrawer from "../../../components/media/MediaSelectorDrawer";
 import Button from "../../ui/Button";
 import { showRejectedFiles, showUploadOutcome } from "../../../utils/uploadFeedback";
@@ -31,6 +32,8 @@ const MODES = {
   },
 };
 
+const NOT_LOOKED_UP = { status: "loading", record: null };
+
 export default function FileInput({ id, value = "", onChange, filterType = "file" }) {
   const { t } = useTranslation();
   const mode = MODES[filterType] ?? MODES.file;
@@ -40,29 +43,56 @@ export default function FileInput({ id, value = "", onChange, filterType = "file
   const fileInputRef = useRef(null);
   const activeProject = useProjectStore((state) => state.activeProject);
   const showToast = useToastStore((state) => state.showToast);
-  const { settings } = useAppSettings();
+  const { maxSizeMB } = useProjectLimits();
+  const formatRefusals = useUploadRefusalFormatter();
 
   const [selectorDrawerVisible, setSelectorDrawerVisible] = useState(false);
-  const [currentFile, setCurrentFile] = useState(null);
+  const [lookupAttempt, setLookupAttempt] = useState(0);
+  // Keyed on the project's id, not the store object, so a new object for the
+  // same project doesn't look the file up again.
+  const activeProjectId = activeProject?.id;
+  const lookupKey = value && activeProjectId ? JSON.stringify([activeProjectId, value, lookupAttempt]) : null;
+  // What the media library says about the stored file: `found` (its record),
+  // `missing` (the library has no such file) or `failed` (the library couldn't
+  // be read). The stored file is shown in every case; only the note differs.
+  const [lookup, setLookup] = useState(NOT_LOOKED_UP);
+  // Each lookup starts clean: a note about the previous file, or about the
+  // failed read being retried, mustn't stay up while this one runs. The
+  // filename from the path shows meanwhile.
+  const [lookupFor, setLookupFor] = useState(lookupKey);
+  if (lookupFor !== lookupKey) {
+    setLookupFor(lookupKey);
+    setLookup(NOT_LOOKED_UP);
+  }
+  const currentFile = lookup.record;
 
-  // Get the current file metadata when value changes
+  // Get the current file metadata when value changes.
   useEffect(() => {
-    if (value && activeProject) {
-      const fetchFileData = async () => {
-        try {
-          const mediaData = await getProjectMedia(activeProject.id);
-          const fileRecord = mediaData.files.find((file) => file.path === value);
-          setCurrentFile(fileRecord || null);
-        } catch (error) {
-          console.error("Error fetching file metadata:", error);
-          setCurrentFile(null);
+    if (!value || !activeProjectId) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const findIn = (mediaData) => mediaData.files.find((file) => file.path === value);
+        // A retry skips the media cache.
+        let fileRecord = findIn(await getProjectMedia(activeProjectId, lookupAttempt > 0));
+        // The list read may predate an upload that just set this value (it can
+        // join a request already in flight), so a fresh read, made once that
+        // one has settled, decides before the file is called missing.
+        if (!fileRecord && !cancelled) {
+          fileRecord = findIn(await getProjectMedia(activeProjectId, true));
         }
-      };
-      fetchFileData();
-    } else {
-      setCurrentFile(null);
-    }
-  }, [value, activeProject]);
+        if (cancelled) return;
+        setLookup(fileRecord ? { status: "found", record: fileRecord } : { status: "missing", record: null });
+      } catch (error) {
+        if (cancelled) return;
+        console.error("Error fetching file metadata:", error);
+        setLookup({ status: "failed", record: null });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [value, activeProjectId, lookupAttempt]);
 
   const handleFileChange = async (event) => {
     const file = event.target.files[0];
@@ -75,10 +105,9 @@ export default function FileInput({ id, value = "", onChange, filterType = "file
       return;
     }
 
-    const limitMB = settings?.media?.maxFileSizeMB ?? 50;
-    const { valid, rejected } = validateFileSizes([file], { maxSizeMB: limitMB });
+    const { valid, rejected } = validateFileSizes([file], { maxSizeMB });
     if (rejected.length > 0) {
-      showRejectedFiles(showToast, rejected);
+      showRejectedFiles(showToast, formatRefusals(rejected));
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
@@ -97,7 +126,7 @@ export default function FileInput({ id, value = "", onChange, filterType = "file
 
       showUploadOutcome(
         showToast,
-        { processedFiles, rejectedFiles, error },
+        { processedFiles, rejectedFiles: formatRefusals(rejectedFiles ?? []), error },
         {
           successMessage: t("components.fileInput.uploadSuccess"),
           networkErrorMessage: t("components.fileInput.uploadFailed"),
@@ -140,25 +169,43 @@ export default function FileInput({ id, value = "", onChange, filterType = "file
         className="hidden"
       />
 
-      {value && currentFile ? (
-        <div className="flex items-center gap-3 p-3 bg-slate-50 border border-slate-200 rounded-md">
-          <div className="flex-shrink-0 w-10 h-10 bg-slate-200 rounded flex items-center justify-center">
-            <FileIcon className="text-slate-500" size={20} />
+      {value ? (
+        <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
+          <div className="flex items-center gap-3">
+            <div className="flex-shrink-0 w-10 h-10 bg-slate-200 rounded flex items-center justify-center">
+              <FileIcon className="text-slate-500" size={20} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-slate-700 truncate">{displayFilename}</p>
+              {displayExtension && (
+                <p className="text-xs text-slate-500 uppercase">{displayExtension}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleRemove}
+              className="flex-shrink-0 p-1 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-200 transition-colors"
+              title={t("components.fileInput.remove")}
+            >
+              <X size={16} />
+            </button>
           </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-slate-700 truncate">{displayFilename}</p>
-            {displayExtension && (
-              <p className="text-xs text-slate-500 uppercase">{displayExtension}</p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={handleRemove}
-            className="flex-shrink-0 p-1 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-200 transition-colors"
-            title={t("components.fileInput.remove")}
-          >
-            <X size={16} />
-          </button>
+          {/* Under the file row, full width: the row is narrow in the settings panel. */}
+          {lookup.status === "missing" && (
+            <p className="mt-2 text-xs text-red-700">{t("components.fileInput.notInLibrary")}</p>
+          )}
+          {lookup.status === "failed" && (
+            <p className="mt-2 text-xs text-red-700">
+              {t("components.fileInput.detailsFailed")}{" "}
+              <button
+                type="button"
+                className="font-medium underline hover:text-red-900"
+                onClick={() => setLookupAttempt((n) => n + 1)}
+              >
+                {t("components.fileInput.retry")}
+              </button>
+            </p>
+          )}
         </div>
       ) : (
         <div

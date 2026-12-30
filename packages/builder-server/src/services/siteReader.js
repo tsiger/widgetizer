@@ -1,9 +1,10 @@
 import fs from "fs-extra";
-import path from "path";
+import path from "node:path";
 import { pageKey, pagesDir, globalKey, menuKey, menusDir } from "@widgetizer/core/contentAddress";
 import { CORE_WIDGETS_DIR } from "../config.js";
 import { getCoreWidgets } from "../controllers/coreWidgetsController.js";
 import { resolveSiteString } from "@widgetizer/core";
+import { dropNonText } from "@widgetizer/core/themeText";
 import { loadSiteStrings, readerFor } from "./siteStringsService.js";
 
 // Request-free, scope-first reads of a site's saved content. The editor's
@@ -70,8 +71,9 @@ export async function readWidgetSchemas(storage, scope) {
 
   async function readFolder(relPath, source) {
     try {
-      const schema = await readJson(storage, scope, `${relPath}/schema.json`);
-      if (schema == null) return null;
+      const raw = await readJson(storage, scope, `${relPath}/schema.json`);
+      if (raw == null) return null;
+      const schema = dropNonText("widget", raw);
       if (await storage.exists(scope, `${relPath}/preview.png`)) schema.hasPreview = true;
       Object.defineProperty(schema, "source", { value: { kind: source, path: relPath }, enumerable: false, configurable: true });
       return schema;
@@ -178,13 +180,13 @@ function mergeLocales(base, extra) {
 
 /** English labels for settings and widgets: core widget strings, then the theme's own. */
 export async function readLabelLocale(storage, scope) {
-  let core = {};
+  let core;
   try {
     core = JSON.parse(await fs.readFile(path.join(CORE_WIDGET_LOCALES_DIR, "en.json"), "utf8"));
   } catch {
     core = {};
   }
-  let theme = {};
+  let theme;
   try {
     theme = (await readJson(storage, scope, "locales/en.json")) ?? {};
   } catch {

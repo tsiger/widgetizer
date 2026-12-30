@@ -70,7 +70,11 @@ describe("SitePreviewLayout", () => {
 
     await act(async () => {
       window.dispatchEvent(
-        new MessageEvent("message", { data: { type: "NAVIGATE_PREVIEW", payload: { url: "/preview/about" } } }),
+        new MessageEvent("message", {
+          data: { type: "NAVIGATE_PREVIEW", payload: { url: "/preview/about" } },
+          origin: window.location.origin,
+          source: container.querySelector("iframe").contentWindow,
+        }),
       );
     });
 
@@ -79,14 +83,83 @@ describe("SitePreviewLayout", () => {
     await waitFor(() => expect(container.querySelector("iframe")?.getAttribute("src")).toBe("/render/about"));
   });
 
+  it("carries a link's section to the next render as the frame's #fragment", async () => {
+    const { container } = renderAt("/preview/home");
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "NAVIGATE_PREVIEW", payload: { url: "/preview/about", fragment: "our team" } },
+          origin: window.location.origin,
+          source: container.querySelector("iframe").contentWindow,
+        }),
+      );
+    });
+    await waitFor(() => expect(container.querySelector("iframe")?.getAttribute("src")).toBe("/render/about#our%20team"));
+  });
+
+  it("keeps the frame loaded when only the route's #section changes, so a spent render isn't reloaded", async () => {
+    const { container } = renderAt("/preview/about#team");
+    await waitFor(() => expect(container.querySelector("iframe")?.getAttribute("src")).toBe("/render/about#team"));
+    const frame = container.querySelector("iframe");
+
+    // A plain link to the page on screen (or Back to the entry without the hash).
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "NAVIGATE_PREVIEW", payload: { url: "/preview/about" } },
+          origin: window.location.origin,
+          source: frame.contentWindow,
+        }),
+      );
+    });
+    expect(container.querySelector("iframe")).toBe(frame);
+    expect(frame.getAttribute("src")).toBe("/render/about#team");
+  });
+
   it("ignores NAVIGATE_PREVIEW messages carrying a non-preview URL", async () => {
     const { container } = renderAt("/preview/home");
     await act(async () => {
       window.dispatchEvent(
-        new MessageEvent("message", { data: { type: "NAVIGATE_PREVIEW", payload: { url: "https://evil.example" } } }),
+        new MessageEvent("message", {
+          data: { type: "NAVIGATE_PREVIEW", payload: { url: "https://evil.example" } },
+          origin: window.location.origin,
+          source: container.querySelector("iframe").contentWindow,
+        }),
       );
     });
     // Still on the original route — the guard rejected the external URL.
+    expect(container.querySelector("iframe").getAttribute("src")).toBe("/render/home");
+  });
+
+  it("ignores NAVIGATE_PREVIEW from any origin but the preview's", async () => {
+    const { container } = renderAt("/preview/home");
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "NAVIGATE_PREVIEW", payload: { url: "/preview/about" } },
+          origin: "https://evil.example",
+          source: container.querySelector("iframe").contentWindow,
+        }),
+      );
+    });
+    expect(container.querySelector("iframe").getAttribute("src")).toBe("/render/home");
+  });
+
+  it("ignores NAVIGATE_PREVIEW from a preview-origin window that is not the frame on screen", async () => {
+    const { container } = renderAt("/preview/home");
+    // A frame replaced since (the stage keys its iframe by src), or any other
+    // window on the preview's origin.
+    for (const source of [window, null]) {
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { type: "NAVIGATE_PREVIEW", payload: { url: "/preview/about" } },
+            origin: window.location.origin,
+            source,
+          }),
+        );
+      });
+    }
     expect(container.querySelector("iframe").getAttribute("src")).toBe("/render/home");
   });
 });

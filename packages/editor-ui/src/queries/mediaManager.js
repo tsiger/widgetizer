@@ -34,6 +34,10 @@ import { uploadFormData } from "../lib/uploadRequest";
 // Per-project cache for media data to prevent redundant API calls
 const mediaCache = new Map(); // projectId -> { data, timestamp, promise }
 const CACHE_DURATION = 30000; // 30 seconds cache
+// Numbers each full list the server returns. An entry keeps the number of the
+// list it is based on (an upload adds to that list without changing it), so a
+// caller can tell whether the server was read again since it began.
+let fullLists = 0;
 
 /**
  * Fetch all media files for a project with caching and request deduplication.
@@ -45,7 +49,7 @@ const CACHE_DURATION = 30000; // 30 seconds cache
  */
 export async function getProjectMedia(projectId, forceRefresh = false) {
   const now = Date.now();
-  const cached = mediaCache.get(projectId);
+  let cached = mediaCache.get(projectId);
 
   // Return cached data if valid and not forcing refresh
   if (!forceRefresh && cached && cached.data && now - cached.timestamp < CACHE_DURATION) {
@@ -54,11 +58,25 @@ export async function getProjectMedia(projectId, forceRefresh = false) {
 
   // If there's already a fetch in progress for this project, wait for it
   if (cached && cached.promise) {
+    const listBefore = cached.list;
     try {
       return await cached.promise;
     } catch (error) {
-      // If the cached promise fails, log it and try fetching again below
       console.warn(`[MediaManager] Cached fetch promise failed, retrying. Reason: ${error.message}`);
+      // Retry once, from the entry as it is now: while this waited, an
+      // invalidation and a newer fetch may have replaced it. A list loaded since
+      // this call began answers it (even a forced one); a retry another caller
+      // already started is shared, success or failure; otherwise this retries.
+      const current = mediaCache.get(projectId);
+      if (current?.data && current.list !== listBefore) return current.data;
+      if (current?.promise) {
+        try {
+          return await current.promise;
+        } catch (retryError) {
+          rethrowQueryError(retryError, "Failed to get media files");
+        }
+      }
+      cached = current;
     }
   }
 
@@ -66,21 +84,26 @@ export async function getProjectMedia(projectId, forceRefresh = false) {
   const fetchPromise = (async () => {
     try {
       const data = await editorFetchJson("/media", {}, {
+        expect: "object",
         fallbackMessage: "Failed to get media files",
       });
 
-      // Update cache with successful data
-      mediaCache.set(projectId, {
-        data,
-        timestamp: Date.now(),
-        promise: null,
-      });
+      // Cached only while this is still the project's current fetch: one that
+      // invalidateMediaCache or a newer fetch replaced may hold older usage.
+      if (mediaCache.get(projectId)?.promise === fetchPromise) {
+        mediaCache.set(projectId, {
+          data,
+          list: ++fullLists,
+          timestamp: Date.now(),
+          promise: null,
+        });
+      }
 
       return data;
     } catch (error) {
       // Clear the promise on error so retry is possible
       const current = mediaCache.get(projectId);
-      if (current) {
+      if (current?.promise === fetchPromise) {
         mediaCache.set(projectId, { ...current, promise: null });
       }
       throw error;
@@ -126,6 +149,7 @@ function updateMediaCache(projectId, newFiles) {
     };
     mediaCache.set(projectId, {
       data: updatedData,
+      list: cached.list,
       timestamp: Date.now(),
       promise: null,
     });
@@ -204,6 +228,35 @@ export async function deleteProjectMedia(projectId, fileId) {
 }
 
 /**
+ * Save a media file's alt text, title and caption, for the default language or
+ * the one given. Only these three are per language; the binary and everything
+ * else about the file are shared. Invalidates the project's media cache, so
+ * image inputs and the Media page see the new text on their next load.
+ * @param {string} projectId - The ID of the project
+ * @param {string} fileId - The ID of the file
+ * @param {{alt?: string|null, title?: string|null, caption?: string|null}} metadata
+ * @param {string} [language] - The language being edited; omitted for the default
+ * @returns {Promise<{message: string, file: Object}>} The updated file
+ * @throws {Error} If the metadata cannot be saved
+ */
+export async function saveMediaMetadata(projectId, fileId, metadata, language) {
+  try {
+    const query = language ? `?language=${encodeURIComponent(language)}` : "";
+    const data = await editorFetchJson(`/media/${fileId}/metadata${query}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(metadata),
+    }, { fallbackMessage: "Failed to update metadata" });
+
+    invalidateMediaCache(projectId);
+
+    return data;
+  } catch (err) {
+    rethrowQueryError(err, "Failed to update metadata");
+  }
+}
+
+/**
  * Delete multiple media files from a project in a single operation.
  * Automatically invalidates the media cache if files were deleted.
  * @param {string} projectId - The ID of the project
@@ -242,6 +295,7 @@ export async function deleteMultipleMedia(projectId, fileIds) {
 export async function getMediaFileUsage(fileId) {
   try {
     return await editorFetchJson(`/media/${fileId}/usage`, {}, {
+      expect: "object",
       fallbackMessage: "Failed to get media usage",
     });
   } catch (error) {

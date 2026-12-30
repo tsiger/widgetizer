@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { API_URL } from "@widgetizer/editor-ui/lib/config";
@@ -28,6 +28,7 @@ function arrivalFor(finished) {
   } catch {
     // Without storage the window still arrives; it just might again after a later reload.
   }
+  if (target.path) return target.path;
   const query = new URLSearchParams({ pageId: target.page, ...(target.language ? { language: target.language } : {}), ...(target.section ? { section: target.section } : {}) });
   return `/page-editor?${query}`;
 }
@@ -78,12 +79,59 @@ function useInertOutside(active, overlayRef) {
   }, [active, overlayRef]);
 }
 
+const RETRY_MS = 1000;
+const AvailableContext = createContext(false);
+
+/** Whether this Widgetizer lets assistants in at all: the desktop app does, a self-run server doesn't. */
+export const useAssistantAvailable = () => useContext(AvailableContext);
+
+/**
+ * Coordinates this window with the assistant where the server has one. A server
+ * without it answers 404 (or 401 behind its login), and the app runs as if the
+ * assistant didn't exist.
+ */
+export default function AssistantCoordinator({ children }) {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let stopped = false;
+    let timer = null;
+    const ask = () =>
+      apiFetchJson("/api/assistant/status").then(
+        (answer) => {
+          if (!stopped) setStatus(answer ?? {});
+        },
+        (error) => {
+          if (stopped) return;
+          if (error.status === 404 || error.status === 401) return setStatus(false);
+          setFailed(true);
+          timer = setTimeout(ask, RETRY_MS);
+        },
+      );
+    ask();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, []);
+
+  if (status === null) return failed ? <p className="p-6 text-sm text-slate-600">{t("assistantJob.connecting")}</p> : null;
+  if (status === false) return children;
+  return (
+    <AvailableContext.Provider value={true}>
+      <ActiveCoordinator editorProtected={Boolean(status.editorProtected)}>{children}</ActiveCoordinator>
+    </AvailableContext.Provider>
+  );
+}
+
 /**
  * Keeps this window in step with assistant jobs: it holds the app until it knows
  * which version of the site it is loading, answers whether it has unsaved work
  * before a job starts, locks while a job runs, and reloads once the site changed.
  */
-export default function AssistantCoordinator({ children }) {
+function ActiveCoordinator({ editorProtected, children }) {
   const { t } = useTranslation();
   const [ready, setReady] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -98,13 +146,6 @@ export default function AssistantCoordinator({ children }) {
   const [undoError, setUndoError] = useState(null);
   const [, setClock] = useState(0);
   const activeSiteId = useProjectStore((state) => state.activeProject?.id ?? null);
-  const [editorProtected, setEditorProtected] = useState(false);
-
-  useEffect(() => {
-    apiFetchJson("/api/assistant/status")
-      .then((status) => setEditorProtected(Boolean(status?.editorProtected)))
-      .catch(() => {});
-  }, []);
   const baselineRef = useRef(null);
   const overlayRef = useRef(null);
 

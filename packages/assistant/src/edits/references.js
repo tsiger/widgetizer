@@ -1,17 +1,26 @@
+import { isNotFoundSlug } from "@widgetizer/core/contentAddress";
 import { toolError } from "../errors.js";
 
 const MEDIA_KEYS = new Set(["media", "file", "note"]);
-const LINK_KEYS = new Set(["text", "target", "page", "item"]);
+const LINK_KEYS = new Set(["text", "target", "page", "item", "fragment"]);
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const isMediaRef = (value) => isObject(value) && "media" in value && Object.keys(value).every((key) => MEDIA_KEYS.has(key));
 const isPageOrItemLink = (value) =>
   isObject(value) && ("page" in value || "item" in value) && Object.keys(value).every((key) => LINK_KEYS.has(key));
 
+// A place on the linked page: a section's id, kept in the stored address after the `#`.
+function fragmentOf(value) {
+  if (value == null || value === "") return "";
+  const id = String(value).replace(/^#/, "");
+  if (!/^[^\s#"'<>]+$/.test(id)) throw toolError("INVALID_EDIT", `"${value}" isn't a place on a page; use a section's id.`);
+  return `#${id}`;
+}
+
 /**
  * Turn the references the read tools hand out into stored values: `{ media: id }` into the
  * library file's path, and `{ text, page }` / `{ text, item: { type, slug } }` into the
- * editor's stable link shape. Anything that doesn't resolve on the open site is refused.
+ * editor's stable link shape. A `fragment` names a section on that page. Anything that doesn't resolve on the open site is refused.
  */
 export async function resolveReferences(operations, { reader, scope, lang }) {
   let schemas = null;
@@ -33,15 +42,19 @@ export async function resolveReferences(operations, { reader, scope, lang }) {
     }
     if (isPageOrItemLink(value)) {
       const link = { text: value.text ?? "", target: value.target ?? "_self" };
+      const fragment = fragmentOf(value.fragment);
       if (typeof value.page === "string") {
         const page = await reader.readPage(scope, value.page, lang);
         if (!page?.uuid) throw toolError("INVALID_EDIT", `There's no page "${value.page}" in ${lang.language} to link to.`);
-        return { ...link, href: `${value.page}.html`, pageUuid: page.uuid };
+        if (isNotFoundSlug(page.slug ?? value.page)) {
+          throw toolError("INVALID_EDIT", "That is the page visitors get for a missing address, so nothing links to it.");
+        }
+        return { ...link, href: `${value.page}.html${fragment}`, pageUuid: page.uuid };
       }
       const { type, slug } = isObject(value.item) ? value.item : {};
       const item = type && slug ? await reader.collectionItem(scope, String(type), String(slug), lang).catch(() => null) : null;
       if (!item?.uuid) throw toolError("INVALID_EDIT", `There's no ${type ?? "collection"} item "${slug}" in ${lang.language} to link to.`);
-      return { ...link, href: `${await slugPrefix(type)}/${slug}.html`, collectionType: type, collectionItemUuid: item.uuid };
+      return { ...link, href: `${await slugPrefix(type)}/${slug}.html${fragment}`, collectionType: type, collectionItemUuid: item.uuid };
     }
     if (isObject(value)) {
       const out = {};

@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { readFileSync } from "fs";
-import { resolve } from "path";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 // Read package.json to get version
 const packageJson = JSON.parse(readFileSync("./package.json", "utf8"));
@@ -27,10 +27,21 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(packageJson.version),
     __APP_NAME__: JSON.stringify("Widgetizer Desktop"),
   },
+  optimizeDeps: {
+    entries: ["index.html"],
+  },
   server: {
     port: 3000,
     watch: {
-      ignored: ["**/data/**", "**/themes/**"],
+      ignored: [
+        "**/data/**",
+        "**/themes/**",
+        "**/tmp/**",
+        "**/temp/**",
+        "**/temp-webp/**",
+        "**/dist-electron/**",
+        "**/docs-website/**",
+      ],
     },
   },
 });

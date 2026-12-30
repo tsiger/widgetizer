@@ -18,7 +18,7 @@ afterAll(async () => {
 
 describe("server shutdown", () => {
   it("lets a save that was already running finish before closing", async () => {
-    const { server, shutdown, releaseDataFolder } = await startOssServer({ defaultPort: 0 });
+    const { server, shutdown, releaseDataFolder } = await startOssServer({ defaultPort: 0, assistant: true });
     const port = server.address().port;
     const body = JSON.stringify({ general: { language: "en" } });
 

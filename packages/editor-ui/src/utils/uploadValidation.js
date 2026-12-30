@@ -57,15 +57,24 @@ export function createRejectedFile(originalName, reason) {
   return { originalName, reason };
 }
 
+// A too-large refusal in the same shape the server uses for a file over the
+// limit, so a shell's `formatUploadRefusal` words both alike.
+function tooLargeRefusal(file, maxSizeMB) {
+  return {
+    ...createRejectedFile(file.name, tooLargeReason(file, maxSizeMB)),
+    code: "FILE_TOO_LARGE",
+    limitBytes: Math.round(maxSizeMB * 1024 * 1024),
+    sizeBytes: file.size,
+  };
+}
+
 export function validateFileSizes(files, { maxSizeMB }) {
   const valid = [];
   const rejected = [];
 
   for (const file of files) {
     if (maxSizeMB != null && file.size > maxSizeMB * 1024 * 1024) {
-      rejected.push(
-        createRejectedFile(file.name, `File is too large (${toMegabytes(file.size)}MB). Maximum allowed size is ${maxSizeMB}MB.`),
-      );
+      rejected.push(tooLargeRefusal(file, maxSizeMB));
     } else {
       valid.push(file);
     }
@@ -97,7 +106,7 @@ export function validateZipFiles(files, { maxSizeMB, multiple = false } = {}) {
 
     if (maxSizeMB != null && file.size > maxSizeMB * 1024 * 1024) {
       rejected.push(
-        createRejectedFile(file.name, `File is too large (${toMegabytes(file.size)}MB). Maximum allowed size is ${maxSizeMB}MB.`),
+        createRejectedFile(file.name, tooLargeReason(file, maxSizeMB)),
       );
       continue;
     }
@@ -108,7 +117,12 @@ export function validateZipFiles(files, { maxSizeMB, multiple = false } = {}) {
   return { valid, rejected };
 }
 
-function formatDropzoneError(error, file) {
+function tooLargeReason(file, maxSizeMB) {
+  const size = `File is too large (${toMegabytes(file.size)}MB).`;
+  return maxSizeMB != null ? `${size} Maximum allowed size is ${maxSizeMB}MB.` : size;
+}
+
+function formatDropzoneError(error, file, maxSizeMB) {
   if (error.code === "too-many-files") {
     return "Please upload only one file.";
   }
@@ -118,14 +132,20 @@ function formatDropzoneError(error, file) {
   }
 
   if (error.code === "file-too-large") {
-    return `File is too large (${toMegabytes(file.size)}MB).`;
+    return tooLargeReason(file, maxSizeMB);
   }
 
   return error.message || "File was rejected.";
 }
 
-export function mapDropzoneRejections(fileRejections) {
-  return fileRejections.map(({ file, errors }) =>
-    createRejectedFile(file.name, errors.map((error) => formatDropzoneError(error, file)).join(" ")),
-  );
+/**
+ * @param {Array<{ file: File, errors: Array<{ code: string, message?: string }> }>} fileRejections - react-dropzone's rejections
+ * @param {{ maxSizeMB?: number }} [options] - the limit the drop zone enforced, so a too-large refusal names it
+ */
+export function mapDropzoneRejections(fileRejections, { maxSizeMB } = {}) {
+  return fileRejections.map(({ file, errors }) => {
+    const reason = errors.map((error) => formatDropzoneError(error, file, maxSizeMB)).join(" ");
+    const tooLarge = maxSizeMB != null && errors.length === 1 && errors[0].code === "file-too-large";
+    return tooLarge ? { ...tooLargeRefusal(file, maxSizeMB), reason } : createRejectedFile(file.name, reason);
+  });
 }

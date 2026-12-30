@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { reportThemeRefreshFailed } from "../../lib/themeUpdateListeners.js";
 import useProjectStore, { useDefaultLanguage } from "../../stores/projectStore";
 import usePageListStore from "../../stores/pageListStore";
 import { getAllPages } from "../../queries/pageManager";
@@ -65,6 +66,7 @@ export default function Sidebar() {
       } catch {
         if (!isCancelled) {
           setHasPages(false);
+          reportThemeRefreshFailed(activeProject?.id);
         }
       }
     }

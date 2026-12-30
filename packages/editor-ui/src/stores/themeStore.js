@@ -90,7 +90,7 @@ const useThemeStore = create((set, get) => {
 
     let result;
     try {
-      result = await saveThemeSettingChanges(projectId, changes, sent);
+      result = await saveThemeSettingChanges(projectId, changes);
     } catch (err) {
       if (err?.status === 409 && CONFLICT_CODES.has(err.code)) return resolveConflict(projectId, generation, err);
       throw err;
@@ -112,7 +112,7 @@ const useThemeStore = create((set, get) => {
     if (result.theme) {
       dropped = adoptOver(result.theme);
     } else if (discardedTo() || result.warnings.some((warning) => warning.code === "VALUE_CORRECTED")) {
-      // The whole-file fallback returns no file; read back what it corrected —
+      // An answer that carries no file: read back what the save corrected —
       // or, for a draft discarded meanwhile, what it saved: rebaselining to the
       // sent values under the reverted draft would leave a dirty draft that the
       // next save sends back over the saved one.
@@ -126,8 +126,8 @@ const useThemeStore = create((set, get) => {
 
     invalidateMediaCache(projectId);
     // `adopted`: the store now holds the server's copy (false only when the
-    // whole-file fallback saved a draft that was not discarded, without
-    // returning or correcting anything).
+    // answer carried no file, for a draft that was not discarded and a save
+    // that corrected nothing).
     return { warnings: [...result.warnings, ...dropped], adopted };
   };
 
@@ -360,6 +360,18 @@ const useThemeStore = create((set, get) => {
       const onTop = untouched ? [] : diffThemeSettings(get().originalSettings ?? fresh, get().settings);
       adoptServerTheme(fresh, onTop, expectedDraft);
       return fresh;
+    },
+
+    /**
+     * Take the theme a theme update left on the server, under the user's unsaved
+     * changes, for a store that has settings loaded. The caller read it after the
+     * update and after any save that ran since.
+     * @returns {Array<{ id: string, code: string }>} unsaved changes that could not
+     *   be kept, because the theme no longer has that setting
+     */
+    adoptUpdatedTheme: (serverTheme) => {
+      const { originalSettings, settings } = get();
+      return adoptServerTheme(serverTheme, diffThemeSettings(originalSettings, settings), originalSettings);
     },
 
     /**

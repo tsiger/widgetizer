@@ -201,7 +201,7 @@ beforeAll(async () => {
   await writeTheme();
   builder = await import("@widgetizer/builder-server");
   const { startOssServer } = await import("../../server-common.js");
-  started = await startOssServer({ defaultPort: 0 });
+  started = await startOssServer({ defaultPort: 0, assistant: true });
   base = `http://127.0.0.1:${started.server.address().port}`;
   await api("PUT", "/api/settings", { assistant: { enabled: true } });
   await started.enableAssistant();
@@ -748,5 +748,153 @@ describe("the other edit families", () => {
     expect(finished.structuredContent.job.completion.navigate).toMatchObject({ page: "people" });
     await api("DELETE", "/api/pages/people");
   });
-});
 
+  it("sends a menu back as read_menus gave it without losing what its items point to", async () => {
+    const { jobId } = await startJob("Menu round trip");
+    await call("create_item", { jobId, type: "news", slug: "launch", settings: { title: "Launch", date: "2026-10-01" } });
+    const items = [
+      { label: "Home", page: "index", fragment: "hello", items: [{ label: "Launch", item: { type: "news", slug: "launch" } }] },
+      { label: "Blog", link: "https://example.com" },
+    ];
+    expect((await call("update_menu", { jobId, menu: "main-menu", items })).error ?? null).toBeNull();
+    const file = projectFile("menus", "main-menu.json");
+    const before = JSON.parse(await fs.readFile(file, "utf8")).items;
+    expect(before[0]).toMatchObject({ link: "index.html#hello", pageUuid: expect.any(String) });
+    expect(before[0].items[0]).toMatchObject({ collectionType: "news", collectionItemUuid: expect.any(String) });
+
+    const shown = (await call("read_menus", { menu: "main-menu" })).structuredContent.menu.items;
+    expect(shown[0]).toMatchObject({ page: "index", fragment: "hello" });
+    expect(shown[0].items[0]).toMatchObject({ item: { type: "news", slug: "launch" } });
+    expect((await call("update_menu", { jobId, menu: "main-menu", items: shown })).error ?? null).toBeNull();
+    expect(JSON.parse(await fs.readFile(file, "utf8")).items).toMatchObject(before);
+    await call("stop_job", { jobId });
+  });
+
+  it("asks before replacing most of a menu, but not for moving, translating or relinking its items", async () => {
+    const file = projectFile("menus", "main-menu.json");
+    const original = await fs.readFile(file, "utf8");
+    const menu = JSON.parse(original);
+    const item = (label, link, id) => ({ ...(id ? { id } : {}), label, link, items: [] });
+    for (const ids of [["a", "b", "c"], []]) {
+      const [home, news, about] = [item("Home", "index.html", ids[0]), item("News", "news.html", ids[1]), item("About", "about.html", ids[2])];
+      await fs.writeFile(file, JSON.stringify({ ...menu, items: [home, news, about] }));
+      const { jobId } = await startJob("Menu limits");
+      const send = (items) => call("update_menu", { jobId, menu: "main-menu", items });
+      expect((await send([about, { ...home, items: [news] }])).error ?? null).toBeNull();
+      expect((await send([{ ...home, label: "Start" }, { ...news, label: "Nyheter" }, { ...about, label: "Om" }])).error ?? null).toBeNull();
+      expect((await send([home, item("Contact", "contact.html"), item("Prices", "prices.html")])).error.code).toBe("NEEDS_APPROVAL");
+      await call("stop_job", { jobId });
+    }
+    const { jobId } = await startJob("One page");
+    const sections = (labels) => labels.map((label) => ({ label, page: "index", fragment: label.toLowerCase() }));
+    const send = (labels) => call("update_menu", { jobId, menu: "main-menu", items: sections(labels) });
+    await fs.writeFile(file, JSON.stringify({ ...menu, items: [] }));
+    expect((await send(["Team", "Services", "Pricing"])).error ?? null).toBeNull();
+    await call("finish_job", { jobId });
+    const next = (await startJob("One page again")).jobId;
+    const replaced = await call("update_menu", { jobId: next, menu: "main-menu", items: sections(["Contact", "FAQ", "Testimonials"]) });
+    expect(replaced.error.code).toBe("NEEDS_APPROVAL");
+    await call("stop_job", { jobId: next });
+    await fs.writeFile(file, original);
+  });
+
+  it("refuses a colour the site can't hold, and puts a setting back to its default", async () => {
+    const { jobId } = await startJob("Look");
+    const saved = async () => JSON.parse(await fs.readFile(projectFile("theme.json"), "utf8")).settings.global.colors[0];
+    await call("update_look", { jobId, changes: [{ id: "accent", value: "#123456" }] });
+    const refused = await call("update_look", { jobId, changes: [{ id: "accent", value: "teal" }] });
+    expect(refused.error).toMatchObject({ code: "INVALID_EDIT", message: expect.stringMatching(/#1a2b3c/) });
+    expect((await saved()).value).toBe("#123456");
+    const reset = await call("update_look", { jobId, changes: [{ id: "accent", value: null }] });
+    expect(reset.structuredContent.changed).toEqual(["accent"]);
+    expect(await saved()).not.toHaveProperty("value");
+    await call("update_look", { jobId, changes: [{ id: "accent", value: "#123456" }] });
+    expect((await call("update_look", { jobId, changes: [{ id: "accent" }] })).isError).toBe(true);
+    expect((await saved()).value).toBe("#123456");
+    await call("stop_job", { jobId });
+  });
+
+  it("describes an image in the library", async () => {
+    const form = new FormData();
+    const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    form.append("files", new Blob([pixel], { type: "image/png" }), "bread.png");
+    const uploaded = await fetch(`${base}/api/media`, { method: "POST", headers: { origin: base, "x-project-id": project.id }, body: form });
+    const file = (await uploaded.json()).processedFiles[0];
+    const { jobId } = await startJob("Alt text");
+    const result = await call("update_media_details", { jobId, media: file.id, alt: "A loaf of bread" });
+    expect(result.error ?? null).toBeNull();
+    expect(builder.getMediaFileById(project.id, file.id).metadata.alt).toBe("A loaf of bread");
+    await call("stop_job", { jobId });
+  });
+
+  it("clears a page's sharing image", async () => {
+    const { jobId } = await startJob("Sharing image");
+    await call("update_page", { jobId, page: "index", seo: { og_title: "Hi" } });
+    expect((await call("update_page", { jobId, page: "index", seo: { og_image: null } })).error ?? null).toBeNull();
+    expect(JSON.parse(await fs.readFile(projectFile("pages", "index.json"), "utf8")).seo).toMatchObject({ og_title: "Hi", og_image: "" });
+    expect((await call("update_page", { jobId, page: "index", seo: { og_image: "cake.jpg" } })).error.code).toBe("INVALID_EDIT");
+    await call("stop_job", { jobId });
+  });
+
+  it("keeps the 404 page's address and search settings, and never links to it", async () => {
+    await api("POST", "/api/pages", { name: "Not found", slug: "404" });
+    const { jobId } = await startJob("Not found page");
+    expect((await call("update_page", { jobId, page: "404", slug: "missing" })).error.message).toMatch(/stays 404/);
+    expect((await call("update_page", { jobId, page: "404", seo: { robots: "index,follow" } })).error.message).toMatch(/search engines skip it/);
+    expect((await call("update_page", { jobId, page: "404", name: "Oops" })).error ?? null).toBeNull();
+    const linked = await call("update_menu", { jobId, menu: "main-menu", items: [{ label: "Oops", page: "404" }] });
+    expect(linked.error.message).toMatch(/nothing links to it/);
+    await call("stop_job", { jobId });
+    await api("DELETE", "/api/pages/404");
+  });
+
+  it("sends the windows to the pages list after a job that only deleted a page", async () => {
+    await api("POST", "/api/pages", { name: "Old", slug: "old" });
+    const { jobId } = await startJob("Delete");
+    const args = { jobId, page: "old" };
+    const approvalId = await approve(await call("delete_page", args));
+    await call("delete_page", { ...args, approvalId });
+    const finished = await call("finish_job", { jobId });
+    expect(finished.structuredContent.job.completion.navigate).toEqual({ path: "/pages?language=en" });
+  });
+
+  it("reads and edits a page whose section order names a missing and a repeated section", async () => {
+    const file = projectFile("pages", "index.json");
+    const original = await fs.readFile(file, "utf8");
+    const page = JSON.parse(original);
+    await fs.writeFile(file, JSON.stringify({ ...page, widgetsOrder: ["hello", "gone", "hello"] }));
+    const shown = (await call("read_page", { page: "index" })).structuredContent;
+    expect(shown.sections.map((section) => section.id)).toEqual(["hello"]);
+    const { jobId } = await startJob("Repeated ids");
+    const result = await edit({ jobId, page: "index", basedOn: shown.version, operations: [{ op: "update", section: "hello", settings: { title: "Once" } }] });
+    expect(result.error ?? null).toBeNull();
+    expect(JSON.parse(await fs.readFile(file, "utf8")).widgetsOrder.filter((id) => id === "hello")).toHaveLength(1);
+    await call("stop_job", { jobId });
+    await fs.writeFile(file, original);
+  });
+
+  it("another assistant can't stop the job", async () => {
+    const { jobId } = await startJob("Mine");
+    const mine = bridge.session;
+    await bridge.open();
+    expect((await call("stop_job", { jobId })).error.code).toBe("JOB_NOT_YOURS");
+    await bridge.close();
+    bridge.session = mine;
+    expect((await call("stop_job", { jobId })).structuredContent.job.state).toBe("stopped");
+  });
+
+  it("removes a deleted site's Undo copies", async () => {
+    const extra = (await api("POST", "/api/projects", { name: "Short lived", theme: THEME })).data;
+    const main = project;
+    project = extra;
+    await api("PUT", `/api/projects/active/${extra.id}`);
+    const { jobId } = await startJob("Copy");
+    await call("stop_job", { jobId });
+    const copies = path.join(dataRoot, "assistant", "snapshots", extra.id);
+    expect((await fs.readdir(copies)).length).toBeGreaterThan(0);
+    project = main;
+    await api("PUT", `/api/projects/active/${main.id}`);
+    expect((await api("DELETE", `/api/projects/${extra.id}`)).status).toBe(200);
+    await expect(fs.access(copies)).rejects.toThrow();
+  });
+});

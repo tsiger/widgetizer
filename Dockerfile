@@ -10,28 +10,34 @@
 # ---------------------------------------------------------------------------
 # Stage 1 (build): install every dependency and compile the frontend bundle.
 # ---------------------------------------------------------------------------
-FROM node:20-slim AS builder
+# Both stages use the floating Node 24 tag on purpose: whoever builds the image
+# gets the newest Node 24 release and its security fixes, with no pin to bump.
+# Keep the two stages on the same tag so the native modules installed here match
+# the runtime. (The node-brotli-usage rule wants a pinned patch release; the
+# floating tag is the deliberate choice, and it resolves to a fixed release.)
+# nosemgrep: node-brotli-usage
+FROM node:24-slim AS builder
 WORKDIR /app
-
-# Toolchain used to compile native modules (better-sqlite3, sharp) from source
-# when no prebuilt binary is available. It only lives in this build stage, so it
-# never bloats the final image.
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3 make g++ ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
 
 # Copy only the manifests first so the `npm ci` layer stays cached until a
 # dependency actually changes. This is an npm-workspaces monorepo, so every
 # workspace package.json must exist before install.
 # (Adding a new package under packages/? Add a matching COPY line here.)
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 COPY packages/core/package.json ./packages/core/
 COPY packages/render-engine/package.json ./packages/render-engine/
 COPY packages/builder-server/package.json ./packages/builder-server/
 COPY packages/editor-ui/package.json ./packages/editor-ui/
 COPY packages/adapters-local/package.json ./packages/adapters-local/
 
-RUN npm ci
+# better-sqlite3 and sharp ship prebuilt Linux binaries, so nothing is compiled
+# and no install script is needed: --ignore-scripts keeps npm from running
+# better-sqlite3's node-gyp step anyway (it builds nothing, but node-gyp needs
+# Python and make just to start), so the image needs no build tools at all.
+# On dependency upgrades, check for new install steps (a package's own install
+# scripts, an implicit node-gyp build from a binding.gyp, workspace hooks), then
+# verify the frontend build and that SQLite and Sharp load after the prune.
+RUN npm ci --ignore-scripts
 
 # Copy the rest of the source (node_modules, dist, data, .env* are excluded via
 # .dockerignore so host artifacts never leak in).
@@ -43,13 +49,15 @@ RUN printf 'VITE_API_URL=\n' > .env.production \
   && npm run build
 
 # Drop devDependencies (electron, vite, vitest, ...) while keeping the
-# already-compiled native modules. This is what makes the runtime image small.
+# native modules' binaries. This is what makes the runtime image small.
 RUN npm prune --omit=dev
 
 # ---------------------------------------------------------------------------
 # Stage 2 (runtime): just Node + the built app. No build tools, no dev deps.
 # ---------------------------------------------------------------------------
-FROM node:20-slim AS runtime
+# Same floating tag as the build stage (see the note there).
+# nosemgrep: node-brotli-usage
+FROM node:24-slim AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -66,7 +74,8 @@ COPY --from=builder --chown=node:node /app ./
 RUN mkdir -p /data && chown node:node /data
 USER node
 
-EXPOSE 3001
+# 3001: the app; 3002: the export viewer (one above the app's port).
+EXPOSE 3001 3002
 VOLUME ["/data"]
 
 # Liveness probe against the built-in health endpoint.

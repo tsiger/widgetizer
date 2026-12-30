@@ -13,8 +13,9 @@
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
+import crypto from "node:crypto";
 
 const TEST_ROOT = path.join(os.tmpdir(), `widgetizer-backup-checks-${Date.now()}`);
 const TEST_DATA_DIR = path.join(TEST_ROOT, "data");
@@ -24,15 +25,15 @@ process.env.NODE_ENV = "test";
 
 const { DATA_DIR, getThemeDir, getProjectDir } = await import("../config.js");
 const { LocalAssetStorageAdapter, LocalStorageAdapter } = await import("@widgetizer/adapters-local");
-const { createProject, exportProject, importProject } = await import("../controllers/projectController.js");
-const { uploadTheme } = await import("../controllers/themeController.js");
+const { createProject, exportProject, getAllProjects, importProject } = await import("../controllers/projectController.js");
+const { invalidateThemeSourceCache, uploadTheme } = await import("../controllers/themeController.js");
 const { extractZipSafely } = await import("../utils/zipSafety.js");
 const { closeDb } = await import("../db/index.js");
 const projectRepo = await import("../db/repositories/projectRepository.js");
 const mediaRepo = await import("../db/repositories/mediaRepository.js");
-const { PassThrough } = await import("stream");
+const { PassThrough } = await import("node:stream");
 const AdmZip = (await import("adm-zip")).default;
-const archiver = (await import("archiver")).default;
+const { ZipArchive } = await import("archiver");
 
 const THEME = "__backup_checks_theme__";
 
@@ -79,7 +80,7 @@ async function backupOf(projectId) {
 /** A ZIP built by archiver from [name, content] pairs, names kept exactly as given. */
 function archiverZip(entries) {
   return new Promise((resolve, reject) => {
-    const archive = archiver("zip");
+    const archive = new ZipArchive();
     const chunks = [];
     archive.on("data", (c) => chunks.push(c));
     archive.on("error", reject);
@@ -186,6 +187,27 @@ describe("a backup made by the app", () => {
     assert.equal(file.translations?.el?.alt, "Fotografia");
   });
 
+  it("imports with its theme not installed, and lists under the theme name it carries", async () => {
+    const themeDir = getThemeDir(THEME);
+    const away = path.join(TEST_ROOT, "theme-moved-away");
+    await fs.move(themeDir, away);
+    invalidateThemeSourceCache(THEME);
+    try {
+      const res = await importBuffer(sourceBackup);
+      assert.equal(res._status, 201, JSON.stringify(res._json));
+      assert.equal(await fs.pathExists(path.join(getProjectDir(res._json.folderName), "layout.liquid")), true);
+
+      const list = mockRes();
+      await getAllProjects(mockReq(), list);
+      const listed = list._json.find((project) => project.id === res._json.id);
+      assert.equal(listed.themeName, "Backup Checks");
+      assert.equal(listed.hasThemeUpdate, false);
+    } finally {
+      await fs.move(away, themeDir);
+      invalidateThemeSourceCache(THEME);
+    }
+  });
+
   it("imports a text-only project that compresses well", async () => {
     const pages = {};
     for (let i = 0; i < 40; i++) {
@@ -193,6 +215,37 @@ describe("a backup made by the app", () => {
     }
     const res = await importBuffer(rebuilt(sourceBackup, pages));
     assert.equal(res._status, 201, JSON.stringify(res._json));
+  });
+});
+
+describe("a backup download the client abandons", () => {
+  it("stops and the request finishes", async () => {
+    // Incompressible and large, so the download is still mid-file when the client leaves.
+    const big = path.join(getProjectDir(source.folderName), "uploads", "files", "big.bin");
+    await fs.outputFile(big, crypto.randomBytes(32 * 1024 * 1024));
+    try {
+      const res = new PassThrough();
+      Object.assign(res, {
+        _status: 200, headersSent: false,
+        status(c) { res._status = c; return res; },
+        json(d) { res._json = d; return res; },
+        setHeader() { return res; },
+      });
+      // The client leaves a megabyte in, partway through the large file.
+      let received = 0;
+      res.on("data", (chunk) => {
+        received += chunk.length;
+        if (received > 1024 * 1024 && !res.destroyed) res.destroy();
+      });
+      const exporting = exportProject(mockReq({ params: { projectId: source.id } }), res);
+      const outcome = await Promise.race([
+        exporting.then(() => "finished"),
+        new Promise((resolve) => setTimeout(() => resolve("still running"), 3000)),
+      ]);
+      assert.equal(outcome, "finished", "an abandoned backup download must stop, not run on");
+    } finally {
+      await fs.remove(big);
+    }
   });
 });
 
@@ -262,7 +315,7 @@ describe("a ZIP bomb", () => {
   it("is refused as a theme upload too, and nothing is installed", async () => {
     const zip = new AdmZip();
     zip.addFile("bomb-theme/theme.json", Buffer.from(JSON.stringify({ name: "Bomb", version: "1.0.0", author: "x" })));
-    zip.addFile("bomb-theme/screenshot.png", Buffer.from("png"));
+    zip.addFile("bomb-theme/screenshot.webp", Buffer.from("png"));
     zip.addFile("bomb-theme/layout.liquid", Buffer.from("<html></html>"));
     zip.addFile("bomb-theme/assets/padding.css", Buffer.alloc(30 * 1024 * 1024));
     zip.addFile("bomb-theme/templates/index.json", Buffer.from("{}"));
@@ -311,6 +364,41 @@ describe("ZIP entries that are not plain paths, or not intact", () => {
     await assert.rejects(() => extractZipSafely(zip, buffer.length, path.join(TEST_ROOT, "bad-crc")), /damaged/);
   });
 
+  // A refused entry must not get its target opened: a write stream opened and
+  // then abandoned keeps its file descriptor until the process exits.
+  for (const [label, spoil, refusal] of [
+    ["is encrypted", (entry) => (entry.header.flags |= 1), /encrypted entry/],
+    ["uses an unknown compression method", (entry) => (entry.header.method = 99), /compression method/],
+    [
+      "cannot be read",
+      (entry) => (entry.getCompressedData = () => {
+        throw new Error("bad data");
+      }),
+      /damaged/,
+    ],
+  ]) {
+    it(`never opens the target of an entry that ${label}`, async () => {
+      const source = new AdmZip();
+      source.addFile("theme/refused.txt", Buffer.from("refused content"));
+      const buffer = source.toBuffer();
+      const zip = new AdmZip(buffer);
+      spoil(zip.getEntries()[0]);
+      const dest = path.join(TEST_ROOT, `refused-${Math.random().toString(36).slice(2)}`);
+      const opened = [];
+      const createWriteStream = fs.createWriteStream;
+      fs.createWriteStream = (target, ...rest) => {
+        opened.push(target);
+        return createWriteStream.call(fs, target, ...rest);
+      };
+      try {
+        await assert.rejects(() => extractZipSafely(zip, buffer.length, dest), refusal);
+      } finally {
+        fs.createWriteStream = createWriteStream;
+      }
+      assert.deepEqual(opened, [], "no write stream may be opened for a refused entry");
+    });
+  }
+
   it("reads backslash folders and empty files as adm-zip did", async () => {
     const zip = new AdmZip();
     zip.addFile("theme\\sub\\a.txt", Buffer.from("a"));
@@ -324,6 +412,17 @@ describe("ZIP entries that are not plain paths, or not intact", () => {
     const res = await importBuffer(Buffer.from("this is not a zip"));
     assert.equal(res._status, 400, JSON.stringify(res._json));
     assert.match(res._json.error, /not a readable ZIP/);
+  });
+
+  it("refuses a ZIP holding two files under one name", async () => {
+    const entries = new AdmZip(sourceBackup)
+      .getEntries()
+      .filter((entry) => !entry.isDirectory)
+      .map((entry) => [entry.entryName, entry.getData()]);
+    const [name, data] = entries.find(([n]) => n.startsWith("pages/"));
+    const res = await importBuffer(await archiverZip([...entries, [name, data]]));
+    assert.equal(res._status, 400, JSON.stringify(res._json));
+    assert.match(res._json.error, /more than one file under the same name/);
   });
 });
 

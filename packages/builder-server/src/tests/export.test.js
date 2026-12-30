@@ -16,12 +16,15 @@
  * Run with: node --test server/tests/export.test.js
  */
 
-import { describe, it, before, after } from "node:test";
+import { describe, it, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
+import crypto from "node:crypto";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
+import AdmZip from "adm-zip";
 
 // ============================================================================
 // Isolated test environment
@@ -412,6 +415,13 @@ before(async () => {
   // -----------------------------------------------------------
   // 7. Global widgets (header + footer)
   // -----------------------------------------------------------
+  // Their templates, as a theme ships them: a header or footer whose template
+  // is missing fails the export.
+  for (const name of ["header", "footer"]) {
+    const dir = path.join(projectDir, "widgets", "global", name);
+    await fs.outputFile(path.join(dir, "schema.json"), JSON.stringify({ type: name, displayName: name, settings: [] }));
+    await fs.outputFile(path.join(dir, "widget.liquid"), `<div class="site-${name}"></div>`);
+  }
   await fs.writeFile(
     path.join(pagesDir, "global", "header.json"),
     JSON.stringify(
@@ -548,6 +558,11 @@ before(async () => {
   await fs.writeFile(path.join(projectDir, "assets", ".DS_Store"), "junk");
   await fs.ensureDir(path.join(projectDir, "assets", "__MACOSX"));
   await fs.writeFile(path.join(projectDir, "assets", "__MACOSX", "foo"), "junk");
+  // Dot entries: never something to publish.
+  await fs.writeFile(path.join(projectDir, "assets", ".hidden-note.txt"), "private");
+  await fs.outputFile(path.join(projectDir, "assets", ".git", "config"), "[core]");
+  await fs.writeFile(path.join(projectDir, "assets", "css", ".env"), "SECRET=1");
+  await fs.outputFile(path.join(projectDir, "assets", ".well-known", "security.txt"), "Contact: x");
   // Render-time icon source — inlined into HTML at render, never fetched by pages.
   await fs.writeFile(path.join(projectDir, "assets", "icons.json"), JSON.stringify({ star: { body: "<svg/>" } }));
 
@@ -571,6 +586,8 @@ before(async () => {
 <div class="hero-slider">slides</div>`,
   );
   await fs.writeFile(path.join(widgetAssetsDir, "hero-slider.css"), ".hero { display: flex; }");
+  // A hidden folder holding a file with the enqueued name: never the one published.
+  await fs.outputFile(path.join(widgetAssetsDir, ".backup", "hero-slider.css"), ".hero { display: none; }");
   await fs.writeFile(path.join(widgetAssetsDir, "hero-slider.js"), "// slider init");
   // Uppercase extension + author query: the copier must match on the real
   // filename (any case), ignoring the query the tag emits in the URL.
@@ -788,6 +805,21 @@ describe("exportProject", () => {
     );
   });
 
+  it("leaves every dot-named file and folder of the project's assets out of the export", async () => {
+    const exportDir = await getLatestExportDir();
+    const dotEntries = [];
+    async function walk(dir) {
+      for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith(".")) dotEntries.push(path.relative(exportDir, path.join(dir, entry.name)));
+        if (entry.isDirectory()) await walk(path.join(dir, entry.name));
+      }
+    }
+    await walk(exportDir);
+    // `.well-known` counts only at the site's root, which assets/ is not.
+    assert.deepEqual(dotEntries, [], "no hidden note, .git folder, .env or assets/.well-known");
+    assert.ok(await fs.pathExists(path.join(exportDir, "assets", "css", "styles.css")), "its neighbours are still copied");
+  });
+
   it("copies image size variants", async () => {
     const exportDir = await getLatestExportDir();
     const mediumPath = path.join(exportDir, "assets", "images", "hero-medium.jpg");
@@ -832,6 +864,12 @@ describe("exportProject", () => {
     assert.ok(await fs.pathExists(widgetJs), "Used widget JS should be copied to assets/");
   });
 
+  it("publishes the widget's own asset, not a same-named file in a hidden folder", async () => {
+    const exportDir = await getLatestExportDir();
+    const published = await fs.readFile(path.join(exportDir, "assets", "hero-slider.css"), "utf8");
+    assert.equal(published, ".hero { display: flex; }");
+  });
+
   it("skips widget assets no page enqueued", async () => {
     const exportDir = await getLatestExportDir();
     const unusedCss = path.join(exportDir, "assets", "audio-player.css");
@@ -861,6 +899,8 @@ describe("exportProject", () => {
     assert.equal(manifest.projectName, "Export Test Project");
     assert.ok(manifest.exportedAt, "Should have exportedAt timestamp");
     assert.ok(manifest.widgetizerVersion, "Should have widgetizerVersion");
+    // The Site URL has no folder, so the site is served from the root.
+    assert.equal(manifest.sitePath, "/");
   });
 
   it("stamps manifest.assetVersion on the enqueued CSS/JS URLs in the exported HTML", async () => {
@@ -1053,6 +1093,158 @@ describe("concurrent exports are serialized per project", () => {
 });
 
 // ========================================================================
+// An export is built under a temporary name and renamed when complete
+// ========================================================================
+
+describe("unfinished exports leave no folder behind", () => {
+  const publishedNames = async () => (await fs.readdir(PUBLISH_DIR)).filter((n) => n.startsWith(`${PROJECT_FOLDER}-v`));
+
+  before(async () => {
+    await cleanExportHistory();
+  });
+
+  it("an export that fails after writing files removes its folder and records a failure", async () => {
+    const seeded = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    assert.equal(seeded._status, 200, JSON.stringify(seeded._json));
+    const before = await publishedNames();
+    const failing = exportRepo.getNextVersion(PROJECT_ID);
+
+    // The manifest is the export's last file: pages, assets and media are on disk by then.
+    const writeFile = fs.writeFile;
+    let sawBuiltFiles = false;
+    mock.method(fs, "writeFile", async (file, ...rest) => {
+      if (path.basename(String(file)) !== "manifest.json") return writeFile(file, ...rest);
+      sawBuiltFiles = await fs.pathExists(path.join(path.dirname(String(file)), "index.html"));
+      throw new Error("disk full");
+    });
+    let res;
+    try {
+      res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    } finally {
+      mock.restoreAll();
+    }
+
+    assert.equal(res._status, 500, JSON.stringify(res._json));
+    assert.ok(sawBuiltFiles, "the export had written its pages before it failed");
+    assert.deepEqual(await publishedNames(), before, "no folder for the failed version, under either name");
+    const [latest] = readExportHistory(PROJECT_ID);
+    assert.equal(latest.version, failing);
+    assert.equal(latest.status, "failed");
+    assert.equal(latest.outputDir, null);
+  });
+
+  it("the export after a failure ends in <folder>-v<N>, complete", async () => {
+    const next = exportRepo.getNextVersion(PROJECT_ID);
+
+    const res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    const dir = path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next}`);
+    assert.equal(res._json.outputDir, dir);
+    assert.ok(await fs.pathExists(path.join(dir, "index.html")));
+    assert.ok(await fs.pathExists(path.join(dir, "manifest.json")));
+    assert.ok(!(await fs.pathExists(`${dir}.partial`)), "the build folder was renamed, not copied");
+  });
+
+  it("the next export removes what a crash mid-export left, and only this project's", async () => {
+    const next = exportRepo.getNextVersion(PROJECT_ID);
+    const crashed = path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next + 40}.partial`);
+    const sameVersion = path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next}.partial`);
+    // A project whose folder is "<this one>-v2" builds its own exports under this name.
+    const otherProjects = path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v2-v1.partial`);
+    for (const dir of [crashed, sameVersion, otherProjects]) await fs.outputFile(path.join(dir, "stale.html"), "junk");
+
+    try {
+      const res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+
+      assert.equal(res._status, 200, JSON.stringify(res._json));
+      assert.ok(!(await fs.pathExists(crashed)), "a leftover from another version is removed");
+      assert.ok(!(await fs.pathExists(sameVersion)), "this version's build folder is gone after the rename");
+      assert.ok(
+        !(await fs.pathExists(path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next}`, "stale.html"))),
+        "a leftover's files do not reach the new export",
+      );
+      assert.ok(await fs.pathExists(otherProjects), "another project's build folder is left alone");
+    } finally {
+      await fs.remove(otherProjects);
+    }
+  });
+
+  it("fails, rather than ship its files, when a leftover at its own build folder cannot be removed", async () => {
+    const next = exportRepo.getNextVersion(PROJECT_ID);
+    const leftover = path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next}.partial`);
+    await fs.outputFile(path.join(leftover, "stale.html"), "from a crashed export");
+
+    // e.g. a file in it held open by another program, on Windows
+    const remove = fs.remove;
+    mock.method(fs, "remove", async (dir, ...rest) => {
+      if (path.resolve(String(dir)) === leftover) throw new Error("EBUSY: resource busy or locked");
+      return remove(dir, ...rest);
+    });
+    let res;
+    try {
+      res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    } finally {
+      mock.restoreAll();
+    }
+
+    try {
+      assert.equal(res._status, 500, JSON.stringify(res._json));
+      assert.ok(!(await fs.pathExists(path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next}`))), "no export under the final name");
+      const [latest] = readExportHistory(PROJECT_ID);
+      assert.equal(latest.version, next);
+      assert.equal(latest.status, "failed");
+    } finally {
+      await fs.remove(leftover);
+    }
+  });
+
+  it("removes the finished folder when its history row cannot be written", async () => {
+    const { getDb } = await import("../db/index.js");
+    const next = exportRepo.getNextVersion(PROJECT_ID);
+    getDb().exec(`CREATE TRIGGER no_success_rows BEFORE INSERT ON exports WHEN NEW.status = 'success'
+      BEGIN SELECT RAISE(ABORT, 'database is locked'); END`);
+    let res;
+    try {
+      res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    } finally {
+      getDb().exec("DROP TRIGGER no_success_rows");
+    }
+
+    assert.equal(res._status, 500, JSON.stringify(res._json));
+    const dir = path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next}`);
+    assert.ok(!(await fs.pathExists(dir)), "the finished folder is removed");
+    assert.ok(!(await fs.pathExists(`${dir}.partial`)));
+    const [latest] = readExportHistory(PROJECT_ID);
+    assert.equal(latest.version, next);
+    assert.equal(latest.status, "failed");
+  });
+
+  it("an error while trimming old exports leaves the new export a success", async () => {
+    const { getDb } = await import("../db/index.js");
+    const db = getDb();
+    // More rows than retention keeps, so this export's trim has rows to delete.
+    const first = exportRepo.getNextVersion(PROJECT_ID);
+    for (let v = first; v < first + 10; v++) exportRepo.recordExport(PROJECT_ID, v, null, "failed");
+    const next = exportRepo.getNextVersion(PROJECT_ID);
+    db.exec(`CREATE TRIGGER no_trim BEFORE DELETE ON exports
+      BEGIN SELECT RAISE(ABORT, 'database is locked'); END`);
+    let res;
+    try {
+      res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    } finally {
+      db.exec("DROP TRIGGER no_trim");
+    }
+
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    assert.ok(await fs.pathExists(path.join(PUBLISH_DIR, `${PROJECT_FOLDER}-v${next}`, "index.html")));
+    const [latest] = readExportHistory(PROJECT_ID);
+    assert.equal(latest.version, next);
+    assert.equal(latest.status, "success");
+  });
+});
+
+// ========================================================================
 // exportProject — validation and edge cases
 // ========================================================================
 
@@ -1187,6 +1379,18 @@ describe("exportProject without siteUrl", () => {
     const exportDir = res._json.outputDir;
     assert.ok(!(await fs.pathExists(path.join(exportDir, "sitemap.xml"))), "No sitemap without siteUrl");
     assert.ok(!(await fs.pathExists(path.join(exportDir, "robots.txt"))), "No robots.txt without siteUrl");
+    assert.equal((await fs.readJson(path.join(exportDir, "manifest.json"))).sitePath, "/");
+  });
+
+  it("records the Site URL's folder as the manifest's sitePath", async () => {
+    const data = await projectRepo.readProjectsData();
+    data.projects.find((p) => p.id === NO_URL_ID).siteUrl = "https://user.github.io/repo/";
+    await projectRepo.writeProjectsData(data);
+
+    const res = await callController(exportProject, { params: { projectId: NO_URL_ID } });
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    const manifest = await fs.readJson(path.join(res._json.outputDir, "manifest.json"));
+    assert.equal(manifest.sitePath, "/repo/");
   });
 
 });
@@ -1283,7 +1487,7 @@ describe("getExportFiles", () => {
 // downloadExport — ZIP streaming
 // ========================================================================
 
-describe("isExportableEntry (export ZIP system-junk filter)", () => {
+describe("isExportableEntry (what an export and its ZIP leave out)", () => {
   it("excludes OS/system metadata files anywhere in the tree", () => {
     assert.equal(isExportableEntry(".DS_Store"), false);
     assert.equal(isExportableEntry("assets/.DS_Store"), false);
@@ -1293,12 +1497,33 @@ describe("isExportableEntry (export ZIP system-junk filter)", () => {
     assert.equal(isExportableEntry("assets/__MACOSX/bar.css"), false);
   });
 
-  it("keeps real site files (including legitimate dotfiles)", () => {
+  it("excludes every file and folder whose name starts with a dot", () => {
+    assert.equal(isExportableEntry("assets/.hidden-note.txt"), false);
+    assert.equal(isExportableEntry("assets/.git"), false);
+    assert.equal(isExportableEntry("assets/.git/config"), false);
+    assert.equal(isExportableEntry("assets/css/.env"), false);
+    assert.equal(isExportableEntry(".htaccess"), false);
+    assert.equal(isExportableEntry(".nojekyll"), false);
+  });
+
+  it("reads a backslash in a name as a folder separator, as the ZIP does", () => {
+    // A file named `public\.hidden` on macOS or Linux unpacks as public/.hidden.
+    assert.equal(isExportableEntry("assets/public\\.hidden"), false);
+    assert.equal(isExportableEntry("assets\\.git\\config"), false);
+  });
+
+  it("keeps real site files, a dot inside a name included", () => {
     assert.equal(isExportableEntry("index.html"), true);
     assert.equal(isExportableEntry("assets/style.css"), true);
     assert.equal(isExportableEntry("assets/placeholder.svg"), true);
-    assert.equal(isExportableEntry(".nojekyll"), true);
+    assert.equal(isExportableEntry("assets/js/app.min.js"), true);
+  });
+
+  it("keeps .well-known at the export root only, and not a dot entry inside it", () => {
+    assert.equal(isExportableEntry(".well-known"), true);
     assert.equal(isExportableEntry(".well-known/security.txt"), true);
+    assert.equal(isExportableEntry(".well-known/.secret"), false);
+    assert.equal(isExportableEntry("assets/.well-known/security.txt"), false);
   });
 });
 
@@ -1318,14 +1543,39 @@ describe("downloadExport", () => {
     await fs.remove(path.join(PUBLISH_DIR, testExportDir));
   });
 
-  it("sets correct ZIP response headers", async () => {
-    const req = mockReq({
-      params: { exportDir: testExportDir },
-      scope: { projectId: PROJECT_ID, folderName: testExportDir },
+  /** A response that is a real writable stream, collecting what the ZIP sends. */
+  function streamRes() {
+    const res = new PassThrough();
+    const chunks = [];
+    res.on("data", (chunk) => chunks.push(chunk));
+    Object.assign(res, {
+      _status: 200,
+      _headers: {},
+      headersSent: false,
+      status(code) {
+        res._status = code;
+        return res;
+      },
+      json(data) {
+        res._json = data;
+        return res;
+      },
+      setHeader(key, value) {
+        res._headers[key] = value;
+        return res;
+      },
+      body: () => Buffer.concat(chunks),
     });
-    const res = mockRes();
+    return res;
+  }
 
-    // downloadExport pipes to res as a stream — we need a writable mock
+  const downloadReq = (exportDir) =>
+    mockReq({ params: { exportDir }, scope: { projectId: PROJECT_ID, folderName: exportDir } });
+
+  it("sets correct ZIP response headers", async () => {
+    const req = downloadReq(testExportDir);
+    const res = streamRes();
+
     await downloadExport(req, res);
 
     assert.equal(res._headers["Content-Type"], "application/zip");
@@ -1334,6 +1584,84 @@ describe("downloadExport", () => {
       "Content-Disposition should include dir name",
     );
     assert.ok(res._headers["Content-Disposition"].includes(".zip"), "Should have .zip extension");
+  });
+
+  it("zips folders (empty ones too), and leaves out dot entries and system junk", async () => {
+    const dir = "test-download-entries";
+    const full = path.join(PUBLISH_DIR, dir);
+    await fs.outputFile(path.join(full, "index.html"), "a");
+    await fs.outputFile(path.join(full, "assets", "css", "s.css"), "b");
+    await fs.ensureDir(path.join(full, "empty"));
+    await fs.outputFile(path.join(full, ".htaccess"), "c");
+    await fs.outputFile(path.join(full, "sub", ".hidden", "h.txt"), "d");
+    await fs.outputFile(path.join(full, "sub", "kept.txt"), "e");
+    await fs.outputFile(path.join(full, ".well-known", "security.txt"), "f");
+    await fs.symlink("index.html", path.join(full, ".link"));
+    await fs.outputFile(path.join(full, ".DS_Store"), "junk");
+    await fs.outputFile(path.join(full, "assets", "Thumbs.db"), "junk");
+    await fs.outputFile(path.join(full, "__MACOSX", "x"), "junk");
+    // Links are kept as links and never followed — not into a folder of the
+    // export, and not out of it.
+    const outside = path.join(PUBLISH_DIR, "test-download-outside");
+    await fs.outputFile(path.join(outside, "secret.txt"), "outside the export");
+    await fs.symlink("index.html", path.join(full, "link.html"));
+    await fs.symlink("assets", path.join(full, "linkdir"));
+    await fs.symlink(path.relative(full, outside), path.join(full, "escape"));
+    try {
+      const res = streamRes();
+      const ended = new Promise((resolve) => res.on("end", resolve));
+      await downloadExport(downloadReq(dir), res);
+      await ended;
+      const entries = new AdmZip(res.body()).getEntries();
+      const names = entries.map((entry) => entry.entryName).sort();
+      assert.deepEqual(names, [
+        ".well-known/",
+        ".well-known/security.txt",
+        "assets/",
+        "assets/css/",
+        "assets/css/s.css",
+        "empty/",
+        "escape",
+        "index.html",
+        "link.html",
+        "linkdir",
+        "sub/",
+        "sub/kept.txt",
+      ]);
+      const SYMLINK = 0o120000;
+      const links = Object.fromEntries(
+        entries
+          .filter((entry) => ((entry.header.attr >>> 16) & 0o170000) === SYMLINK)
+          .map((entry) => [entry.entryName, entry.getData().toString()]),
+      );
+      assert.deepEqual(links, { escape: "../test-download-outside", "link.html": "index.html", linkdir: "assets" });
+    } finally {
+      await fs.remove(full);
+      await fs.remove(outside);
+    }
+  });
+
+  it("stops when the client abandons the download, and the request finishes", async () => {
+    const dir = "test-download-abandoned";
+    const full = path.join(PUBLISH_DIR, dir);
+    // Incompressible and large, so the download is still mid-file when the client leaves.
+    await fs.outputFile(path.join(full, "big.bin"), crypto.randomBytes(32 * 1024 * 1024));
+    try {
+      const res = streamRes();
+      // The client leaves a megabyte in, partway through the large file.
+      let received = 0;
+      res.on("data", (chunk) => {
+        received += chunk.length;
+        if (received > 1024 * 1024 && !res.destroyed) res.destroy();
+      });
+      const outcome = await Promise.race([
+        downloadExport(downloadReq(dir), res).then(() => "finished"),
+        new Promise((resolve) => setTimeout(() => resolve("still running"), 3000)),
+      ]);
+      assert.equal(outcome, "finished", "an abandoned download must stop, not run on");
+    } finally {
+      await fs.remove(full);
+    }
   });
 
   it("returns 400 when exportDir is missing", async () => {
@@ -1590,6 +1918,17 @@ describe("cleanupProjectExports", () => {
     assert.equal(exportsAfter.length, 0, "Project should have no export history");
   });
 
+  it("removes an unfinished export folder, also when the project has no history", async () => {
+    const crashed = path.join(PUBLISH_DIR, `${CLEANUP_FOLDER}-v3.partial`);
+    await fs.outputFile(path.join(crashed, "index.html"), "half an export");
+
+    const result = await cleanupProjectExports(CLEANUP_ID);
+
+    assert.equal(result.deletedHistory, false, "there was no history left to delete");
+    assert.equal(result.deletedDirs, 1);
+    assert.ok(!(await fs.pathExists(crashed)), "the unfinished folder is removed with the project's exports");
+  });
+
   it("throws for non-existent project (ownership check)", async () => {
     await assert.rejects(
       () => cleanupProjectExports("never-exported-uuid"),
@@ -1843,5 +2182,159 @@ describe("file asset export", () => {
       !html.includes("/uploads/images/"),
       "Exported HTML should not contain raw /uploads/images/ storage paths",
     );
+  });
+});
+
+describe("a widget's hidden folder", () => {
+  before(async () => {
+    await cleanExportHistory();
+  });
+
+  it("copies nothing from a widget's hidden folder", async () => {
+    // Which of two same-named files is copied last depends on the order a folder
+    // is read in, so the copies themselves are checked, not only the result.
+    const copy = fs.copy;
+    const sources = [];
+    mock.method(fs, "copy", async (src, ...rest) => {
+      sources.push(String(src));
+      return copy(src, ...rest);
+    });
+    let res;
+    try {
+      res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    } finally {
+      mock.restoreAll();
+    }
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    assert.ok(sources.some((src) => path.basename(src) === "hero-slider.css"), "the widget's CSS is copied");
+    assert.deepEqual(
+      sources.filter((src) => src.split(path.sep).includes(".backup")),
+      [],
+      "nothing in the widget's hidden folder is copied",
+    );
+    const published = await fs.readFile(path.join(res._json.outputDir, "assets", "hero-slider.css"), "utf8");
+    assert.equal(published, ".hero { display: flex; }");
+  });
+});
+
+// When the media library can't be read, the export copies every upload instead
+// of the used ones: the hidden-entry rule applies there too.
+describe("the copy-everything fallbacks for uploads", () => {
+  const uploadsDir = () => path.join(getProjectDir(PROJECT_FOLDER), "uploads");
+  const hidden = ["images/.hidden-note.txt", "images/.thumbs/hero.jpg", "files/.private.pdf", "files/.drafts/report.pdf"];
+
+  before(async () => {
+    await cleanExportHistory();
+  });
+
+  it("copies every upload but no hidden file or folder", async () => {
+    for (const rel of hidden) await fs.outputFile(path.join(uploadsDir(), rel), "hidden");
+    const { getDb } = await import("../db/index.js");
+    getDb().exec("ALTER TABLE media_files RENAME TO media_files_unreadable");
+    let res;
+    try {
+      res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    } finally {
+      getDb().exec("ALTER TABLE media_files_unreadable RENAME TO media_files");
+      for (const rel of hidden) await fs.remove(path.join(uploadsDir(), rel.split("/").slice(0, 2).join("/")));
+    }
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    const assetsDir = path.join(res._json.outputDir, "assets");
+    assert.ok(await fs.pathExists(path.join(assetsDir, "images", "unused.png")), "the fallback copied every image");
+    assert.ok(await fs.pathExists(path.join(assetsDir, "files", "unused-doc.pdf")), "the fallback copied every file");
+    for (const rel of hidden) {
+      assert.ok(!(await fs.pathExists(path.join(assetsDir, rel))), `${rel} is not published`);
+    }
+    assert.ok(!(await fs.pathExists(path.join(assetsDir, "images", ".thumbs"))));
+    assert.ok(!(await fs.pathExists(path.join(assetsDir, "files", ".drafts"))));
+  });
+});
+
+// A page file whose order names a widget more than once (written by hand, or
+// restored from a backup) renders it once.
+describe("exportProject — a page order that names a widget more than once", () => {
+  const repeatsPage = () => path.join(getProjectPagesDir(PROJECT_FOLDER), "repeats.json");
+  after(async () => {
+    await fs.remove(repeatsPage());
+  });
+
+  it("renders the widget once", async () => {
+    await fs.writeFile(
+      repeatsPage(),
+      JSON.stringify({
+        name: "Repeats",
+        slug: "repeats",
+        uuid: "page-uuid-repeats",
+        widgets: { "link-1": { type: "core-link", settings: { href: "/contact.html", text: "Only once, please" } } },
+        widgetsOrder: ["link-1", "link-1", "link-1"],
+      }),
+    );
+    const res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    const html = await fs.readFile(path.join(await getLatestExportDir(), "repeats.html"), "utf8");
+    assert.equal(html.split("Only once, please").length - 1, 1);
+  });
+});
+
+// Export renders a page's widgets as the editor's preview does: the ones its order
+// names that the page holds itself, never one stored under the header's or footer's
+// id or an inherited name; with no order list at all, the page's widgets in their own
+// order. The transparent header follows the first widget shown.
+describe("exportProject — which widgets a page renders", () => {
+  const pageFile = () => path.join(getProjectPagesDir(PROJECT_FOLDER), "which.json");
+  const headerFile = () => path.join(getProjectPagesDir(PROJECT_FOLDER), "global", "header.json");
+  const leadDir = () => path.join(getProjectDir(PROJECT_FOLDER), "widgets", "lead");
+  let header;
+  before(async () => {
+    header = await fs.readFile(headerFile(), "utf8");
+    await fs.outputFile(path.join(leadDir(), "widget.liquid"), "<section>Lead widget</section>");
+    await fs.outputFile(
+      path.join(leadDir(), "schema.json"),
+      JSON.stringify({ name: "lead", supportsTransparentHeader: true, settings: [] }),
+    );
+  });
+  after(async () => {
+    await fs.remove(pageFile());
+    await fs.remove(leadDir());
+    await fs.writeFile(headerFile(), header);
+  });
+
+  const link = (text) => ({ type: "core-link", settings: { href: "/contact.html", text } });
+  const exportPage = async (fields) => {
+    await fs.writeFile(
+      pageFile(),
+      JSON.stringify({ name: "Which", slug: "which", uuid: "page-uuid-which", widgets: {}, ...fields }),
+    );
+    const res = await callController(exportProject, { params: { projectId: PROJECT_ID } });
+    assert.equal(res._status, 200, JSON.stringify(res._json));
+    return fs.readFile(path.join(await getLatestExportDir(), "which.html"), "utf8");
+  };
+
+  it("leaves out an inherited name instead of an error placeholder", async () => {
+    const html = await exportPage({ widgets: { a: link("Shown link") }, widgetsOrder: ["constructor", "a"] });
+    assert.match(html, /Shown link/);
+    assert.doesNotMatch(html, /data-widget-id="constructor"/);
+  });
+
+  // A hand-made file can hold anything in the order; an entry that isn't an id is
+  // skipped, never a crash of the whole export.
+  it("skips an order entry that isn't an id", async () => {
+    const html = await exportPage({ widgets: { a: link("Shown link") }, widgetsOrder: [{ toString: null }, 7, "a"] });
+    assert.match(html, /Shown link/);
+  });
+
+  it("renders the page's widgets in their own order when it has no order list", async () => {
+    const html = await exportPage({ widgets: { a: link("First link"), header: link("Hidden link"), b: link("Second link") } });
+    assert.match(html, /First link[\s\S]*Second link/);
+    assert.doesNotMatch(html, /Hidden link/);
+  });
+
+  it("makes the header transparent by the first widget shown", async () => {
+    await fs.writeFile(headerFile(), JSON.stringify({ type: "core-spacer", settings: { height: 10, transparent_on_hero: true } }));
+    const html = await exportPage({
+      widgets: { header: link("Hidden link"), first: { type: "lead", settings: {} } },
+      widgetsOrder: ["gone", "header", "first"],
+    });
+    assert.match(html, /<body class="[^"]*transparent-header/);
   });
 });

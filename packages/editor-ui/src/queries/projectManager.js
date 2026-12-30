@@ -1,7 +1,14 @@
 import { apiFetch, apiFetchJson, rethrowQueryError, throwApiError } from "../lib/apiFetch";
 import { uploadFormData } from "../lib/uploadRequest";
 import { announceActiveProjectChange } from "../lib/activeProjectChannel.js";
+import { announceThemeUpdate } from "../lib/themeUpdateChannel.js";
+import { notifyThemeUpdated } from "../lib/themeUpdateListeners.js";
 import { invalidateThemeLocale } from "../hooks/useThemeLocale";
+import { invalidateCollectionSchemas } from "../hooks/useCollections";
+import { invalidateLinkTargetsCache } from "../hooks/useLinkTargets";
+import useIconsStore from "../stores/iconsStore";
+import usePageListStore from "../stores/pageListStore";
+import { invalidateMediaCache } from "./mediaManager";
 
 // ---------------------------------------------------------------------------
 // Lightweight cache for getAllProjects() — single entry, not project-keyed.
@@ -71,7 +78,7 @@ export async function getAllProjects({ forceRefresh } = {}) {
 
   const fetchPromise = (async () => {
     try {
-      const data = await apiFetchJson("/api/projects", {}, { fallbackMessage: "Failed to get projects" });
+      const data = await apiFetchJson("/api/projects", {}, { expect: "array", fallbackMessage: "Failed to get projects" });
       // Only populate cache if no invalidation occurred since this fetch started
       if (projectsListCache.version === versionAtStart) {
         projectsListCache = { data, timestamp: Date.now(), promise: null, version: versionAtStart };
@@ -296,7 +303,7 @@ export async function importProject(file, optionsOrProgress) {
       normalizedError.aborted = error.aborted;
       throw normalizedError;
     }
-    throw new Error("Failed to import project");
+    throw new Error("Failed to import project", { cause: error });
   }
 }
 
@@ -314,6 +321,7 @@ export async function importProject(file, optionsOrProgress) {
 export async function checkThemeUpdates(projectId) {
   try {
     return await apiFetchJson(`/api/projects/${projectId}/theme-updates/status`, {}, {
+      expect: "object",
       fallbackMessage: "Failed to check theme updates",
     });
   } catch (error) {
@@ -356,9 +364,42 @@ export async function applyThemeUpdate(projectId) {
     }, { fallbackMessage: "Failed to apply theme update" });
     // Theme updates change project metadata (themeVersion), so invalidate the list
     invalidateProjectsListCache();
-    if (result?.success) invalidateThemeLocale(projectId);
+    if (result?.success) forgetThemeDerivedData(projectId);
     return result;
   } catch (error) {
     rethrowQueryError(error, "Failed to apply theme update");
   }
+}
+
+/**
+ * After a theme update was applied to a project, drop what the editor keeps from
+ * its theme, in this tab and in the browser's other tabs (useThemeUpdateSync).
+ * A shell that applies updates through its own request calls this on success.
+ * Theme settings are the shell's to drop, as only it knows whether the updated
+ * project is the one open.
+ * @param {string} projectId
+ */
+export function forgetThemeDerivedData(projectId) {
+  dropThemeDerivedData(projectId);
+  announceThemeUpdate(projectId);
+}
+
+/**
+ * This tab's part of forgetThemeDerivedData: the theme's labels, its collection
+ * types, the link targets (the update can add pages) and its icons, all of which
+ * mounted screens read again, the media list, whose usage the update recounts
+ * (new pages and settings can use files), and the projects list, which shows the
+ * theme version. Then the mounted screens that keep a copy of their own are told
+ * (useOnThemeUpdate).
+ * @param {string} projectId
+ */
+export function dropThemeDerivedData(projectId) {
+  invalidateThemeLocale(projectId);
+  invalidateCollectionSchemas(projectId);
+  invalidateLinkTargetsCache(projectId);
+  useIconsStore.getState().invalidate(projectId);
+  invalidateMediaCache(projectId);
+  invalidateProjectsListCache();
+  usePageListStore.getState().notifyPagesChanged();
+  notifyThemeUpdated(projectId);
 }

@@ -42,7 +42,7 @@ A theme is organized as a directory with the following structure:
 /themes/my-theme/
 ├── theme.json              # Theme manifest and global settings schema
 ├── layout.liquid           # Main HTML layout template
-├── screenshot.png          # 1280x720 preview image for the theme
+├── screenshot.webp          # 720x900 preview image for the theme
 ├── widgets/                # Widget templates
 │   ├── basic-text/         # Each widget in its own folder
 │   │   ├── schema.json     # Widget configuration schema
@@ -78,7 +78,7 @@ A theme is organized as a directory with the following structure:
 │   ├── presets.json        # Preset registry (names, descriptions, default)
 │   ├── financial/
 │   │   ├── preset.json     # Settings overrides (colors, fonts, etc.)
-│   │   ├── screenshot.png  # Preset preview image (1024x1024, square)
+│   │   ├── screenshot.webp  # Preset preview image (720x900, 4:5 portrait)
 │   │   ├── templates/      # Custom page templates
 │   │   │   ├── index.json
 │   │   │   └── global/
@@ -104,10 +104,11 @@ A theme is organized as a directory with the following structure:
 >
 > - `theme.json`: Parseable manifest with `name`, `version`, and `author`. The current version parser accepts three numeric components (`1.0.0`), not prerelease/build suffixes.
 > - `layout.liquid`: The main layout wrapper.
-> - `screenshot.png`: Present in the archive; the importer does not check its dimensions.
+> - `screenshot.webp`: Present in the archive; the importer does not check its dimensions. A `screenshot.png` from an older theme is accepted too.
 > - Entries under `widgets/`, `templates/`, and `assets/`. These prefix checks do not prove the entries contain valid widgets, pages, or assets.
+> - Text for every name and label the app shows: the theme's `name`, `author` and `description`; a widget's, block's or collection's `displayName` (and `displayNamePlural`); widget `aliases`; a setting's `label`, `description` and `unit`; option and table column `label`s; a preset's `name` and `description`. For words in several languages use a `tTheme:` key, never an object such as `{ "en": "…", "el": "…" }`. The upload is refused, naming the file and the field, and `npm run validate:theme` reports each as an error (`theme-text`). In a theme that is already installed, or came with a backup, such a value counts as missing, and the app shows the folder name, id or type instead.
 >
-> Supply a functioning widget, starter pages, referenced assets, and a real 1280x720 screenshot as the authoring baseline. Include `locales/en.json` for labels/visitor words and repository locale validation; ZIP upload itself does not require locales. Global setting groups need `global.<group>.name` locale entries for that validator, even when control labels are direct strings. Successful import is not a complete render/editor/export check.
+> Supply a functioning widget, starter pages, referenced assets, and a real 720x900 screenshot as the authoring baseline. Include `locales/en.json` for labels/visitor words and repository locale validation; ZIP upload itself does not require locales. Global setting groups need `global.<group>.name` locale entries for that validator, even when control labels are direct strings. Successful import is not a complete render/editor/export check.
 
 > **Note:** Each widget lives in its own subdirectory containing a `schema.json` (widget configuration) and `widget.liquid` (template). For comprehensive widget authoring guidance, see the [Widget Authoring Guide](theming-widgets.md).
 
@@ -149,16 +150,20 @@ Themes can define custom image sizes that override the app-level settings. This 
 
 **Properties for each size:**
 
-- `width` (number): Maximum width in pixels
+- `width` (number): Maximum width in pixels, a whole number from 1 to 10,000. A size with `enabled: false` needs none
 - `enabled` (boolean): Whether to generate this size (default: `true`)
-- `quality` (number, optional): JPEG/WebP quality 1-100 (falls back to app setting)
+- `quality` (number, optional): JPEG/WebP quality, a whole number from 1 to 100 (falls back to app setting)
+
+A size name can hold only letters, numbers, dashes and underscores, two names (or a name and `thumb`) cannot differ only in capitals, and a theme can define at most 20 sizes. The app skips a size that breaks these rules and keeps the rest; an unusable `quality` alone falls back to the app setting. `npm run validate:theme` warns about both.
 
 **Key behaviors:**
 
 - When defined, theme sizes **replace** app settings entirely (not merged)
 - The `thumb` size is **always generated** for the media library, even if not defined
 - Users can reference these sizes in templates via the `image` tag: `{% image src: image, size: 'hero' %}`
-- The App Settings UI hides the Image Sizes controls when a theme defines them
+- An upload reads them from the project's own copy of `theme.json`, so an installed theme's newer sizes reach a project when it applies the theme update
+- A theme update replaces a project's sizes with the new theme's (they are not owner settings); images already uploaded keep the copies they have
+- App Settings keeps its Image Sizes controls editable for the other projects, with a note that this project uses the theme's
 
 ### Global Settings Schema
 
@@ -386,6 +391,7 @@ The `layout.liquid` template has access to additional objects that individual wi
 - `{{ header }}`: Rendered header content
 - `{{ main_content }}`: Rendered main page content
 - `{{ footer }}`: Rendered footer content
+- `{{ shared_areas.<id> }}`: Rendered content of a shared area the theme declares (see [Shared Areas](#shared-areas)); empty when the area is
 - `{{ body_class }}`: Dynamic CSS classes for the body element (page slugs are prefixed with `page-`, e.g., `page-about`)
 
 The layout also gets these, which every widget (header and footer included) and every collection item template see too:
@@ -603,6 +609,8 @@ The `{% image %}` tag is the recommended way to render images in your theme. It 
 The tag works the same inside a `{% render %}`'d snippet; pass the image path as an argument (see [Snippets and reserved names](#snippets-and-reserved-names)).
 
 A path that is not in the media library still renders, as a plain `<img>` with the given `alt` (empty when none) and no size variants.
+
+**Missing sizes:** a picture may not have the size you ask for: it was turned off in the settings, it is wider than the picture, or the theme added it after the upload. The tag then uses the `large` copy, or the original when there is no `large` one, in path-only mode too.
 
 **SVG behavior:** SVGs always render from the original file (no size variants). The `size` parameter is ignored for SVGs, and `width`/`height` attributes are omitted. In path-only mode, SVGs always return the original file path.
 
@@ -910,7 +918,7 @@ The priority system allows you to control the exact loading order of assets:
 {% enqueue_script src: "slideshow.js", priority: 40 %}
 
 {# Theme Overrides - Priority 50 (default) #}
-{% enqueue_style src: "theme.css", priority: 50 %}
+{% enqueue_style src: "overrides.css", priority: 50 %}
 
 {# Non-critical/Print - Priority 90+ #}
 {% enqueue_style src: "print.css", location: "footer", priority: 90, media: "print" %}
@@ -925,7 +933,7 @@ Directly includes CSS, JavaScript, or image assets in your templates. Unlike `en
 ```liquid
 {# Basic usage - CSS files #}
 {% asset src: "base.css" %}
-{% asset src: "theme.css" %}
+{% asset src: "overrides.css" %}
 
 {# Basic usage - JavaScript files #}
 {% asset src: "scripts.js" %}
@@ -950,7 +958,7 @@ Directly includes CSS, JavaScript, or image assets in your templates. Unlike `en
 {% asset src: "print.css", media: "print" %}
 
 {# CSS with ID attribute #}
-{% asset src: "theme.css", id: "theme-stylesheet" %}
+{% asset src: "base.css", id: "theme-stylesheet" %}
 
 {# External resource with crossorigin #}
 {% asset src: "font.css", crossorigin: "anonymous" %}
@@ -1351,6 +1359,29 @@ Global widgets are special widgets that appear on every page of the website. Cur
 - Paired with `templates/global/footer.json` for default configuration
 
 **Important:** Header and footer are the only supported global widget types. Each global widget requires both a schema + template in `widgets/global/{name}/` and a corresponding JSON configuration in `templates/global/`. Global widgets support the full blocks system — block types, `maxBlocks`, `defaultBlocks`, and `blocksOrder`/`blocks` data — identical to page widgets.
+
+### Shared Areas
+
+A shared area is a named place in the layout that the site owner fills with ordinary widgets, shared by every page of one language. Declare areas in `theme.json` and print each in `layout.liquid`:
+
+```json
+"sharedAreas": [{ "id": "before_footer", "label": "tTheme:areas.before_footer" }]
+```
+
+```liquid
+</main>
+{{ shared_areas.before_footer | raw }}
+{{ footer | raw }}
+```
+
+- The `id` (`^[a-z][a-z0-9_]*$`) is the area's lasting identity: content is saved under it. The `label` (a `tTheme:` key or plain text) can change freely. The list order is the editor's order.
+- An empty area prints nothing, so any spacing or decoration must come from the widgets in it, not from markup around the output.
+- Widgets in an area render with `widget.index` null (an area widget is never the page's first section, so it never takes the page's main heading) and `widget.area` set to the area id. They see the current page's `page`, menus and links like any widget.
+- Areas cannot hold `core-form`, and a listing widget there cannot be the collection's main listing or split into pages.
+- Optional starting content goes in `templates/global/areas/<id>.json` as `{ "widgets": {…}, "widgetsOrder": […] }`; a preset can supply its own. It is copied when a site is created, and a theme update adds it only where a site has no content for that area yet, so an area the owner emptied stays empty.
+- Removing an area from a theme stops showing it; sites keep its content, and it reappears if the same id is declared again.
+
+Arch declares `before_footer`, placed between the page content and the footer, with no starting content. See [Shared areas](domain/entities/shared-area.md) for the full behavior.
 
 ## 7. Widget Blocks System
 
@@ -2245,14 +2276,14 @@ Then add the corresponding tags in your `layout.liquid` where you want the conte
 
 Presets are named variants of a theme that can override **settings** (colors, fonts, etc.) and/or **demo content** (templates, menus, global widgets) while sharing the same theme codebase (layout, widgets, assets, snippets). Users pick a preset when creating a project; once created, the project is independent from the preset.
 
-An optional `presets/` directory at the theme root holds a `presets.json` registry plus one folder per preset. Each preset folder may contain a `preset.json` (a flat `setting_id → value` override map applied over `theme.json` defaults), an optional `screenshot.png`, optional `templates/` and `menus/` that fully replace the root ones, and optional `collections/` item data seeded into the new project. Content resolves with a per-preset → root fallback chain (`templates/`, `menus/`, `preset.json`, `screenshot.png`). Starter images ship either in `presets/<id>/media/` or in a theme-root `preset-media/<id>/` pool (images plus a `manifest.json`) and are registered in the new project's media library. The registry's `default` preset falls through to the root `templates/`/`menus/`/`theme.json` (no `presets/default/` directory needed), and themes without a `presets/` directory work unchanged.
+An optional `presets/` directory at the theme root holds a `presets.json` registry plus one folder per preset. Each preset folder may contain a `preset.json` (a flat `setting_id → value` override map applied over `theme.json` defaults), an optional `screenshot.webp`, optional `templates/` and `menus/` that fully replace the root ones, and optional `collections/` item data seeded into the new project. Content resolves with a per-preset → root fallback chain (`templates/`, `menus/`, `preset.json`, `screenshot.webp`). Starter images ship either in `presets/<id>/media/` or in a theme-root `preset-media/<id>/` pool (images plus a `manifest.json`) and are registered in the new project's media library. The registry's `default` preset falls through to the root `templates/`/`menus/`/`theme.json` (no `presets/default/` directory needed), and themes without a `presets/` directory work unchanged.
 
 ```
 presets/
   presets.json              # Registry: default + [{ id, name, description }]
   financial/
     preset.json             # Settings overrides (colors, fonts)
-    screenshot.png          # Preview shown in the preset selector (1024x1024, square)
+    screenshot.webp          # Preview shown in the preset selector (720x900, 4:5 portrait)
     templates/              # Full custom page templates (+ global/)
     menus/                  # Custom navigation
 ```

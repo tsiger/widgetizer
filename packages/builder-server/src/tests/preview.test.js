@@ -11,8 +11,8 @@
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 
 // ============================================================================
 // Isolated test environment
@@ -237,6 +237,15 @@ describe("saveGlobalWidget", () => {
     // Clean global files
     await fs.remove(path.join(globalDir(), "header.json"));
     await fs.remove(path.join(globalDir(), "footer.json"));
+  });
+
+  it("stores a repeated block once", async () => {
+    const res = await callController(saveGlobalWidget, {
+      params: { type: "header" },
+      body: { type: "header", settings: {}, blocks: { b1: { type: "link", settings: {} } }, blocksOrder: ["b1", "b1", "b1"] },
+    });
+    assert.equal(res._status, 200);
+    assert.deepEqual((await fs.readJson(path.join(globalDir(), "header.json"))).blocksOrder, ["b1"]);
   });
 
   it("saves header widget data", async () => {
@@ -639,5 +648,17 @@ describe("injectRuntimeScript — the site's languages", () => {
     assert.match(out, /data-languages="el"/);
     assert.match(out, /data-default-language="en"/);
     assert.doesNotMatch(out, /<img>/);
+  });
+
+  it("names the shown page's file, so a link to it with a #section scrolls in place", () => {
+    const out = injectRuntimeScript(html, "standalone", [], { defaultLanguage: "en", outputPath: "el/news/page/2.html" });
+    assert.match(out, /data-output-path="el\/news\/page\/2.html"/);
+  });
+
+  it("leaves the page's file out unless it is a plain output path", () => {
+    for (const outputPath of ['"><script>x</script>.html', "../secret.html", "about", "/about.html", undefined]) {
+      const out = injectRuntimeScript(html, "standalone", [], { defaultLanguage: "en", outputPath });
+      assert.match(out, /data-output-path=""/, String(outputPath));
+    }
   });
 });

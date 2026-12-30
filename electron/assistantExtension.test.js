@@ -1,4 +1,4 @@
-import path from "path";
+import path from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import { claudeDesktopInstalled, createExtensionGate, relayDirFor } from "./assistantExtension.js";
 

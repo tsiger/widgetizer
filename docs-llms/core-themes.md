@@ -9,20 +9,20 @@ In the application's architecture, a "Theme" is the core concept for styling and
 Themes are structured directories that define the layout, styles, and functionality of the application. Runtime theme operations use `data/themes/`. In packaged Electron builds, default themes are seeded from `app.asar.unpacked/themes/` into the themes directory on first access. Each theme contains:
 
 - `theme.json`: Theme metadata and configuration.
-- `screenshot.png`: A 1280x720 preview image of the theme, displayed on the card in the Themes UI.
+- `screenshot.webp`: A 720x900 preview image of the theme, displayed on the card in the Themes UI.
 
 The seed directory defaults to `themes/` (or `THEMES_ROOT` if set) but an embedding host can layer in extra seed roots via `THEMES_EXTRA_ROOTS` — multiple roots separated by the OS path-list delimiter (`path.delimiter` — `:` on macOS/Linux, `;` on Windows), e.g. `THEMES_EXTRA_ROOTS=/srv/partner-themes:/srv/client-themes`. Extra roots are searched **before** the default seed directory; the first root containing `<id>/theme.json` owns that theme wholesale (base + updates + presets + preset media). `theme.json` is required to claim ownership — a root without it for a given `<id>` is skipped. This lets an embedding host ship additional themes alongside the bundled set, or intentionally shadow a bundled theme with its own version.
 
 ### Theme Directory Structure
 
-A theme directory carries its authored content plus two system-managed areas — `updates/` (per-version partial update folders) and `latest/` (a materialized snapshot composed from the base version plus all updates in semver order). An optional `presets/` directory holds named theme variants used only at project creation:
+A theme directory carries its authored content plus two system-managed areas — `updates/` (per-version partial update folders) and `latest/` (a materialized snapshot composed from the base version plus all updates in semver order). An optional `presets/` directory holds named theme variants. A preset's content is used at project creation; its settings are applied at creation and again on every theme update:
 
 ```
 themes/
   arch/
     theme.json          # Base version (e.g., 1.0.0)
     layout.liquid
-    screenshot.png
+    screenshot.webp
     widgets/
     assets/
     locales/
@@ -36,7 +36,7 @@ themes/
 ```
 
 - **Versioning (`updates/` + `latest/`):** the `latest/` folder is built by composing the base version with all `updates/<version>/` folders in semver order. The full validation and composition rules live in [Theme Updates](theme-updates.md).
-- **Presets (`presets/`):** optional; provides named variants that can override settings, templates, menus, collections, and preset media. Presets are applied only at project creation time. See [Theme Presets](theme-presets.md) for the registry format and resolution rules.
+- **Presets (`presets/`):** optional; provides named variants that can override settings, templates, menus, collections, and preset media. A preset's templates, menus, collections and media are applied only at project creation; its `preset.json` settings are applied at creation and again whenever the project takes a theme update (see [Theme Settings Merge](theme-updates.md#theme-settings-merge)). See [Theme Presets](theme-presets.md) for the registry format and resolution rules.
 
 ## 2. Frontend Implementation (`app/src/pages/Themes.jsx`)
 
@@ -127,7 +127,6 @@ The backend handles listing themes, processing uploads, deletion, and triggering
 | `GET` | `/api/themes/:id/presets` |  | `getThemePresets` | Gets all presets for a theme (names, descriptions, screenshots). |
 | `POST` | `/api/themes/:id/update` |  | `updateTheme` | Builds `latest/` snapshot for a single theme. |
 | `GET` | `/api/themes/project/:projectId` | `resolveActiveProject` | `getProjectThemeSettings` | Gets a project's `theme.json` settings. |
-| `POST` | `/api/themes/project/:projectId` | `resolveActiveProject` | `saveProjectThemeSettings` | Saves a whole `theme.json`. Refuses (409 `THEME_VERSION_CHANGED`, nothing written) a file whose `version` differs from the stored one. Responds `{ message, warnings? }`. |
 | `PATCH` | `/api/themes/project/:projectId` | `resolveActiveProject` | `saveProjectThemeSettingChanges` | Saves only changed settings: body `{ changes: [{ group, id, baseValue?, value? }] }`. Merges them into the stored file under the content-write section, responds `{ theme, warnings }`, and refuses the whole save (409 `THEME_SETTINGS_CHANGED` with a `conflicts` list, nothing written) when a changed setting no longer holds its `baseValue` and does not already hold the requested `value` (an identical change made elsewhere is accepted). A malformed body is a 400 `INVALID_CHANGES`; a missing file a 404 `THEME_SETTINGS_NOT_FOUND`. |
 | `GET` | `/api/themes/project/:projectId/locales/:lang` | `resolveActiveProject` | `getProjectThemeLocale` | Gets a project's theme locale strings for a language. |
 | `POST` | `/api/themes/upload` | `handleThemeUpload` | `uploadTheme` | Handles upload and extraction of a theme ZIP (new theme or updates). |
@@ -153,8 +152,9 @@ The router also applies `standardJsonParser` to all theme routes, and every `/:i
 
 - `uploadTheme`: Validates and installs new theme ZIPs with comprehensive checks:
   - Validates ZIP structure and required files
-  - Ensures `theme.json`, `layout.liquid`, `screenshot.png` exist
+  - Ensures `theme.json`, `layout.liquid`, `screenshot.webp` exist (a `screenshot.png`, the format before webp, is accepted in its place)
   - Verifies `assets/`, `templates/`, `widgets/` directories
+  - Refuses names and labels that aren't text (`findThemeTextProblems` in `utils/themeTextChecks.js`, shared with `validate:theme`; the list of fields is in `packages/core/src/utils/themeText.js`) with **400**: `message` names the first two by file and field, `errors` lists them all. A new theme is checked with the updates it would apply; an update import checks only the versions being added, so an update can put an installed theme right. Everywhere the server reads a theme for a screen it uses `dropNonText` from the same core file, which leaves such values out, so the screens show ids and types instead
   - Validates collection-type schemas before committing, on **both** paths: a new-theme install validates the self-contained extracted ZIP; an update-import validates the *merged effective theme* (base + installed updates + the incoming deltas, assembled off to the side via `layerThemeSnapshot`) so a `slugPrefix` collision that only appears across versions is caught too. An invalid schema (bad structure, duplicate `slugPrefix`, or a preset shipping `collection-types/`) is rejected with **400 + a per-collection `errors` array**, leaving the installed theme untouched.
   - Supports importing new update versions for an existing theme only when the ZIP's base version equals the **installed root base version**; a mismatch is a 409 naming both versions, and a ZIP that brings no new version folder is a 409 "already up to date" (rules in [Theme Updates](theme-updates.md#distributing-theme-updates))
   - Refuses a ZIP that unpacks to more than 100 times its own size (a ZIP bomb) with a 400, counting the bytes actually produced, through the same helper as project import (`utils/zipSafety.js`)
@@ -197,7 +197,8 @@ This service applies theme updates **to projects**. It is summarized here; see [
 - `widgets/`
 - `snippets/`
 - `locales/`
-- `screenshot.png`
+- `screenshot.webp`
+- `insights.md` (the theme's composition guide)
 - `collection-types/` (theme-owned; replaced wholesale)
 
 **Add-new-only paths** (new entries added, existing user content preserved):
@@ -208,7 +209,7 @@ This service applies theme updates **to projects**. It is summarized here; see [
 **Protected** — user content that is never touched by an update, e.g. `pages/`, `uploads/`, and `collections/` (user item data). Note `collection-types/` (theme-owned schemas) is updatable, while `collections/` (user data) is protected.
 
 - `mergeThemeSettings(userThemeJson, newThemeJson)`: merges `theme.json` settings using the new schema as the structural source of truth while preserving user-edited values, adding new settings, and dropping settings the theme author removed.
-- `applyThemeUpdate(projectId)`: copies updatable paths, adds new menus/templates, merges `theme.json`, updates project metadata (`themeVersion`, `lastThemeUpdateAt`, `lastThemeUpdateVersion`), and refreshes media-usage tracking for the project after the structural change. The file work (`applyThemeUpdateToDir`) is staged, swapped, rolled back on failure (a failed rollback keeps its recovery copy for the next run), and recovered at the next run if interrupted, and runs one at a time per project; the metadata write after it is outside that rollback. See [Theme Updates](theme-updates.md#applying-is-staged-and-rolled-back).
+- `applyThemeUpdate(projectId)`: copies updatable paths, adds new menus/templates, merges `theme.json`, updates project metadata (`themeVersion`, `lastThemeUpdateAt`, `lastThemeUpdateVersion`), and refreshes media-usage tracking for the project after the structural change. The file work (`applyThemeUpdateToDir`) is staged, swapped, rolled back on failure (a failed rollback keeps its recovery copy for the next run), and recovered at the next run if interrupted, and runs one at a time per project; the metadata write after it is outside that rollback. See [Theme Updates](theme-updates.md#applying-is-staged-and-rolled-back). Whatever the outcome, the file work drops the project's render caches (parsed snippets and icons), and after a successful apply the editor drops what it keeps from the project's theme; see [What an update clears](theme-updates.md#what-an-update-clears).
 
 ## 4. Sidebar Badge
 

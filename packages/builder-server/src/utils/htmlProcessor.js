@@ -72,20 +72,6 @@ export async function formatHtml(html) {
   }
 }
 
-/**
- * Formats XML using Prettier (for sitemap.xml, etc.)
- * @param {string} xml - Raw XML string
- * @returns {Promise<{xml: string, success: boolean, error?: string}>}
- */
-export async function formatXml(xml) {
-  try {
-    const formattedXml = await prettier.format(xml, { parser: "html" });
-    return { xml: formattedXml, success: true };
-  } catch (error) {
-    return { xml, success: false, error: error.message };
-  }
-}
-
 // ============================================================================
 // HTML Validation
 // ============================================================================

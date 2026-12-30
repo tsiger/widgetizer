@@ -98,6 +98,10 @@
       "archivedDiscardError": "Couldn't remove the content. Please try again."
     }
   },
+  "auth": {
+    "sessionExpired": "You have been signed out. Sign in again, then retry.",
+    "signInAgain": "Sign in (opens a new tab)"
+  },
   "navigation": {
     "admin": "Manage",
     "dashboard": "Dashboard",
@@ -113,7 +117,8 @@
     "tools": "Tools",
     "exportSite": "Export site",
     "general": "General",
-    "appSettings": "General settings"
+    "appSettings": "General settings",
+    "signOut": "Sign out"
   },
   "layout": {
     "toolbar": {
@@ -161,6 +166,10 @@
       "filenameNotEmpty": "Filename cannot be empty",
       "filenameInvalid": "Filename must contain at least one letter or number",
       "filenameReserved": "\"{{slug}}\" is reserved. Choose a different filename.",
+      "notFoundSlugTaken": "Only a new page can have the filename 404.",
+      "notFoundExists": "This language already has a \"404 - Not found\" page (\"{{name}}\").",
+      "notFoundNote": "This is your \"404 - Not found\" page. It's exported as 404.html, meant to be shown for an address that doesn't exist. It's marked to be hidden from search engines, and its filename can't change.",
+      "notFoundNoteNew": "This page will be your \"404 - Not found\" page. It's exported as 404.html, meant to be shown for an address that doesn't exist. It's marked to be hidden from search engines, and its filename can't change once it's created.",
       "hierarchyTitle": "Page Hierarchy",
       "parentPageLabel": "Parent page",
       "parentPageNone": "None — this is a top-level page",
@@ -434,6 +443,18 @@
       "confirm": "Discard changes",
       "cancel": "Keep editing"
     },
+    "restartConfirm": {
+      "title": "Unsaved changes",
+      "message": "You have unsaved changes. If you restart Widgetizer to update it, they will be lost.",
+      "confirm": "Discard and restart",
+      "cancel": "Keep editing"
+    },
+    "closeConfirm": {
+      "title": "Unsaved changes",
+      "message": "You have unsaved changes. If you close Widgetizer, they will be lost.",
+      "confirm": "Discard changes",
+      "cancel": "Keep editing"
+    },
     "appTitle": "Widgetizer",
     "close": "Close",
     "aria": {
@@ -466,6 +487,9 @@
       "videos": "Videos",
       "files": "Files"
     },
+    "lightbox": {
+      "loadError": "This image couldn't be loaded. Its file may be missing."
+    },
     "mediaUploader": {
       "dropActive": "Drop the files here...",
       "dropInactive": "Drag and drop images here or",
@@ -482,7 +506,8 @@
       "dropHere": "Drop your files here",
       "clickOrDrop": "Click to upload or drag and drop",
       "browseFiles": "Browse Files",
-      "uploading": "Uploading..."
+      "uploading": "Uploading...",
+      "inputLabel": "Choose files to upload"
     },
     "fileInput": {
       "uploadSuccess": "File uploaded successfully.",
@@ -495,7 +520,10 @@
       "importNewVideo": "Upload a video",
       "fileFormats": "PDF, MP3, MP4",
       "videoFormats": "MP4",
-      "browseLibrary": "Choose from library"
+      "browseLibrary": "Choose from library",
+      "notInLibrary": "Not in the media library. Choose another file or remove it.",
+      "detailsFailed": "This file's details couldn't be loaded.",
+      "retry": "Try again"
     },
     "mediaSelector": {
       "title": "Select Media",
@@ -509,6 +537,11 @@
       "importNew": "Upload image",
       "uploaderTitle": "Upload New Media",
       "uploaderDesc": "Select files to add to your library"
+    },
+    "linkTargets": {
+      "loadFailed": "Some pages and items couldn't be loaded, so they're missing from this list. You can still type a URL.",
+      "refreshFailed": "This list couldn't be refreshed and may be out of date.",
+      "retry": "Try again"
     }
   },
   "settings": {
@@ -560,7 +593,8 @@
       "noFileSelected": "Please select a file to import",
       "fileTooLarge": "File size ({{size}}MB) exceeds the maximum allowed size of {{max}}MB. Please reduce the project size or increase the limit in Settings.",
       "importButton": "Import Backup",
-      "importError": "Failed to import backup"
+      "importError": "Failed to import backup",
+      "themeNotInstalled": "The theme \"{{theme}}\" isn't installed here. You can still import this backup and work on the site, but it can't get theme updates until you install the theme."
     },
     "toasts": {
       "deleteSuccess": "Project \"{{name}}\" was deleted successfully",
@@ -571,7 +605,7 @@
       "setActiveError": "Failed to set active project",
       "duplicateSuccess": "Project duplicated successfully",
       "duplicateError": "Failed to duplicate project",
-      "exportSuccess": "Backup downloaded successfully",
+      "exportSuccess": "Download started",
       "exportError": "Failed to download backup",
       "exportInProgress": "Preparing backup... This may take a moment for large projects.",
       "importSuccess": "Project \"{{name}}\" imported successfully",
@@ -615,6 +649,9 @@
     "noPagesMatch": "No pages match \"{{term}}\". Try a different search term.",
     "noPagesAvailable": "No pages available",
     "noPagesYet": "No pages yet",
+    "loadFailed": "The pages couldn't be loaded.",
+    "loadFailedStale": "The page list couldn't be refreshed, so it may be out of date.",
+    "retry": "Try again",
     "createFirstPage": "Create your first page to get started.",
     "actions": {
       "design": "Design page",
@@ -701,12 +738,28 @@
   "pageEditor": {
     "loading": "Loading page...",
     "error": "Error: {{message}}",
+    "widgetsLoadError": "The widgets for this page couldn't be loaded.",
+    "widgetsLoadRetry": "Try again",
     "noPageSelected": "No page selected. Please select a page from the Pages list.",
     "noWidgetsFound": "No widgets found",
     "paginate": {
       "label": "Split into pages",
       "description": "Shows this many items per page, with page links below the list.",
       "onlyOne": "Only one list per page can be split into pages, and \"{{widget}}\" already is."
+    },
+    "sharedAreas": {
+      "shared": "Shared",
+      "sharedIn": "Shared · {{language}}",
+      "emptyHint": "Shown on every page in this language.",
+      "settingsNote": "In {{area}}: shared by every page in this language.",
+      "notShown_one": "{{area}}: not shown by this theme. Its {{count}} widget is kept.",
+      "notShown_other": "{{area}}: not shown by this theme. Its {{count}} widgets are kept.",
+      "formNotAllowed": "A form can't be placed in a shared area yet.",
+      "loadFailed": "Shared areas could not be loaded, so they can't be edited right now."
+    },
+    "idRepairs": {
+      "renamed": "Some ids on this page clashed or weren't valid, so they were renamed: {{ids}}. Custom CSS, scripts or links that use the old ids need updating. Your next save keeps the new ids.",
+      "block": "{{block}} (a block in {{widget}})"
     },
     "listingAnchor": {
       "header": "Collection",
@@ -715,9 +768,11 @@
       "moved": "This is now the main page for that collection — moved from {{pages}}."
     },
     "themeConflict": "Site settings were changed elsewhere since this editor opened. Your theme changes are kept on top of the current settings and will be saved.",
+    "sharedAreaRemoved": "A shared area you changed no longer exists in this theme, so that change was not saved.",
     "mediaUsage": {
       "stale": "Your page is saved. Widgetizer could not update its record of which images this page uses, so the media library may show one as unused until you press Refresh usage there.",
-      "missing": "Your changes were not saved: this page uses an image that is no longer in the media library. Choose a different image, or upload it again, then save."
+      "missing": "Your changes were not saved: this page uses an image that is no longer in the media library. Choose a different image, or upload it again, then save.",
+      "missingSiteSettings": "Your site settings were not saved: an image chosen in them is no longer in the media library. Choose a different image, or upload it again, then save."
     },
     "widgetName": {
       "header": "Internal name",
@@ -758,6 +813,7 @@
     "preview": {
       "loading": "Loading Preview...",
       "error": "Preview Error",
+      "tooManyPreviews": "Too many previews are open. Close some preview tabs, then reload.",
       "reload": "Reload Preview",
       "title": "Page Preview"
     },
@@ -893,6 +949,11 @@
       "loading": "Loading export history...",
       "noExportsTitle": "No exports yet",
       "noExportsDesc": "Create your first export above!",
+      "loadFailedTitle": "The export history couldn't be loaded",
+      "loadFailedDesc": "Your earlier exports are still there; only the list didn't load. Try again to see them and to export.",
+      "loadFailedStale": "The export history couldn't be refreshed, so it may be out of date.",
+      "loadError": "Couldn't load the export history.",
+      "retry": "Try again",
       "headers": {
         "version": "Version",
         "created": "Created",
@@ -949,6 +1010,9 @@
     "emptyTitle": "No media files yet",
     "emptyDesc": "Upload some files using the uploader above.",
     "urlCopied": "URL copied to clipboard",
+    "usageTitlesError": "Couldn't load page and item names, so \"Used in\" shows their raw references.",
+    "viewBlocked": "The browser blocked the new tab. Allow pop-ups for this site to view the file.",
+    "viewFailed": "Couldn't open the file. Try again.",
     "uploader": {
       "title": "Upload Media",
       "description": "Drag and drop files to upload them to your project library"
@@ -958,6 +1022,7 @@
     "title": "Site settings",
     "loading": "Loading settings...",
     "noSettings": "No theme settings available",
+    "retry": "Try again",
     "save": "Save Settings",
     "cancel": "Cancel",
     "toasts": {
@@ -968,7 +1033,8 @@
       "settingRemoved": "A setting you changed no longer exists in this theme, so that change was not saved.",
       "valueCorrected": "\"{{label}}\" contained an invalid value and was reset.",
       "valueCorrectedUnnamed": "A setting contained an invalid value and was reset.",
-      "mediaUsageStale": "Your settings are saved. Widgetizer could not update its record of which images they use, so the media library may show one as unused until you press Refresh usage there."
+      "mediaUsageStale": "Your settings are saved. Widgetizer could not update its record of which images they use, so the media library may show one as unused until you press Refresh usage there.",
+      "mediaMissing": "Your settings were not saved: an image chosen in them is no longer in the media library. Choose a different image, or upload it again, then save."
     }
   },
   "themes": {
@@ -991,6 +1057,10 @@
     "active": "Active",
     "emptyTitle": "No themes available",
     "emptyDesc": "Upload a theme using the area above to get started",
+    "loadFailedTitle": "The themes couldn't be loaded",
+    "loadFailedDesc": "Your installed themes are still there; only the list didn't load. Try again to see them and to upload a theme.",
+    "loadFailedStale": "The theme list couldn't be refreshed, so it may be out of date.",
+    "retry": "Try again",
     "updateAvailable": "Update available",
     "buttons": {
       "rebuildThemes": "Rebuild Themes",
@@ -1005,7 +1075,8 @@
       "rebuildSuccess": "Rebuilt {{count}} theme(s) successfully",
       "rebuildError": "Failed to rebuild themes",
       "updateSuccess": "Theme updated successfully!",
-      "updateError": "Failed to update theme"
+      "updateError": "Failed to update theme",
+      "loadError": "Couldn't load the themes."
     }
   },
   "pagePreview": {
@@ -1192,8 +1263,8 @@
       }
     },
     "messages": {
-      "imageSizesManagedByTheme": "Image sizes are managed by the selected theme ({{themeName}}). App settings are ignored. Thumbnails are still generated for the media library.",
-      "imageSizesManagedByThemeGeneric": "Image sizes are managed by the selected theme. App settings are ignored. Thumbnails are still generated for the media library.",
+      "imageSizesScope": "These sizes apply to all projects, except those whose theme defines its own image sizes.",
+      "imageSizesFromTheme": "This project uses the theme's ({{themeName}}) image sizes. Changes here will only apply to your other projects.",
       "noSettings": "No settings available"
     }
   },

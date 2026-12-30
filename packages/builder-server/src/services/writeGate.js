@@ -68,7 +68,8 @@ export function setChangeObserver(next) {
   changeObserver = next ?? null;
 }
 
-// Called before a change the content files and rows don't show (asset bytes, theme files), so Undo can tell.
+// Called before a change the content files and rows don't show (asset bytes, theme files), so Undo can tell,
+// and with "deleted" once a site is gone, so what was kept for it can go too.
 export async function noteSiteChange(projectId, kind) {
   if (changeObserver) await changeObserver(projectId, kind);
 }

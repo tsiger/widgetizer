@@ -2,8 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "wz assistant tools "));
 const dataRoot = path.join(root, "data");
@@ -132,7 +131,7 @@ async function call(name, args = {}) {
 beforeAll(async () => {
   await writeTheme();
   const { startOssServer } = await import("../../server-common.js");
-  ({ server, shutdown, releaseDataFolder } = await startOssServer({ defaultPort: 0 }));
+  ({ server, shutdown, releaseDataFolder } = await startOssServer({ defaultPort: 0, assistant: true }));
   await api("PUT", "/api/settings", { assistant: { enabled: true } });
   project = await api("POST", "/api/projects", { name: "Assistant Test", theme: THEME });
 
@@ -223,7 +222,7 @@ describe("assistant read tools against a real site", () => {
 
     const { data } = await call("read_menus", { menu: "main-menu" });
     expect(data.menu.items[0]).toMatchObject({ id: "home", position: "1", label: "Home" });
-    expect(data.menu.items[1]).toMatchObject({ position: "2", collectionItem: "item-uuid-1", collection: "news" });
+    expect(data.menu.items[1]).toMatchObject({ position: "2", collectionItemUuid: "item-uuid-1", collectionType: "news" });
     expect(data.menu.items[0].items[0]).toMatchObject({ position: "1.1", label: "About" });
     expect(await fs.readFile(file, "utf8")).toBe(before);
   });

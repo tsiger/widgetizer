@@ -30,8 +30,19 @@ import {
   parseWidgetGuide,
 } from "@widgetizer/core/guidance";
 import { isValidLanguageCode } from "@widgetizer/core/languages";
+import { readThemeImageSizes, themeDisplayName } from "@widgetizer/core/themeManifest";
+import { readAreaDeclarations, areaWidgetProblem } from "@widgetizer/core/sharedAreas";
+import {
+  isValidBlockId,
+  isValidWidgetId,
+  renderedWidgetOrder,
+  RESERVED_WIDGET_IDS,
+  WIDGET_ID_MAX_LENGTH,
+  WIDGET_ID_RE,
+} from "@widgetizer/core/widgetOrder";
 import { validateCollectionSchema } from "../packages/builder-server/src/services/collectionService.js";
 import { isNewerVersion, sortVersions } from "../packages/builder-server/src/utils/semver.js";
+import { findThemeTextProblems } from "../packages/builder-server/src/utils/themeTextChecks.js";
 import { sanitizeVideoPath } from "../packages/builder-server/src/services/sanitizationService.js";
 import { buildContract } from "./build-theme-skill-contract.js";
 
@@ -42,6 +53,18 @@ import { buildContract } from "./build-theme-skill-contract.js";
 // those keeps prefixes like `my-work` quiet.
 const regionNames = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
 const scriptNames = new Intl.DisplayNames(["en"], { type: "script", fallback: "none" });
+// Whether a menu item's link points at a not-found page (a page at address 404),
+// at the root or in a language folder (`el/404.html`, `/fr/404`): a template's
+// subfolders are copied into the project's pages too. A collection item at 404
+// (`news/404.html`) is an ordinary page.
+function linksNotFoundPage(link) {
+  if (typeof link !== "string") return false;
+  const parts = link.split(/[?#]/)[0].replace(/^\/+|\/+$/g, "").split("/");
+  const last = parts.pop();
+  if (last !== "404" && last !== "404.html") return false;
+  return parts.length === 0 || (parts.length === 1 && isValidLanguageCode(parts[0]));
+}
+
 function looksLikeLanguageCode(prefix) {
   if (!isValidLanguageCode(prefix)) return false;
   const subtag = prefix.split("-")[1];
@@ -211,6 +234,9 @@ export function validateTheme(dir) {
   const isDir = (target) => exists(target) && fs.statSync(target).isDirectory();
   const isFile = (target) => exists(target) && fs.statSync(target).isFile();
   const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  // A name or label that isn't there at all; checkText reports one that isn't text.
+  const isAbsent = (value) => value === undefined || value === null;
+  const isMissing = (value) => isAbsent(value) || value === "";
   const listDirs = (dir) =>
     isDir(dir)
       ? fs
@@ -247,11 +273,36 @@ export function validateTheme(dir) {
     }
   }
 
-  function pngSize(file) {
+  function webpSize(file) {
     const buffer = fs.readFileSync(file);
-    const isPng =
-      buffer.length > 24 && buffer.readUInt32BE(0) === 0x89504e47 && buffer.toString("ascii", 12, 16) === "IHDR";
-    return isPng ? { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) } : null;
+    if (
+      buffer.length < 30 ||
+      buffer.toString("ascii", 0, 4) !== "RIFF" ||
+      buffer.toString("ascii", 8, 12) !== "WEBP"
+    ) {
+      return null;
+    }
+    const chunk = buffer.toString("ascii", 12, 16);
+    if (chunk === "VP8 " && buffer.length >= 30) {
+      return {
+        width: buffer.readUInt16LE(26) & 0x3fff,
+        height: buffer.readUInt16LE(28) & 0x3fff,
+      };
+    }
+    if (chunk === "VP8L" && buffer.length >= 25) {
+      const bits = buffer.readUInt32LE(21);
+      return {
+        width: (bits & 0x3fff) + 1,
+        height: ((bits >> 14) & 0x3fff) + 1,
+      };
+    }
+    if (chunk === "VP8X" && buffer.length >= 30) {
+      return {
+        width: 1 + (buffer[24] | (buffer[25] << 8) | (buffer[26] << 16)),
+        height: 1 + (buffer[27] | (buffer[28] << 8) | (buffer[29] << 16)),
+      };
+    }
+    return null;
   }
 
   function distance(a, b) {
@@ -321,6 +372,7 @@ export function validateTheme(dir) {
     pageSlugs: new Set(),
     menuIds: new Set(),
     presetIds: new Set(),
+    areas: new Set(), // shared area ids declared in theme.json
   };
 
   // ---------------------------------------------------------------------------
@@ -375,7 +427,7 @@ export function validateTheme(dir) {
         }
       }
 
-      if (typeof setting.label !== "string" || setting.label === "") {
+      if (isMissing(setting.label)) {
         error(file, "setting-label", `${label} needs a "label".`);
       }
       if (setting.type === "header") return;
@@ -401,7 +453,7 @@ export function validateTheme(dir) {
         if (!Array.isArray(options) || options.length === 0) {
           error(file, "setting-options", `${label} needs a non-empty "options" array of { "value", "label" }.`);
         } else if (
-          options.some((option) => !isObject(option) || option.value === undefined || typeof option.label !== "string")
+          options.some((option) => !isObject(option) || option.value === undefined || isAbsent(option.label))
         ) {
           error(file, "setting-options", `${label}: every option needs a "value" and a "label".`);
         }
@@ -632,6 +684,13 @@ export function validateTheme(dir) {
           'The widget\'s outer element needs data-widget-id="{{ widget.id }}" or the editor cannot select or update it.',
         );
       }
+      if (!/data-widget-type\s*=/.test(source)) {
+        warn(
+          file,
+          "editor-attributes",
+          "The widget's outer element should carry data-widget-type (its type) beside data-widget-id; the editor uses it to tell the site's header and footer from page widgets.",
+        );
+      }
       if (widget.blocks.size > 0) {
         if (!/widget\.blocksOrder/.test(source)) {
           warn(file, "block-order", "The schema declares blocks but the template never reads widget.blocksOrder.");
@@ -715,7 +774,7 @@ export function validateTheme(dir) {
         warn(
           file,
           "image-size",
-          `${at(tag.line)}image size "${size.literal}" is not a default size (${[...theme.imageSizes].join(", ")}); it will fall back to the original.`,
+          `${at(tag.line)}image size "${size.literal}" is not a default size (${[...theme.imageSizes].join(", ")}); a picture without that size shows its large copy, or the original when it has none.`,
         );
       }
       if (srcLiteral !== null && srcLiteral !== "" && !srcLiteral.startsWith("/uploads/images/")) {
@@ -873,7 +932,8 @@ export function validateTheme(dir) {
       ["escape", "escape_once", "strip_html", "rte_text", "url_encode", "handleize"].includes(filter),
     );
 
-    if (context.kind === "layout" && ["header", "main_content", "footer"].includes(base) && !isRaw) {
+    const isArea = /^shared_areas\.\w+$/.test(base);
+    if (context.kind === "layout" && (["header", "main_content", "footer"].includes(base) || isArea) && !isRaw) {
       error(file, "layout-raw", `${at(output.line)}{{ ${base} }} is rendered HTML; print it with {{ ${base} | raw }}.`);
     }
 
@@ -970,9 +1030,12 @@ export function validateTheme(dir) {
       }
     }
 
-    if (isObject(settings?.imageSizes)) {
-      theme.imageSizes = new Set(["thumb", ...Object.keys(settings.imageSizes)]);
-    }
+    const imageSizes = readThemeImageSizes(manifest);
+    for (const problem of imageSizes.problems) warn(file, "image-sizes", problem);
+    if (imageSizes.sizes) theme.imageSizes = new Set(["thumb", ...Object.keys(imageSizes.sizes)]);
+    const declarations = readAreaDeclarations(manifest);
+    for (const problem of declarations.problems) error(file, "shared-areas", problem);
+    theme.areas = new Set(declarations.areas.map((area) => area.id));
     checkLabelKeys(file, manifest);
   }
 
@@ -1173,7 +1236,7 @@ export function validateTheme(dir) {
     }
     if (folder.startsWith("core-"))
       error(file, "widget-type", 'Widget types starting with "core-" are reserved for the app\'s own widgets.');
-    if (typeof schema.displayName !== "string" || schema.displayName === "")
+    if (isMissing(schema.displayName))
       warn(file, "widget-name", 'Add a "displayName"; the editor shows it in the widget picker.');
     for (const key of Object.keys(schema)) {
       if (!WIDGET_SCHEMA_PROPERTIES.has(key))
@@ -1191,7 +1254,7 @@ export function validateTheme(dir) {
             continue;
           }
           if (blocks.has(block.type)) error(file, "blocks-shape", `Block type "${block.type}" is defined twice.`);
-          if (typeof block.displayName !== "string")
+          if (isAbsent(block.displayName))
             warn(file, "widget-name", `Block "${block.type}" should have a "displayName".`);
           if ("blocks" in block) error(file, "blocks-shape", `Block "${block.type}": blocks cannot contain blocks.`);
           blocks.set(block.type, checkSettingDefinitions(file, block.settings, `widget block "${block.type}"`));
@@ -1353,6 +1416,14 @@ export function validateTheme(dir) {
           }
           if (depth === 4)
             warn(file, "menu", `"${item.label}" is a fourth level; the core menu snippet renders three.`);
+          // The page at address 404 is the site's not-found page: it answers 404
+          // wherever it is linked, so a starter menu must not link it.
+          if (linksNotFoundPage(item.link))
+            error(
+              file,
+              "menu",
+              `"${item.label}" links the "404 - Not found" page, which always answers 404. Remove it from the menu.`,
+            );
           if (item.items !== undefined && !Array.isArray(item.items))
             error(file, "menu", `"${item.label}": "items" must be an array.`);
           else if (item.items) walk(item.items, depth + 1);
@@ -1456,10 +1527,11 @@ export function validateTheme(dir) {
     }
     const blockMap = blocks ?? {};
     const orderList = order ?? [];
+    checkIds(file, `${where}: block`, [...Object.keys(blockMap), ...orderList], isValidBlockId);
     if (new Set(orderList).size !== orderList.length)
       error(file, "template-shape", `${where}: blocksOrder contains duplicate ids.`);
     for (const id of orderList) {
-      if (!Object.hasOwn(blockMap, id))
+      if (typeof id === "string" && !Object.hasOwn(blockMap, id))
         error(file, "template-shape", `${where}: blocksOrder lists "${id}", which is not in "blocks".`);
     }
     for (const [id, block] of Object.entries(blockMap)) {
@@ -1491,10 +1563,80 @@ export function validateTheme(dir) {
     }
   }
 
-  function checkTemplates(dir, menuIds) {
+  /**
+   * Report each id in `ids` that breaks the id rule (see @widgetizer/core/widgetOrder),
+   * once: widget and block ids become HTML ids, the editor's data-widget-id lookups
+   * and text in a theme's own CSS and scripts.
+   */
+  function checkIds(file, label, ids, isValid) {
+    for (const id of new Set(ids)) {
+      if (isValid(id)) continue;
+      let why = `must start with a letter or digit and use only letters, digits, "_" and "-" (${WIDGET_ID_RE})`;
+      if (typeof id !== "string") why = "must be a string";
+      else if (RESERVED_WIDGET_IDS.includes(id) && isValid === isValidWidgetId)
+        why = `names the site's ${id}, which renders as its own; a page or area widget renders nowhere under it`;
+      else if (id.length > WIDGET_ID_MAX_LENGTH) why = `is longer than ${WIDGET_ID_MAX_LENGTH} characters`;
+      else if (WIDGET_ID_RE.test(id)) why = "is a built-in JavaScript property name";
+      error(file, "widget-id", `${label} id ${JSON.stringify(id)} ${why}.`);
+    }
+  }
+
+  /**
+   * A page's or area's widgets and their order: the shape, ids, repeats, and what
+   * renders. A missing order renders the widgets as written; an empty one renders
+   * none. Returns false when the shape is unusable.
+   */
+  function checkWidgetList(file, widgets, order, holder) {
+    if (!isObject(widgets) || (order !== undefined && !Array.isArray(order))) {
+      error(
+        file,
+        "template-shape",
+        `${holder} hold "widgets" (an object keyed by widget id) and "widgetsOrder" (an array of those ids).`,
+      );
+      return false;
+    }
+    checkIds(file, "Widget", [...Object.keys(widgets), ...(order ?? [])], isValidWidgetId);
+    if (order === undefined) {
+      if (Object.keys(widgets).length > 0)
+        warn(
+          file,
+          "template-shape",
+          'There is no "widgetsOrder", so the widgets render in the order they are written; list their ids in "widgetsOrder" to set it.',
+        );
+      return true;
+    }
+    // A repeated id would render the same widget again.
+    if (new Set(order).size !== order.length) error(file, "template-shape", "widgetsOrder contains duplicate ids.");
+    // An entry that isn't a string was reported above.
+    for (const id of order) {
+      if (typeof id === "string" && !Object.hasOwn(widgets, id))
+        error(file, "template-shape", `widgetsOrder lists "${id}", which is not in "widgets".`);
+    }
+    for (const id of Object.keys(widgets)) {
+      if (!order.includes(id))
+        warn(file, "template-shape", `Widget "${id}" is not in widgetsOrder, so it will not render.`);
+    }
+    return true;
+  }
+
+  /** Widget ids of an area template, or none when it isn't one. */
+  function areaWidgetIds(file) {
+    const area = readJson(file);
+    return isObject(area) && isObject(area.widgets) ? Object.keys(area.widgets) : [];
+  }
+
+  /**
+   * @param {string} dir - the templates/ folder checked
+   * @param {Set<string>} menuIds
+   * @param {{ inheritedAreasDir?: string }} [options] - for a preset with its own
+   *   templates: the theme's area templates, used for each area the preset doesn't supply
+   */
+  function checkTemplates(dir, menuIds, { inheritedAreasDir } = {}) {
     const pageFiles = listFiles(dir, ".json");
     const pageSlugs = new Set(pageFiles.map((name) => name.replace(/\.json$/, "")));
     for (const slug of pageSlugs) theme.pageSlugs.add(slug);
+    // Widget id → the page templates that use it, for the clash check below.
+    const pageWidgetIds = new Map();
 
     for (const name of pageFiles) {
       const file = path.join(dir, name);
@@ -1516,6 +1658,12 @@ export function validateTheme(dir) {
         );
       if (!SLUG_RE.test(slug) || slug === "page")
         error(file, "template-shape", `Page slug "${slug}" must match ${SLUG_RE} and cannot be "page".`);
+      if (slug === "404" && typeof page.seo?.robots === "string" && !page.seo.robots.includes("noindex"))
+        warn(
+          file,
+          "template-shape",
+          'The "404 - Not found" page is always hidden from search engines; its robots setting is ignored.',
+        );
       for (const foreign of ["sections", "order", "title", "layout"]) {
         if (foreign in page)
           error(
@@ -1526,28 +1674,15 @@ export function validateTheme(dir) {
       }
 
       const widgets = page.widgets ?? {};
-      const order = page.widgetsOrder ?? [];
-      if (!isObject(widgets) || !Array.isArray(order)) {
-        error(
-          file,
-          "template-shape",
-          '"widgets" must be an object keyed by widget id and "widgetsOrder" an array of those ids.',
-        );
-        continue;
-      }
-      if (new Set(order).size !== order.length) error(file, "template-shape", "widgetsOrder contains duplicate ids.");
-      for (const id of order) {
-        if (!Object.hasOwn(widgets, id))
-          error(file, "template-shape", `widgetsOrder lists "${id}", which is not in "widgets".`);
-      }
-      let paginating = 0;
+      if (!checkWidgetList(file, widgets, page.widgetsOrder, "Pages")) continue;
       for (const [id, instance] of Object.entries(widgets)) {
-        if (!order.includes(id))
-          warn(file, "template-shape", `Widget "${id}" is not in widgetsOrder, so it will not render.`);
         checkWidgetInstance(file, id, instance, pageSlugs, menuIds);
-        if (instance?.settings?.paginate === true) paginating++;
+        pageWidgetIds.set(id, [...(pageWidgetIds.get(id) ?? []), file]);
       }
-      if (paginating > 1) error(file, "pagination", "Only one widget per page may paginate.");
+      const paginating = renderedWidgetOrder(widgets, page.widgetsOrder).filter(
+        (id) => widgets[id]?.settings?.paginate === true,
+      );
+      if (paginating.length > 1) error(file, "pagination", "Only one widget per page may paginate.");
     }
 
     for (const type of ["header", "footer"]) {
@@ -1567,6 +1702,57 @@ export function validateTheme(dir) {
       else if (!theme.widgets.get(type)?.isGlobal)
         error(file, "unknown-widget-type", `There is no widgets/global/${type}/ to render this.`);
       else checkWidgetInstance(file, type, instance, pageSlugs, menuIds, { global: true });
+    }
+
+    // Starting content for shared areas: one ordered widget list per area.
+    const areasDir = path.join(dir, "global", "areas");
+    for (const name of listFiles(areasDir, ".json")) {
+      const file = path.join(areasDir, name);
+      const id = name.replace(/\.json$/, "");
+      if (!theme.areas.has(id))
+        warn(
+          file,
+          "shared-areas",
+          `theme.json declares no shared area "${id}", so this starting content is never used.${didYouMean(id, theme.areas)}`,
+        );
+      const area = readJson(file);
+      if (!isObject(area)) continue;
+      const widgets = area.widgets ?? {};
+      if (!checkWidgetList(file, widgets, area.widgetsOrder, "Shared areas")) continue;
+      for (const [widgetId, instance] of Object.entries(widgets)) {
+        const problem = areaWidgetProblem(instance);
+        if (problem) error(file, "shared-areas", `widget "${widgetId}": ${problem}`);
+        else checkWidgetInstance(file, widgetId, instance, pageSlugs, menuIds);
+      }
+    }
+
+    // Every area renders on every page, so an id an area uses must not be a page's
+    // or another area's: the page would hold two widgets with one HTML id, and the
+    // editor would mix them up. A preset's own area replaces the theme's.
+    const areaFiles = new Map(listFiles(areasDir, ".json").map((name) => [name, path.join(areasDir, name)]));
+    if (inheritedAreasDir) {
+      for (const name of listFiles(inheritedAreasDir, ".json"))
+        if (!areaFiles.has(name)) areaFiles.set(name, path.join(inheritedAreasDir, name));
+    }
+    const areaWidgetOwner = new Map();
+    for (const [name, file] of areaFiles) {
+      const areaId = name.replace(/\.json$/, "");
+      for (const widgetId of areaWidgetIds(file)) {
+        for (const pageFile of pageWidgetIds.get(widgetId) ?? [])
+          error(
+            pageFile,
+            "widget-id",
+            `Widget id ${JSON.stringify(widgetId)} is also a widget of the shared area "${areaId}", which renders on every page; give one of them another id.`,
+          );
+        const otherArea = areaWidgetOwner.get(widgetId);
+        if (otherArea)
+          error(
+            file,
+            "widget-id",
+            `Widget id ${JSON.stringify(widgetId)} is also a widget of the shared area "${otherArea}"; both render on every page, so give one of them another id.`,
+          );
+        else areaWidgetOwner.set(widgetId, areaId);
+      }
     }
     return pageSlugs;
   }
@@ -1768,6 +1954,27 @@ export function validateTheme(dir) {
     }
     if (!prints("body_class"))
       warn(file, "layout", 'Add class="{{ body_class }}" to <body>; the app uses it for page and state classes.');
+    const printedAreas = new Set(
+      outputs
+        .map((output) => maskStrings(output.body).split("|")[0].trim().match(/^shared_areas\.(\w+)$/)?.[1])
+        .filter(Boolean),
+    );
+    for (const id of theme.areas) {
+      if (!printedAreas.has(id))
+        warn(
+          file,
+          "shared-areas",
+          `theme.json declares the shared area "${id}" but the layout never prints {{ shared_areas.${id} | raw }}, so its content never shows.`,
+        );
+    }
+    for (const id of printedAreas) {
+      if (!theme.areas.has(id))
+        warn(
+          file,
+          "shared-areas",
+          `The layout prints shared_areas.${id}, but theme.json declares no such area, so it is always empty.${didYouMean(id, theme.areas)}`,
+        );
+    }
     if (!hasTag("seo"))
       warn(file, "layout", "Add {% seo %} in <head>; it prints the title, meta, canonical and structured data.");
     if (!hasTag("header_assets") || !hasTag("footer_assets")) {
@@ -1801,32 +2008,33 @@ export function validateTheme(dir) {
     }
   }
 
-  /** The theme's own screenshot is landscape; a preset's is square, because the app shows preset cards square. */
+  /** Theme and preset screenshots share one 4:5 portrait WebP spec (720×900). */
   function checkScreenshot(file, width, height) {
     if (!isFile(file)) return;
-    const size = pngSize(file);
-    if (!size) error(file, "screenshot", "screenshot.png is not a valid PNG file.");
+    const size = webpSize(file);
+    if (!size) error(file, "screenshot", "screenshot.webp is not a valid WebP file.");
     else if (size.width !== width || size.height !== height) {
-      warn(file, "screenshot", `screenshot.png is ${size.width}×${size.height}; use ${width}×${height}.`);
+      warn(file, "screenshot", `screenshot.webp is ${size.width}×${size.height}; use ${width}×${height}.`);
     }
   }
 
+  /** @returns {Set<string>} the preset ids presets.json lists (none when it can't be read) */
   function checkPresets(rootMenuIds) {
     const root = path.join(themeRoot, "presets");
-    if (!isDir(root)) return;
+    if (!isDir(root)) return new Set();
     const file = path.join(root, "presets.json");
     if (!isFile(file)) {
       error(file, "required-file", "presets/ needs a presets.json registry.");
-      return;
+      return new Set();
     }
     const registry = readJson(file);
     if (!isObject(registry) || !Array.isArray(registry.presets)) {
       error(file, "presets", '"presets" must be an array of { "id", "name", "description" }.');
-      return;
+      return new Set();
     }
     const ids = new Set();
     for (const preset of registry.presets) {
-      if (!isObject(preset) || typeof preset.id !== "string" || typeof preset.name !== "string") {
+      if (!isObject(preset) || typeof preset.id !== "string" || isAbsent(preset.name)) {
         error(file, "presets", 'Every preset needs an "id" and a "name".');
         continue;
       }
@@ -1863,7 +2071,7 @@ export function validateTheme(dir) {
           "A preset cannot contain collection-types/; collection definitions belong to the theme.",
         );
 
-      checkScreenshot(path.join(dir, "screenshot.png"), 1024, 1024);
+      checkScreenshot(path.join(dir, "screenshot.webp"), 720, 900);
 
       const overridesFile = path.join(dir, "preset.json");
       if (isFile(overridesFile)) {
@@ -1888,10 +2096,13 @@ export function validateTheme(dir) {
       }
 
       const menuIds = isDir(path.join(dir, "menus")) ? checkMenus(path.join(dir, "menus")) : rootMenuIds;
-      const pageSlugs = checkTemplates(
-        isDir(path.join(dir, "templates")) ? path.join(dir, "templates") : path.join(themeRoot, "templates"),
-        menuIds,
-      );
+      // A preset with its own templates replaces the theme's pages and inherits
+      // each area it doesn't supply.
+      const pageSlugs = isDir(path.join(dir, "templates"))
+        ? checkTemplates(path.join(dir, "templates"), menuIds, {
+            inheritedAreasDir: path.join(themeRoot, "templates", "global", "areas"),
+          })
+        : checkTemplates(path.join(themeRoot, "templates"), menuIds);
       if (isFile(path.join(dir, GUIDANCE_FILE))) checkPresetGuide(path.join(dir, GUIDANCE_FILE), pageSlugs, menuIds);
 
       for (const type of listDirs(path.join(dir, "collections"))) {
@@ -1920,6 +2131,89 @@ export function validateTheme(dir) {
           }
         }
       }
+    }
+    return ids;
+  }
+
+  // A preset's starter images: binaries under media/images/ and a manifest,
+  // media/manifest.json, that project creation registers in the new project's
+  // media library. It lives in presets/<id>/media/ or preset-media/<id>/. A
+  // manifest that can't be read, or whose entries don't match the images, makes
+  // creating a project from that preset fail or leaves images missing.
+  function checkPresetMedia(presetIds) {
+    const places = [];
+    for (const id of presetIds) {
+      const dir = path.join(themeRoot, "presets", id, "media");
+      if (isDir(dir)) places.push(dir);
+    }
+    const shared = path.join(themeRoot, "preset-media");
+    for (const folder of listDirs(shared)) {
+      const dir = path.join(shared, folder);
+      if (!presetIds.has(folder)) {
+        warn(dir, "preset-media", `preset-media/${folder}/ matches no preset in presets.json, so no project uses it.`);
+      } else if (!isDir(path.join(themeRoot, "presets", folder))) {
+        warn(dir, "preset-media", `preset-media/${folder}/ is not used: the preset has no presets/${folder}/ folder.`);
+      } else if (isDir(path.join(themeRoot, "presets", folder, "media"))) {
+        warn(dir, "preset-media", `preset-media/${folder}/ is not used: presets/${folder}/media/ comes first.`);
+      } else {
+        places.push(dir);
+      }
+    }
+    for (const dir of places) {
+      const imagesDir = path.join(dir, "images");
+      const manifestFile = path.join(dir, "manifest.json");
+      if (!isFile(manifestFile)) {
+        if (isDir(imagesDir))
+          warn(
+            imagesDir,
+            "preset-media",
+            "These images have no manifest.json beside them: they are copied into new projects but not listed in the media library.",
+          );
+        continue;
+      }
+      const manifest = readJson(manifestFile);
+      if (!isObject(manifest)) continue;
+      if (!Array.isArray(manifest.files)) {
+        error(manifestFile, "preset-media", '"files" must be an array, one entry per image.');
+        continue;
+      }
+      const imageFile = (uploadPath) => path.resolve(imagesDir, uploadPath.slice("/uploads/images/".length));
+      const insideImages = (file) => file.startsWith(`${path.resolve(imagesDir)}${path.sep}`);
+      manifest.files.forEach((entry, index) => {
+        const where = `files[${index}]`;
+        if (!isObject(entry)) {
+          error(manifestFile, "preset-media", `${where} must be an object describing one image.`);
+          return;
+        }
+        if (typeof entry.filename !== "string" || entry.filename === "") {
+          error(manifestFile, "preset-media", `${where} needs a "filename"; without one the image is not registered.`);
+          return;
+        }
+        const own = entry.path || `/uploads/images/${entry.filename}`;
+        const paths = [[where, own]];
+        if (entry.sizes !== undefined) {
+          if (!isObject(entry.sizes)) error(manifestFile, "preset-media", `${where}.sizes must be an object of size variants.`);
+          else
+            for (const [size, variant] of Object.entries(entry.sizes)) {
+              // Seeding stores a size without a path as it is, so it doesn't break a project.
+              if (variant?.path) paths.push([`${where}.sizes.${size}`, variant.path]);
+              else warn(manifestFile, "preset-media", `${where}.sizes.${size} has no path, so this size can't be used.`);
+            }
+        }
+        for (const [label, uploadPath] of paths) {
+          if (typeof uploadPath !== "string" || !uploadPath.startsWith("/uploads/images/")) {
+            error(manifestFile, "preset-media", `${label} path must start with /uploads/images/.`);
+          } else if (!insideImages(imageFile(uploadPath))) {
+            error(manifestFile, "preset-media", `${label} path ${uploadPath} leaves images/.`);
+          } else if (!isFile(imageFile(uploadPath))) {
+            error(
+              manifestFile,
+              "preset-media",
+              `${label} names ${uploadPath}, but images/${uploadPath.slice("/uploads/images/".length)} is not there.`,
+            );
+          }
+        }
+      });
     }
   }
 
@@ -2159,8 +2453,20 @@ export function validateTheme(dir) {
     }
   }
 
+  /** The names and labels the app shows, in the theme and in the updates it would apply. */
+  function checkText() {
+    const base = String(theme.manifest?.version);
+    const updates = listDirs(path.join(themeRoot, "updates"))
+      .filter((version) => VERSION_RE.test(version) && (!VERSION_RE.test(base) || isNewerVersion(base, version)))
+      .map((version) => path.join(themeRoot, "updates", version));
+    for (const dir of [themeRoot, ...updates]) {
+      for (const { file, field, message } of findThemeTextProblems(dir))
+        error(path.join(dir, file), "theme-text", `"${field}" ${message}.`);
+    }
+  }
+
   function checkPackage() {
-    for (const name of ["layout.liquid", "screenshot.png"]) {
+    for (const name of ["layout.liquid", "screenshot.webp"]) {
       if (!isFile(path.join(themeRoot, name)))
         error(path.join(themeRoot, name), "required-file", `${name} is required.`);
     }
@@ -2168,7 +2474,7 @@ export function validateTheme(dir) {
       if (!isDir(path.join(themeRoot, name)))
         error(path.join(themeRoot, name), "required-file", `The ${name}/ folder is required.`);
     }
-    checkScreenshot(path.join(themeRoot, "screenshot.png"), 1280, 720);
+    checkScreenshot(path.join(themeRoot, "screenshot.webp"), 720, 900);
     for (const name of ["node_modules", "package.json", ".git"]) {
       if (exists(path.join(themeRoot, name))) {
         warn(
@@ -2243,19 +2549,20 @@ export function validateTheme(dir) {
       }
     }
     checkTemplates(path.join(themeRoot, "templates"), menuIds);
-    checkPresets(menuIds);
+    checkPresetMedia(checkPresets(menuIds));
     // After presets, so guidance may name any starter page or menu.
     checkWidgetGuides();
     checkThemeGuide();
     checkUpdates();
     checkUpdatedCollections();
+    checkText();
     checkPackage();
   }
 
   runChecks();
   return {
     theme: themeRoot,
-    name: theme.manifest?.name,
+    name: themeDisplayName(theme.manifest, path.basename(themeRoot)),
     appVersion: contract.appVersion,
     errors: findings.filter((finding) => finding.level === "error").length,
     warnings: findings.filter((finding) => finding.level === "warning").length,

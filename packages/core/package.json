@@ -27,11 +27,14 @@
     "./urlSafety": "./src/utils/urlSafety.js",
     "./richtextMedia": "./src/utils/richtextMedia.js",
     "./richtextLinks": "./src/utils/richtextLinks.js",
+    "./cssVariables": "./src/utils/cssVariables.js",
     "./linkPrefixer": "./src/utils/linkPrefixer.js",
     "./internalHref": "./src/utils/internalHref.js",
     "./publishedUrls": "./src/utils/publishedUrls.js",
     "./breadcrumbs": "./src/utils/breadcrumbs.js",
     "./contentAddress": "./src/utils/contentAddress.js",
+    "./sharedAreas": "./src/utils/sharedAreas.js",
+    "./widgetOrder": "./src/utils/widgetOrder.js",
     "./siteIdentity": "./src/utils/siteIdentity.js",
     "./languages": "./src/utils/languages.js",
     "./mediaMetadata": "./src/utils/mediaMetadata.js",
@@ -39,6 +42,9 @@
     "./structuredData": "./src/structuredData/index.js",
     "./dateFormat": "./src/utils/dateFormat.js",
     "./themeSettingChanges": "./src/utils/themeSettingChanges.js",
+    "./themeManifest": "./src/utils/themeManifest.js",
+    "./themeText": "./src/utils/themeText.js",
+    "./themeReads": "./src/utils/themeReads.js",
     "./themeFonts": "./src/utils/themeFonts.js",
     "./config/settingTypes": "./src/config/settingTypes.js",
     "./config/fonts.json": "./src/config/fonts.json",
@@ -46,7 +52,7 @@
     "./widgets/locales/*": "./src/widgets/locales/*"
   },
   "dependencies": {
-    "liquidjs": "^10.26.0",
-    "slugify": "^1.6.6"
+    "liquidjs": "^10.30.1",
+    "slugify": "^1.6.9"
   }
 }

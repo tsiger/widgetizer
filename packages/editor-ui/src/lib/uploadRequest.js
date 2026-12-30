@@ -2,6 +2,7 @@ import { API_URL } from "./config";
 import { getActiveProjectId } from "./activeProjectId";
 import { notifyMutationSuccess } from "./mutationEvents";
 import { getSiteGeneration, SITE_GENERATION_HEADER } from "./siteGeneration";
+import { hookHeaders, observeHookResponse } from "./requestHooks";
 
 function parseResponseBody(responseText) {
   if (!responseText) return null;
@@ -18,6 +19,16 @@ function getErrorMessage(data, fallbackMessage) {
   if (data?.message) return data.message;
   if (data?.error) return data.error;
   return fallbackMessage;
+}
+
+// Resolves a possibly-relative URL against the document location; returns it
+// unchanged where there is no location (non-browser contexts).
+function resolveAbsoluteUrl(url) {
+  try {
+    return new URL(url, globalThis.location?.href).href;
+  } catch {
+    return url;
+  }
 }
 
 export function createUploadError(message, status, data) {
@@ -74,6 +85,7 @@ export async function uploadFormData(path, formData, { onProgress, signal } = {}
     };
 
     xhr.onload = () => {
+      observeHookResponse({ status: xhr.status, getHeader: (name) => xhr.getResponseHeader(name), method: "POST", path });
       const data = parseResponseBody(xhr.responseText);
 
       if (xhr.status >= 200 && xhr.status < 300) {
@@ -84,7 +96,9 @@ export async function uploadFormData(path, formData, { onProgress, signal } = {}
         // the requested URL) means the upload endpoint never actually ran —
         // skip the announce in that case, same reasoning as apiFetch's
         // `!response.redirected` guard.
-        const followedRedirect = xhr.responseURL && xhr.responseURL !== API_URL(path);
+        // responseURL is always absolute, while API_URL(path) is relative when
+        // no VITE_API_URL is set, so compare against the resolved form.
+        const followedRedirect = xhr.responseURL && xhr.responseURL !== resolveAbsoluteUrl(API_URL(path));
         if (!followedRedirect) {
           notifyMutationSuccess({ method: "POST", path });
         }
@@ -111,6 +125,15 @@ export async function uploadFormData(path, formData, { onProgress, signal } = {}
     const generation = getSiteGeneration();
     if (generation != null) xhr.setRequestHeader(SITE_GENERATION_HEADER, generation);
 
-    xhr.send(formData);
+    // The shell's headers may take a moment (see requestHooks.js); XHR takes
+    // headers any time between open() and send(). Nothing is sent once the
+    // caller has aborted.
+    hookHeaders().then((extra) => {
+      if (signal?.aborted) return;
+      for (const [name, value] of Object.entries(extra)) {
+        xhr.setRequestHeader(name, value);
+      }
+      xhr.send(formData);
+    });
   });
 }

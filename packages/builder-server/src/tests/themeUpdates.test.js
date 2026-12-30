@@ -15,8 +15,8 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 
 // Isolated test environment
 const TEST_ROOT = path.join(os.tmpdir(), `widgetizer-theme-updates-test-${Date.now()}`);
@@ -80,7 +80,7 @@ async function createBaseTheme() {
     path.join(testThemeDir, "layout.liquid"),
     "<!-- Base layout v1.0.0 -->\n<html><body>{{ content }}</body></html>",
   );
-  await fs.writeFile(path.join(testThemeDir, "screenshot.png"), "PNG_PLACEHOLDER_V1");
+  await fs.writeFile(path.join(testThemeDir, "screenshot.webp"), "PNG_PLACEHOLDER_V1");
 
   // assets/
   await fs.ensureDir(path.join(testThemeDir, "assets"));
@@ -412,8 +412,8 @@ describe("Base files preserved", () => {
     assert.ok(await fileExists("menus/main.json"));
   });
 
-  it("screenshot.png preserved from base", async () => {
-    assert.ok(await fileExists("screenshot.png"));
+  it("screenshot.webp preserved from base", async () => {
+    assert.ok(await fileExists("screenshot.webp"));
   });
 });
 

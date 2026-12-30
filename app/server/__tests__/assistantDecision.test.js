@@ -31,7 +31,7 @@ async function status() {
 }
 
 beforeAll(async () => {
-  started = await startOssServer({ defaultPort: 0 });
+  started = await startOssServer({ defaultPort: 0, assistant: true });
   base = `http://127.0.0.1:${started.server.address().port}`;
 });
 

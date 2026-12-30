@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import WidgetList from "../components/pageEditor/WidgetList";
@@ -8,19 +8,27 @@ import SettingsPanel from "../components/pageEditor/SettingsPanel";
 import EditorTopBar from "../components/pageEditor/EditorTopBar";
 import ThemeSelector from "../components/pageEditor/ThemeSelector";
 import LoadingSpinner from "../components/ui/LoadingSpinner";
+import Button from "../components/ui/Button";
 
 import usePageStore from "../stores/pageStore";
 import useThemeStore from "../stores/themeStore";
-import useProjectStore from "../stores/projectStore";
+import useProjectStore, { useIsMultilang } from "../stores/projectStore";
 import useWidgetStore from "../stores/widgetStore";
 import useAutoSave from "../stores/saveStore";
 import useToastStore from "../stores/toastStore";
 import useNavigationGuard from "../hooks/useNavigationGuard";
 import { EditingLanguageProvider } from "../lib/editingLanguage.jsx";
 import useDeleteKeyShortcut from "../hooks/useDeleteKeyShortcut";
+import { useThemeLocale } from "../hooks/useThemeLocale";
+import { mediaUsageStaleMessage } from "../utils/mediaUsageDisplay";
+import { describeThemeSaveWarning } from "../utils/themeSaveWarnings";
+import { announceIdRepairs, dismissIdRepairs } from "../lib/idRepairNotice";
+import { useEditorPath } from "../lib/routeBase.jsx";
+import { pagesListHref } from "../lib/contentRoutes";
 
 export default function PageEditor() {
   const { t } = useTranslation();
+  const { tTheme } = useThemeLocale();
   const [searchParams] = useSearchParams();
   const [previewMode, setPreviewMode] = useState(() => {
     return localStorage.getItem("editorPreviewMode") || "desktop";
@@ -28,7 +36,7 @@ export default function PageEditor() {
   const previewIframeRef = useRef(null);
   const activeProject = useProjectStore((state) => state.activeProject);
 
-  const { page, loading, error } = usePageStore();
+  const { page, loading, error, sharedAreas, declaredAreas } = usePageStore();
   const themeSettings = useThemeStore((s) => s.settings);
   const {
     schemas: widgetSchemas,
@@ -40,6 +48,10 @@ export default function PageEditor() {
     setSelectedGlobalWidgetId,
     selectedThemeGroup,
   } = useWidgetStore();
+  const widgetsLoadError = useWidgetStore((state) => !state.loading && state.error);
+  const navigate = useNavigate();
+  const editorPath = useEditorPath();
+  const isMultilang = useIsMultilang();
 
   // Add navigation guard
   useNavigationGuard();
@@ -59,11 +71,23 @@ export default function PageEditor() {
     // here — a suspension that outlived its session would silently stop saving a
     // page that is perfectly fine.
     useAutoSave.getState().resumeSaving();
+    // A selection is an id on the page it was made on; on another page the same id
+    // can name a different widget.
+    useWidgetStore.getState().resetSelection();
+    // The id-repair notice names the previous page's ids.
+    dismissIdRepairs();
     usePageStore.getState().loadPage(pageId, searchParams.get("language") || undefined);
     if (activeProject?.id) {
       useWidgetStore.getState().loadSchemas(searchParams.get("language") || "");
     }
   }, [searchParams, activeProject?.id]);
+
+  // The load renamed stored ids that broke the rule or clashed: say which, and
+  // schedule the save that writes the repair.
+  const idRepairs = usePageStore((state) => state.idRepairs);
+  useEffect(() => {
+    if (idRepairs) announceIdRepairs(t);
+  }, [idRepairs, t]);
 
   // A save can move a collection's listing anchor onto this page, clearing it on
   // another. The store records that as data; announcing it belongs here, where
@@ -85,7 +109,7 @@ export default function PageEditor() {
   const mediaUsageStale = useAutoSave((state) => state.mediaUsageStale);
   useEffect(() => {
     if (!mediaUsageStale) return;
-    useToastStore.getState().showToast(t("pageEditor.mediaUsage.stale"), "warning");
+    useToastStore.getState().showToast(mediaUsageStaleMessage(mediaUsageStale, t), "warning");
     useAutoSave.getState().clearMediaUsageStale();
   }, [mediaUsageStale, t]);
 
@@ -111,6 +135,16 @@ export default function PageEditor() {
     setSelectedWidgetId(section);
   }, [searchParams, loading, page, setSelectedWidgetId]);
 
+  // The server reset site settings it refused to their defaults. The Site
+  // settings page names them on its own save; a save from here names them too.
+  const themeValuesCorrected = useAutoSave((state) => state.themeValuesCorrected);
+  useEffect(() => {
+    if (!themeValuesCorrected) return;
+    const message = themeValuesCorrected.warnings.map((warning) => describeThemeSaveWarning(warning, t, tTheme)).join(" ");
+    useToastStore.getState().showToast(message, "warning");
+    useAutoSave.getState().clearThemeValuesCorrected();
+  }, [themeValuesCorrected, t, tTheme]);
+
   // Handle block selection (cross-component coordination)
   const handleBlockSelect = (blockId) => {
     setSelectedBlockId(blockId);
@@ -126,9 +160,20 @@ export default function PageEditor() {
     setSelectedGlobalWidgetId(widgetType);
   };
 
-  // Get the selected widget and its schema (needed by SettingsPanel)
-  const selectedWidget = selectedWidgetId && page?.widgets[selectedWidgetId];
+  // Get the selected widget and its schema (needed by SettingsPanel). Widget ids are
+  // unique across the page and its shared areas, so the id finds it in either.
+  const selectedAreaId =
+    selectedWidgetId && !page?.widgets?.[selectedWidgetId]
+      ? Object.keys(sharedAreas || {}).find((areaId) => sharedAreas[areaId]?.widgets?.[selectedWidgetId])
+      : null;
+  const selectedWidget =
+    selectedWidgetId &&
+    (selectedAreaId ? sharedAreas[selectedAreaId].widgets[selectedWidgetId] : page?.widgets?.[selectedWidgetId]);
   const selectedWidgetSchema = selectedWidget ? widgetSchemas[selectedWidget.type] || {} : {};
+  const selectedAreaDeclaration = selectedAreaId ? (declaredAreas || []).find((area) => area.id === selectedAreaId) : null;
+  const selectedArea = selectedAreaId
+    ? { id: selectedAreaId, label: tTheme(selectedAreaDeclaration?.label) || selectedAreaId }
+    : null;
 
   if (loading) {
     return (
@@ -142,6 +187,29 @@ export default function PageEditor() {
     return (
       <div className="flex h-full items-center justify-center">
         <p className="text-red-500">{t("pageEditor.error", { message: error })}</p>
+      </div>
+    );
+  }
+
+  // Without the schemas there are no settings and nothing to insert, and the
+  // editor would look as if the page had no widgets.
+  if (widgetsLoadError) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-4" role="alert">
+        <p className="text-red-500">{t("pageEditor.widgetsLoadError")}</p>
+        <div className="flex gap-2">
+          <Button
+            variant="secondary"
+            onClick={() =>
+              navigate(editorPath(pagesListHref(isMultilang ? searchParams.get("language") || undefined : undefined)))
+            }
+          >
+            {t("pageEditor.toolbar.backToPages")}
+          </Button>
+          <Button variant="primary" onClick={() => useWidgetStore.getState().loadSchemas(searchParams.get("language") || "")}>
+            {t("pageEditor.widgetsLoadRetry")}
+          </Button>
+        </div>
       </div>
     );
   }
@@ -201,6 +269,7 @@ export default function PageEditor() {
           themeSettings={themeSettings}
           widgetSchemas={widgetSchemas}
           onBackToWidget={() => setSelectedBlockId(null)}
+          selectedArea={selectedArea}
         />
       </div>
     </div>

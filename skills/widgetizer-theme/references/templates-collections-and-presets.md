@@ -22,9 +22,13 @@
 }
 ```
 
-Every `widgetsOrder` key must identify an actual widget instance. Each instance `type` must resolve to a supplied theme widget or an enabled core widget. Every ordered block key must exist and use a declared block type. Omit `blocks`/`blocksOrder` for blockless widgets. Use explicit block instances when authoring pages; schema `defaultBlocks` does not backfill them at render time.
+Every `widgetsOrder` key must identify an actual widget instance, and appear once (the same for a widget's `blocksOrder`); the checker refuses a repeat in a page, preset or shared-area template. Widget and block ids start with a letter or digit and use only letters, digits, `_` and `-`, at most 128 characters, and are never a built-in JavaScript property name (`constructor`, `toString`, …); a widget id is never `header` or `footer`. They become HTML ids, the editor's `data-widget-id` lookups and text in your own CSS and scripts, so don't reuse an id your layout or snippets already put on the page (`main-content`, `main-navigation`, …): it would appear twice. `snake_case` widget ids and `kebab-case` block ids are the convention. A page with no `widgetsOrder` renders its widgets in the order written (the checker warns); give every page one. Each instance `type` must resolve to a supplied theme widget or an enabled core widget. Every ordered block key must exist and use a declared block type. Omit `blocks`/`blocksOrder` for blockless widgets. Use explicit block instances when authoring pages; schema `defaultBlocks` does not backfill them at render time.
 
 `templates/global/header.json` and `footer.json` contain a **single widget instance** (`type`, `settings`, optional `blocks`/`blocksOrder`), not a page's `widgets` map. Their schemas/templates reside at `widgets/global/<type>/`.
+
+`templates/global/areas/<id>.json` is optional starting content for a shared area the theme declares: `{ "widgets": { … }, "widgetsOrder": [ … ] }`, the same shape as a page's widgets, with no `core-form` and no `listing_anchor`/`paginate`. A preset can supply its own under its `templates/global/areas/`; one it doesn't supply comes from the theme. An area renders on every page, so its widget ids must not appear in any page template, or in another area template, of the same theme or preset (the checker refuses a clash). It is copied when a site is created; a site's existing area content, including an area the owner emptied, is never replaced.
+
+**The "404 - Not found" page:** a page whose slug is `404` is the site's "404 - Not found" page. The export writes it as `404.html`, the file static hosts show for a missing address, with links that start from the site root, always hidden from search engines, and without pagination or a Markdown copy. A theme may ship `templates/404.json` as a starting design. Its filename is fixed once the page exists, and it answers 404 wherever it is linked, so no menu or link in the starter content may point at it (the checker refuses a menu item that does). Its SEO robots setting is ignored.
 
 **Convention:** use readable stable widget/block keys; snake_case versus kebab-case is not an engine restriction. Omit project UUIDs, creation timestamps, and project-specific references from starter content. Let scaffolding generate identities. Omit demo SEO by default so a fictional business's metadata does not become a user's authored SEO; this is an authoring convention, not a JSON parser restriction.
 
@@ -157,7 +161,7 @@ Register variants in `presets/presets.json`:
 
 `liveDemo` is optional. A root-backed/default entry can fall through without its own folder. An absent preset directory falls back silently; verify IDs deliberately so a typo does not masquerade as a working preset.
 
-`presets/<id>/preset.json` contains `{"settings": {"background": "#f6f3ed"}}`: a flat setting-ID map overriding matching global **defaults**. It does not redefine the setting schema. Unknown IDs do not add settings.
+`presets/<id>/preset.json` contains `{"settings": {"background": "#f6f3ed"}}`: a flat setting-ID map overriding matching global **defaults**. It does not redefine the setting schema. Unknown IDs do not add settings. These overrides are applied at creation and again on every theme update, so changing them in an update changes existing projects made from that preset (owner-set values still win).
 
 | Dimension | Resolution |
 | --- | --- |
@@ -165,7 +169,7 @@ Register variants in `presets/presets.json`:
 | Menus | Use the preset's entire `menus/` directory when present, otherwise root menus. No per-menu merge. |
 | Settings | Apply supplied ID overrides to matching global defaults. Missing file means no overrides; malformed JSON causes creation to fail. |
 | Collection item data | Seed optional `presets/<id>/collections/`; collection definitions remain theme-owned. |
-| Screenshot | `presets/<id>/screenshot.png` when present, otherwise the theme screenshot. A distinct preview is recommended. A square 1024 x 1024 PNG (unlike the theme's own 1280 x 720 screenshot); the app shows preset previews square and crops anything else. |
+| Screenshot | `presets/<id>/screenshot.webp` when present, otherwise the theme screenshot. A distinct preview is recommended. A 720 x 900 WebP, like the theme's own screenshot; the app shows previews as 4:5 portrait cards and crops anything else, keeping the top. |
 | Starter images | `presets/<id>/media/`, then matching seed-root `preset-media/<id>/`, then effective theme-root `preset-media/<id>/`. |
 
 Presets do not replace widgets, layout, CSS, snippets, locales, or collection definitions. Use settings and content to express variants. A full multipage preset and a particular number of variants are product choices, not package validity requirements.
@@ -185,5 +189,7 @@ Leave out runtime IDs/timestamps. Use filename-matching slugs and satisfy collec
 ## Starter media contract
 
 Supply actual image binaries under `media/images/` and `media/manifest.json` under the selected preset-media location. Its top-level `files` array describes each original image's `filename`, `originalName`, MIME `type`, byte `size`, upload `path`, `width`, `height`, `alt`, `title`, `caption`, and `sizes` map for pre-generated variants. Each size entry names its upload `path`, `width`, and `height`. Paths/filenames must agree with the binaries and content references.
+
+The validator checks the media location a preset will use: `manifest.json` must parse and hold a `files` array, and every entry needs a `filename`. An empty or absent `path` means `/uploads/images/<filename>`. Each path, including `sizes`, must start with `/uploads/images/`, stay inside `images/` (subfolders are fine) and name a file that exists; any of these failing is an error. It warns about a size with no `path`, images with no manifest, a `preset-media/<id>/` shadowed by `presets/<id>/media/`, and a `preset-media/` folder no project can use because it matches no listed preset or that preset has no `presets/<id>/` folder.
 
 This seed route copies originals/variants and registers metadata; it does not manufacture missing derivative files. A manifest is not a substitute for the binaries, and copying binaries alone is not a complete seed. For a shared `preset-media/` library across releases, keep filenames stable and preserve files still referenced by older presets.

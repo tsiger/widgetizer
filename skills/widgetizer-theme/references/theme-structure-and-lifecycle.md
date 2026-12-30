@@ -4,7 +4,7 @@ Rule labels (Enforced, Contract, Convention) are defined in `SKILL.md`. This ref
 
 ## Package acceptance versus a functioning theme
 
-**Enforced by theme ZIP upload:** one consistent root folder; safe archive paths; root `theme.json`, `layout.liquid`, and `screenshot.png`; entries beneath `assets/`, `templates/`, and `widgets/`; parseable manifest JSON; truthy `name`, `version`, and `author`; accepted version syntax; valid effective collection definitions when present. An update import validates the merged collection definitions, not only the incoming files.
+**Enforced by theme ZIP upload:** one consistent root folder; safe archive paths; root `theme.json`, `layout.liquid`, and `screenshot.webp` (an older theme's `screenshot.png` is accepted too, but not by the theme checker); entries beneath `assets/`, `templates/`, and `widgets/`; parseable manifest JSON; truthy `name`, `version`, and `author`; accepted version syntax; valid effective collection definitions when present. An update import validates the merged collection definitions, not only the incoming files.
 
 The directory checks use archive-entry prefixes. They are not exhaustive checks that those folders contain working assets, pages, or widgets. Author real files rather than depending on empty ZIP-directory entries.
 
@@ -12,7 +12,7 @@ Version syntax is `digits.digits.digits`, for example `1.0.0`. The current parse
 
 **Contract:** a usable theme also needs valid widget schemas/templates, renderable starter pages, all referenced assets/snippets, and a layout that emits its content. Every advertised feature must work in the editor and export. Import acceptance alone proves none of these.
 
-**Convention:** provide a real 1280 x 720 PNG screenshot and `locales/en.json` (at least `{}` for a theme with direct labels, no global setting groups, and no theme-owned visitor words). ZIP upload checks the screenshot's presence, not its dimensions, and does not require locales. The editor titles each global settings group from `global.<group>.name` in the locale file, so add that entry for every group. See localization for a matching example. The starter's screenshot is a placeholder; replace it with a real capture of the finished theme, or tell the author it still needs one.
+**Convention:** provide a real 720 x 900 WebP screenshot and `locales/en.json` (at least `{}` for a theme with direct labels, no global setting groups, and no theme-owned visitor words). ZIP upload checks the screenshot's presence, not its dimensions, and does not require locales. The editor titles each global settings group from `global.<group>.name` in the locale file, so add that entry for every group. See localization for a matching example. The starter's screenshot is a placeholder; replace it with a real capture of the finished theme, or tell the author it still needs one. Browser tools usually save a PNG: convert it with an image tool such as `sharp` or `cwebp`. Renaming the file to `.webp` is not enough, the checker rejects it.
 
 ## Authored files
 
@@ -20,7 +20,7 @@ Version syntax is `digits.digits.digits`, for example `1.0.0`. The current parse
 my-theme/
   theme.json
   layout.liquid
-  screenshot.png
+  screenshot.webp
   assets/
     base.css
   widgets/
@@ -39,12 +39,14 @@ my-theme/
     global/                 when providing global starter instances
       header.json
       footer.json
+      areas/                optional starting content for shared areas
+        before_footer.json
   locales/
     en.json
   snippets/                 optional reusable Liquid partials
   menus/                    optional starter menus
   collection-types/         optional theme-owned content definitions
-  presets/                  optional creation-time variants
+  presets/                  optional variants: content at creation, settings at creation and on every update
   updates/                  optional released deltas
 ```
 
@@ -86,7 +88,7 @@ Keep setting IDs unique within their scope. **Convention:** make global IDs uniq
 - Custom code tags read `custom_css`, `custom_head_scripts` and `custom_footer_scripts` by id from any group (conventionally `advanced`).
 - Site icons come from an `image` setting with the id `favicon` in `settings.global` (conventionally the `general` group; any group works). The app turns it into the `site_icons` object the layout prints (see the starter's `snippets/site-icons.liquid`).
 - The `format_date` filter's default format comes from the global `date_format` setting (conventionally `general`).
-- Optional `settings.imageSizes` replaces the app image-size configuration rather than extending it. Use size-name keys with `width`, `enabled`, and optional `quality`; the media system still generates its library thumbnail. Check the media pipeline before depending on a custom derivative.
+- Optional `settings.imageSizes` replaces the app image-size configuration rather than extending it. Use size-name keys (letters, numbers, dashes, underscores; not differing only in capitals from another or from `thumb`; at most 20) with `width` (whole number, 1–10,000), `enabled`, and optional `quality` (1–100); the app skips a size that breaks these limits, and the validator warns. A theme update replaces a project's sizes with the new version's. The media system still generates its library thumbnail. Check the media pipeline before depending on a custom derivative.
 
 These special ids are feature contracts: the app finds them in any group, so group names are yours to choose. Give each id one group; when an id is repeated, the app reads only the copy in its conventional group (`general` for `favicon` and `date_format`, `advanced` for the custom code ids and `use_bunny_fonts`), or none. The starter theme's `theme.json` shows every one of them in place.
 
@@ -96,6 +98,22 @@ Core currently supplies `core-spacer`, `core-divider`, and `core-form`. They are
 
 The types `header` and `footer` resolve under `widgets/global/<type>/`. Their starter instances belong under `templates/global/`. They are not ordinary page widget directories. A theme can omit global content, but if it supplies it, the layout must emit it. What settings and blocks a header or footer offers is the theme's choice; the starter's are a minimal example.
 
+## Shared areas
+
+A shared area is a named place in the layout that the site owner fills with ordinary widgets, shared by every page of one language (each language has its own content). Declare areas in `theme.json` and place each one in `layout.liquid`:
+
+```json
+"sharedAreas": [{ "id": "before_footer", "label": "tTheme:areas.before_footer" }]
+```
+
+```liquid
+</main>
+{{ shared_areas.before_footer | raw }}
+{{ footer | raw }}
+```
+
+**Contract:** the `id` (`^[a-z][a-z0-9_]*$`) is the area's lasting identity: saved content is filed under it, so changing it disconnects existing content, while the `label` can change freely. The list order is the editor's order. An empty area prints nothing, so any spacing or decoration around it must come from the widgets inside it, not from wrapper markup in the layout. Area widgets get `widget.index` null (never the page's first section) and `widget.area` set to the area id. A form (`core-form`) cannot be placed in an area yet, and listing widgets there cannot be the collection's main listing or split into pages. Removing an area from a theme stops showing it; the site keeps its content.
+
 ## Three copies and the authoring loop
 
 1. Maintained theme source, for example the repository's `themes/<id>/`.
@@ -104,7 +122,7 @@ The types `header` and `footer` resolve under `widgets/global/<type>/`. Their st
 
 Editing one copy does not automatically update the others. Locate the actual target from the current task/environment; do not hardcode a desktop profile directory. Create or use a disposable project for verification. Theme/preset synchronization helpers can mutate projects: inspect their scope and use them only for an intended test target.
 
-Project creation excludes templates from the general copy and instantiates them into pages separately. `updates/`, `latest/`, `presets/`, and `preset-media/` are excluded from the project copy. Presets are consumed once; subsequent preset edits do not restyle existing projects.
+Project creation excludes templates from the general copy and instantiates them into pages separately. `updates/`, `latest/`, `presets/`, and `preset-media/` are excluded from the project copy. A preset's templates, menus, collection items and media are used once, at creation. Its `preset.json` settings are different: the project records its preset, and every theme update writes that preset's settings, as the new version has them, into the defaults again — so a preset edit shipped in an update restyles existing projects wherever the owner has not set that setting.
 
 ## Distributed updates
 
@@ -114,8 +132,8 @@ Project creation excludes templates from the general copy and instantiates them 
 
 At project update:
 
-- Theme infrastructure (`layout.liquid`, `assets`, `widgets`, `snippets`, `locales`, `screenshot.png`, `collection-types`) is refreshed.
-- Matching customized settings are preserved; new settings get defaults; removed definitions are dropped. Moving a setting between groups is not a transparent rename.
+- Theme infrastructure (`layout.liquid`, `assets`, `widgets`, `snippets`, `locales`, `screenshot.webp`, `collection-types`) is refreshed.
+- Defaults come from the new manifest, with the project's preset settings (from the new version of that preset) applied over them; then matching customized settings are preserved; new settings get defaults; removed definitions are dropped. A delta only needs the preset files it changes: a preset left out of a delta still comes through from the earlier versions. Deleting a preset from the theme (a deletion marker, so it is gone from the assembled theme) leaves its projects on the theme's defaults; owner-set values still survive. Moving a setting between groups keeps a unique setting ID's owner value and gives it the preset's default in its new group, but it is not a transparent rename: Liquid references and CSS variables that name the old group must be updated.
 - Existing pages, uploaded media, and collection item data are protected. Missing starter pages/menus can be added; existing content is preserved.
 - Changes to collection definitions can leave archived or newly required fields. A theme update does not automatically migrate arbitrary item schemas or translate content.
 

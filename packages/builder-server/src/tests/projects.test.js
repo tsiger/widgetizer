@@ -12,8 +12,8 @@
 import { describe, it, before, after, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 import { randomUUID } from "node:crypto";
 
 // ============================================================================
@@ -51,8 +51,9 @@ const {
 const { closeDb } = await import("../db/index.js");
 const projectRepo = await import("../db/repositories/projectRepository.js");
 const mediaRepo = await import("../db/repositories/mediaRepository.js");
-const { PassThrough } = await import("stream");
+const { PassThrough } = await import("node:stream");
 const AdmZip = await import("adm-zip");
+const { renderPageLayout } = await import("@widgetizer/render-engine");
 
 // ============================================================================
 // Global setup & teardown
@@ -860,6 +861,20 @@ describe("getAllProjects / getActiveProject", () => {
 
     const res = await callController(getAllProjects);
     assert.equal(res._json[0].themeName, "Test Theme");
+  });
+
+  it("getAllProjects names the theme from the project's own copy, or by its folder when the name isn't text", async () => {
+    const created = await createTestProject("Own Copy");
+    const themeJson = path.join(getProjectDir(created.folderName), "theme.json");
+    const themeNameWith = async (name) => {
+      await fs.writeJson(themeJson, { name, version: "1.0.0" });
+      return (await callController(getAllProjects))._json[0].themeName;
+    };
+
+    assert.equal(await themeNameWith("Renamed Theme"), "Renamed Theme");
+    assert.equal(await themeNameWith({ en: "Theme" }), created.theme);
+    await fs.remove(themeJson);
+    assert.equal((await callController(getAllProjects))._json[0].themeName, created.theme);
   });
 
   it("getActiveProject returns the active project", async () => {
@@ -1953,21 +1968,6 @@ describe("importProject", () => {
     assert.ok(res._json.error.includes("incomplete manifest"));
   });
 
-  it("rejects ZIP referencing a non-existent theme", async () => {
-    const manifest = {
-      ...baseManifest,
-      project: { ...baseManifest.project, theme: "non-existent-theme-xyz" },
-    };
-    const zipFile = buildImportZip(manifest);
-
-    const res = await callController(importProject, {
-      file: zipFile,
-    });
-
-    assert.equal(res._status, 400);
-    assert.ok(res._json.error.includes("not found"));
-  });
-
   it("rejects when no file is uploaded", async () => {
     const res = await callController(importProject, { file: null });
 
@@ -1976,16 +1976,11 @@ describe("importProject", () => {
   });
 
   it("cleans up on failure (no leftover project in DB)", async () => {
-    // Use a theme that doesn't exist to trigger failure after extraction
-    const manifest = {
-      ...baseManifest,
-      project: { ...baseManifest.project, theme: "ghost-theme-404" },
-    };
-    const zipFile = buildImportZip(manifest);
-
-    await callController(importProject, {
-      file: zipFile,
+    // A backup with nothing but its manifest fails after extraction.
+    const res = await callController(importProject, {
+      file: buildImportZip(baseManifest),
     });
+    assert.equal(res._status, 500);
 
     // Verify no project was left behind
     const data = await projectRepo.readProjectsData();
@@ -2618,4 +2613,120 @@ describe("siteIdentity", () => {
       assert.equal(projectRepo.getProjectById(project.id).folderName, project.folderName);
     });
   }
+});
+
+// ============================================================================
+// A folder given to another project, or returned to
+// ============================================================================
+
+// In production the render engine keeps every snippet it parses for as long as
+// the process runs. A project must render its own theme files in a folder it
+// was given, whoever had that folder before.
+describe("rendering from a reused project folder", () => {
+  let previousEnv;
+
+  beforeEach(async () => {
+    await resetProjects();
+    previousEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+  });
+
+  const restoreEnv = () => {
+    if (previousEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousEnv;
+  };
+
+  const writeNote = async (folderName, text) => {
+    const dir = getProjectDir(folderName);
+    await fs.outputFile(path.join(dir, "layout.liquid"), "{% render 'note' %}");
+    await fs.outputFile(path.join(dir, "snippets", "note.liquid"), text);
+  };
+
+  const publish = (project, folderName = project.folderName) =>
+    renderPageLayout(
+      {
+        projectId: project.id,
+        projectDir: getProjectDir(folderName),
+        coreWidgetsDir: path.join(TEST_ROOT, "core-widgets"),
+        coreSnippetsDir: path.join(TEST_ROOT, "core-snippets"),
+        getProjectData: () => null,
+        getMediaFiles: async () => ({ files: [] }),
+        listPages: async () => [],
+        sanitizeWidgetData: () => {},
+        preprocessThemeSettings: (raw) => raw,
+        buildRuntimeSiteIcons: () => ({}),
+      },
+      { mainContent: "" },
+      { slug: "index" },
+      {},
+      "publish",
+      {},
+    );
+
+  it("renders a new project's own snippets in a deleted project's folder", async () => {
+    try {
+      const a = await createTestProject("Reuse A", { folderName: "reused-after-delete" });
+      await writeNote(a.folderName, "note of A");
+      assert.equal(await publish(a), "note of A");
+
+      assert.ok(global.iconsCache?.has(a.id), "the render cached A's icons");
+      const deleted = await callController(deleteProject, { params: { id: a.id } });
+      assert.equal(deleted._status, 200);
+      assert.ok(!global.iconsCache.has(a.id), "deleting A drops its render caches");
+      const b = await createTestProject("Reuse B", { folderName: "reused-after-delete" });
+      assert.equal(b.folderName, "reused-after-delete");
+      await writeNote(b.folderName, "note of B");
+      assert.equal(await publish(b), "note of B");
+    } finally {
+      restoreEnv();
+    }
+  });
+
+  it("renders a new project's own snippets in a renamed project's former folder", async () => {
+    try {
+      const a = await createTestProject("Rename A", { folderName: "reused-after-rename" });
+      await writeNote(a.folderName, "note of A");
+      assert.equal(await publish(a), "note of A");
+
+      assert.ok(global.iconsCache?.has(a.id), "the render cached A's icons");
+      const renamed = await callController(updateProject, {
+        params: { id: a.id },
+        body: { name: a.name, folderName: "rename-a-moved" },
+      });
+      assert.equal(renamed._status, 200);
+      assert.ok(!global.iconsCache.has(a.id), "renaming A drops its former folder's render caches");
+      assert.equal(await publish(a, "rename-a-moved"), "note of A");
+
+      const b = await createTestProject("Rename B", { folderName: "reused-after-rename" });
+      assert.equal(b.folderName, "reused-after-rename");
+      await writeNote(b.folderName, "note of B");
+      assert.equal(await publish(b), "note of B");
+    } finally {
+      restoreEnv();
+    }
+  });
+
+  it("renders a project's current snippets after it is renamed away and back", async () => {
+    try {
+      const a = await createTestProject("Round Trip", { folderName: "round-trip-home" });
+      await writeNote(a.folderName, "note v1");
+      assert.equal(await publish(a), "note v1");
+
+      const away = await callController(updateProject, {
+        params: { id: a.id },
+        body: { name: a.name, folderName: "round-trip-away" },
+      });
+      assert.equal(away._status, 200);
+      await writeNote("round-trip-away", "note v2"); // e.g. a theme update while away
+
+      const back = await callController(updateProject, {
+        params: { id: a.id },
+        body: { name: a.name, folderName: "round-trip-home" },
+      });
+      assert.equal(back._status, 200);
+      assert.equal(await publish(a), "note v2");
+    } finally {
+      restoreEnv();
+    }
+  });
 });

@@ -1,8 +1,8 @@
 import fs from "fs-extra";
-import path from "path";
-import zlib from "zlib";
-import { Readable, Transform } from "stream";
-import { pipeline } from "stream/promises";
+import path from "node:path";
+import zlib from "node:zlib";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { isWithinDirectory } from "./pathSecurity.js";
 
 /**
@@ -33,6 +33,15 @@ export class UnsafeZipError extends Error {
 const ZIP_BOMB_MESSAGE = `This ZIP file unpacks to more than ${MAX_COMPRESSION_RATIO} times its own size, which is how a malicious ZIP file (a "ZIP bomb") fills a disk. Nothing was unpacked from it.`;
 const damaged = (entryName) => new UnsafeZipError(`This ZIP file is damaged and could not be read (${entryName}).`);
 
+/** A ZIP that holds two entries under one name. */
+export class DuplicateZipEntryError extends UnsafeZipError {
+  constructor() {
+    super(
+      "This ZIP file holds more than one file under the same name, so there is no way to tell which one to use. Nothing was unpacked from it.",
+    );
+  }
+}
+
 /**
  * Open a ZIP for reading. A file that is not a readable ZIP is refused rather
  * than failing as a server error.
@@ -41,8 +50,15 @@ const damaged = (entryName) => new UnsafeZipError(`This ZIP file is damaged and 
 export async function openZip(zipPath) {
   const AdmZip = (await import("adm-zip")).default;
   try {
-    return new AdmZip(zipPath);
-  } catch {
+    const zip = new AdmZip(zipPath);
+    // adm-zip reads the entry list lazily; read it here so a bad one is refused here.
+    zip.getEntries();
+    return zip;
+  } catch (error) {
+    // adm-zip refuses repeated entry names itself and says so only in its message.
+    // The name it quotes can't be trusted: adm-zip 0.6.1 keeps the first name it
+    // ever reported and repeats it for every later archive in the process.
+    if (/Duplicate entry name/.test(error?.message ?? "")) throw new DuplicateZipEntryError();
     throw new UnsafeZipError("This file is not a readable ZIP file.");
   }
 }
@@ -53,13 +69,18 @@ export function unpackBudget(zipSizeBytes) {
 }
 
 /**
- * Stream one entry's unpacked bytes into `sink`, stopping as soon as they pass
- * `maxBytes`. The sizes a ZIP records about itself can be false, so the limit
- * applies to the bytes actually produced; the recorded length and CRC are then
- * checked, as adm-zip's own reader did, so a damaged entry is refused.
+ * Stream one entry's unpacked bytes into the sink `openSink()` returns,
+ * stopping as soon as they pass `maxBytes`. The sizes a ZIP records about itself
+ * can be false, so the limit applies to the bytes actually produced; the
+ * recorded length and CRC are then checked, as adm-zip's own reader did, so a
+ * damaged entry is refused.
+ *
+ * The sink is opened only once every check that can refuse the entry up front
+ * has passed, right before `pipeline` takes charge of it: a file write stream
+ * opened and then abandoned by an early refusal would keep its descriptor open.
  * @returns {Promise<number>} bytes produced
  */
-async function streamEntry(entry, maxBytes, sink, onTooLarge = () => new UnsafeZipError(ZIP_BOMB_MESSAGE)) {
+async function streamEntry(entry, maxBytes, openSink, onTooLarge = () => new UnsafeZipError(ZIP_BOMB_MESSAGE)) {
   const { header } = entry;
   if (header.encrypted || header.flags & 1) {
     throw new UnsafeZipError(`This ZIP file contains an encrypted entry (${entry.entryName}), which cannot be read.`);
@@ -76,7 +97,7 @@ async function streamEntry(entry, maxBytes, sink, onTooLarge = () => new UnsafeZ
   // An empty file some writers store as "deflated" with no bytes at all, which
   // the inflater would otherwise read as a cut-off stream.
   if (compressed.length === 0 && Number(header.size) === 0) {
-    await pipeline(Readable.from([]), sink);
+    await pipeline(Readable.from([]), openSink());
     return 0;
   }
 
@@ -90,7 +111,7 @@ async function streamEntry(entry, maxBytes, sink, onTooLarge = () => new UnsafeZ
       callback(null, chunk);
     },
   });
-  const stages = [Readable.from([compressed]), ...(header.method === 8 ? [zlib.createInflateRaw()] : []), counter, sink];
+  const stages = [Readable.from([compressed]), ...(header.method === 8 ? [zlib.createInflateRaw()] : []), counter, openSink()];
   try {
     await pipeline(...stages);
   } catch (error) {
@@ -124,7 +145,7 @@ export async function readZipEntry(entry, zipSizeBytes) {
     limit === MAX_METADATA_BYTES
       ? new UnsafeZipError(`${entry.entryName} in this ZIP file is too large to be what it claims.`)
       : new UnsafeZipError(ZIP_BOMB_MESSAGE);
-  await streamEntry(entry, limit, collect, tooLarge);
+  await streamEntry(entry, limit, () => collect, tooLarge);
   return Buffer.concat(chunks);
 }
 
@@ -198,6 +219,6 @@ export async function extractZipSafely(zip, zipSizeBytes, destDir, { skip } = {}
     written.add(key);
 
     await fs.ensureDir(path.dirname(target));
-    total += await streamEntry(entry, budget - total, fs.createWriteStream(target));
+    total += await streamEntry(entry, budget - total, () => fs.createWriteStream(target));
   }
 }

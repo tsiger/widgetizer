@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 
-const env = vi.hoisted(() => ({ posts: [], dirty: false, saving: false, state: null, site: "site-1", listeners: new Set() }));
+const env = vi.hoisted(() => ({ posts: [], dirty: false, saving: false, state: null, site: "site-1", listeners: new Set(), status: null }));
 vi.mock("@widgetizer/editor-ui/stores/projectStore", async () => {
   const { useSyncExternalStore } = await import("react");
   const subscribe = (listener) => {
@@ -16,6 +16,7 @@ vi.mock("@widgetizer/editor-ui/stores/projectStore", async () => {
 });
 vi.mock("@widgetizer/editor-ui/lib/apiFetch", () => ({
   apiFetchJson: vi.fn(async (path, options) => {
+    if (path === "/api/assistant/status" && env.status) throw Object.assign(new Error("status"), env.status.shift() ?? {});
     if (path === "/api/assistant/jobs/state") {
       if (!env.state) throw new Error("offline");
       return env.state;
@@ -59,6 +60,7 @@ beforeEach(() => {
   env.dirty = false;
   env.saving = false;
   env.state = null;
+  env.status = null;
   env.site = "site-1";
   setSiteGeneration(null);
   globalThis.EventSource = FakeEventSource;
@@ -70,12 +72,39 @@ afterEach(() => {
   delete globalThis.EventSource;
 });
 
-const open = () => render(<AssistantCoordinator><p>editor</p></AssistantCoordinator>);
+// Rendered, and past the question whether the server has the assistant at all.
+const open = async () => {
+  let view;
+  await act(async () => {
+    view = render(<AssistantCoordinator><p>editor</p></AssistantCoordinator>);
+  });
+  return view;
+};
 const JOB = { id: "job-1", state: "active", summary: "New title" };
 
 describe("AssistantCoordinator", () => {
-  it("holds the editor until it knows which version of the site it loads", () => {
-    open();
+  it.each([404, 401])("runs the app as if the assistant didn't exist when the server answers %i", async (status) => {
+    env.status = [{ status }];
+    FakeEventSource.last = null;
+    await open();
+    expect(screen.getByText("editor")).toBeTruthy();
+    expect(FakeEventSource.last).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 1700));
+    expect(screen.queryByText("assistantJob.connecting")).toBeNull();
+  });
+
+  it("says it is connecting while the server doesn't answer, and carries on once it does", async () => {
+    env.status = [{ status: 0 }];
+    await open();
+    expect(screen.getByText("assistantJob.connecting")).toBeTruthy();
+    env.status = null;
+    await waitFor(() => expect(screen.queryByText("assistantJob.connecting")).toBeNull(), { timeout: 2000 });
+    FakeEventSource.last.emit("hello", { generation: 1, job: null });
+    expect(screen.getByText("editor")).toBeTruthy();
+  });
+
+  it("holds the editor until it knows which version of the site it loads", async () => {
+    await open();
     expect(screen.queryByText("editor")).toBeNull();
     FakeEventSource.last.emit("hello", { generation: 4, job: null });
     expect(screen.getByText("editor")).toBeTruthy();
@@ -83,7 +112,7 @@ describe("AssistantCoordinator", () => {
   });
 
   it("answers whether this window has unsaved work before a job starts", async () => {
-    open();
+    await open();
     FakeEventSource.last.emit("hello", { generation: 1, job: null });
     env.dirty = true;
     FakeEventSource.last.emit("prepare", { operation: "op-1", jobId: "job-1" });
@@ -94,7 +123,7 @@ describe("AssistantCoordinator", () => {
   });
 
   it("locks while a job runs, offers Stop, and reloads once the site changed", async () => {
-    open();
+    await open();
     FakeEventSource.last.emit("hello", { generation: 1, job: null });
     FakeEventSource.last.emit("state", { generation: 2, job: JOB });
     expect(screen.getByText("assistantJob.working")).toBeTruthy();
@@ -107,8 +136,8 @@ describe("AssistantCoordinator", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("unlocks without reloading when the job changed nothing", () => {
-    open();
+  it("unlocks without reloading when the job changed nothing", async () => {
+    await open();
     FakeEventSource.last.emit("hello", { generation: 1, job: null });
     FakeEventSource.last.emit("state", { generation: 1, job: JOB });
     FakeEventSource.last.emit("state", { generation: 1, job: null });
@@ -116,8 +145,8 @@ describe("AssistantCoordinator", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it("explains, rather than reloading, when unsaved work can no longer be saved", () => {
-    open();
+  it("explains, rather than reloading, when unsaved work can no longer be saved", async () => {
+    await open();
     FakeEventSource.last.emit("hello", { generation: 1, job: null });
     env.dirty = true;
     FakeEventSource.last.emit("hello", { generation: 5, job: null });
@@ -126,15 +155,15 @@ describe("AssistantCoordinator", () => {
   });
 
   it("offers Try again and Keep when restoring failed", async () => {
-    open();
+    await open();
     FakeEventSource.last.emit("hello", { generation: 1, job: { ...JOB, state: "recovery_needed" } });
     await userEvent.click(screen.getByRole("button", { name: "assistantJob.keep" }));
     expect(env.posts.at(-1).path).toBe("/api/assistant/recovery/keep");
     expect(screen.getByRole("button", { name: "assistantJob.retry" })).toBeTruthy();
   });
 
-  it("makes the rest of the page inert while locked", () => {
-    open();
+  it("makes the rest of the page inert while locked", async () => {
+    await open();
     FakeEventSource.last.emit("hello", { generation: 1, job: JOB });
     const editor = screen.getByText("editor").closest("body > *");
     expect(editor.inert).toBe(true);
@@ -144,7 +173,7 @@ describe("AssistantCoordinator", () => {
 
   it("offers Undo for a job that just finished, until closed", async () => {
     localStorage.clear();
-    open();
+    await open();
     const finished = { id: "job-9", siteId: "site-1", state: "finished", summary: "New title", ended: new Date().toISOString() };
     FakeEventSource.last.emit("hello", { generation: 1, job: null, lastFinished: finished });
     await userEvent.click(screen.getByRole("button", { name: "assistantJob.undo" }));
@@ -153,9 +182,9 @@ describe("AssistantCoordinator", () => {
     expect(screen.queryByRole("button", { name: "assistantJob.undo" })).toBeNull();
   });
 
-  it("lists what changed, including pages a change touched along the way", () => {
+  it("lists what changed, including pages a change touched along the way", async () => {
     localStorage.clear();
-    open();
+    await open();
     const finished = {
       id: "job-5",
       siteId: "site-1",
@@ -167,9 +196,9 @@ describe("AssistantCoordinator", () => {
     expect(screen.getByText("Moved the collection listing here from: blog")).toBeTruthy();
   });
 
-  it("doesn't offer Undo for a job that finished long ago", () => {
+  it("doesn't offer Undo for a job that finished long ago", async () => {
     localStorage.clear();
-    open();
+    await open();
     const finished = { id: "job-8", siteId: "site-1", state: "finished", summary: "Old", ended: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString() };
     FakeEventSource.last.emit("hello", { generation: 1, job: null, lastFinished: finished });
     expect(screen.queryByRole("button", { name: "assistantJob.undo" })).toBeNull();
@@ -177,7 +206,7 @@ describe("AssistantCoordinator", () => {
 
   it("offers Undo only for the open site's job, and asks again after a switch", async () => {
     localStorage.clear();
-    open();
+    await open();
     const finished = { id: "job-7", siteId: "site-1", state: "finished", summary: "On A", ended: new Date().toISOString() };
     FakeEventSource.last.emit("hello", { generation: 1, job: null, lastFinished: finished });
     expect(screen.getByRole("button", { name: "assistantJob.undo" })).toBeTruthy();
@@ -197,7 +226,7 @@ describe("AssistantCoordinator", () => {
 
   it("takes the Undo offer down when its hour is up", async () => {
     localStorage.clear();
-    open();
+    await open();
     const ended = new Date(Date.now() - 60 * 60 * 1000 + 150).toISOString();
     FakeEventSource.last.emit("hello", { generation: 1, job: null, lastFinished: { id: "job-6", siteId: "site-1", summary: "Soon", ended } });
     expect(screen.getByRole("button", { name: "assistantJob.undo" })).toBeTruthy();
@@ -208,7 +237,7 @@ describe("AssistantCoordinator", () => {
     it("shows the site after a successful state read, but locked, since it can't be asked before a job", async () => {
       delete globalThis.EventSource;
       env.state = { job: { generation: 7, job: null } };
-      open();
+      await open();
       expect(await screen.findByText("editor")).toBeTruthy();
       expect(getSiteGeneration()).toBe("7");
       await new Promise((resolve) => setTimeout(resolve, 1700));
@@ -217,7 +246,7 @@ describe("AssistantCoordinator", () => {
 
     it("doesn't load content it can't place", async () => {
       delete globalThis.EventSource;
-      open();
+      await open();
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(screen.queryByText("editor")).toBeNull();
     });

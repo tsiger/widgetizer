@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { editorFetch } from "../lib/apiFetch";
+import { reportThemeRefreshFailed } from "../lib/themeUpdateListeners.js";
 
 /**
  * Zustand store for caching project icon sets.
@@ -9,14 +10,18 @@ import { editorFetch } from "../lib/apiFetch";
  * @property {Object<string, string>} icons - Map of icon names to SVG content
  * @property {string} prefix - Icon prefix for the set
  * @property {number} fetchedAt - Timestamp when icons were fetched
+ * @property {boolean} [stale] - Invalidated: still shown, but the next fetch reads the set again
  *
  * @typedef {Object} IconsStore
  * @property {Object<string, IconsCache>} iconsCache - Cached icons by project ID
  * @property {Object<string, boolean>} loading - Loading state by project ID
  * @property {Object<string, string|null>} error - Error messages by project ID
+ * @property {Object<string, number>} generations - Bumped per project by invalidate. Mounted
+ *   icon fields fetch again when it changes, and a fetch started before it may hold the
+ *   old icons, so it must not put them back.
  * @property {Function} fetchIcons - Fetch icons for a project
  * @property {Function} getIcons - Get cached icons synchronously
- * @property {Function} clearCache - Clear cache for a specific project
+ * @property {Function} invalidate - Have a project's icons read again
  * @property {Function} clearAllCache - Clear all cached icons
  */
 const useIconsStore = create((set, get) => ({
@@ -26,6 +31,8 @@ const useIconsStore = create((set, get) => ({
   loading: {},
   /** @type {Object<string, string|null>} */
   error: {},
+  /** @type {Object<string, number>} */
+  generations: {},
 
   /**
    * Fetch icons for a project if not already cached.
@@ -41,7 +48,7 @@ const useIconsStore = create((set, get) => ({
     const cached = iconsCache[projectId];
 
     // Return cached data if available and not forcing refresh
-    if (cached && !forceRefresh) {
+    if (cached && !cached.stale && !forceRefresh) {
       return cached;
     }
 
@@ -55,12 +62,15 @@ const useIconsStore = create((set, get) => ({
       error: { ...state.error, [projectId]: null },
     }));
 
+    const startedIn = get().generations[projectId] || 0;
+    const superseded = () => (get().generations[projectId] || 0) !== startedIn;
     try {
       const res = await editorFetch("/icons");
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = await res.json();
+      if (superseded()) return data;
 
       set((state) => ({
         iconsCache: {
@@ -73,6 +83,8 @@ const useIconsStore = create((set, get) => ({
       return data;
     } catch (err) {
       console.error(`Failed to fetch icons for project ${projectId}:`, err);
+      if (superseded()) return { icons: {} };
+      reportThemeRefreshFailed(projectId);
       set((state) => ({
         loading: { ...state.loading, [projectId]: false },
         error: { ...state.error, [projectId]: err.message },
@@ -92,14 +104,20 @@ const useIconsStore = create((set, get) => ({
   },
 
   /**
-   * Clear cached icons for a specific project.
-   * @param {string} projectId - The project ID to clear cache for
+   * Have a project's icons read again, e.g. after a theme update replaced its
+   * icon set. The old icons stay on screen until the new ones arrive. A fetch
+   * already running is dropped when it answers, so the next one reads the new set.
+   * @param {string} projectId - The project whose icons changed
    */
-  clearCache: (projectId) => {
+  invalidate: (projectId) => {
     set((state) => {
-       
-      const { [projectId]: _, ...rest } = state.iconsCache;
-      return { iconsCache: rest };
+      const cached = state.iconsCache[projectId];
+      const { [projectId]: _, ...stillLoading } = state.loading;
+      return {
+        generations: { ...state.generations, [projectId]: (state.generations[projectId] || 0) + 1 },
+        iconsCache: cached ? { ...state.iconsCache, [projectId]: { ...cached, stale: true } } : state.iconsCache,
+        loading: stillLoading,
+      };
     });
   },
 

@@ -93,7 +93,8 @@ You can customize how images are processed in [App Settings](settings.html) → 
 If your project uses a theme that defines its own image sizes in its manifest, those sizes **replace** the app-level settings for that project. In that case:
 
 - The image sizes (and optional per-size quality) come from the theme
-- The **Image Sizes** controls in [App Settings](settings.html) are hidden for that project; a notice explains that image sizes are managed by the theme
+- The **Image Sizes** in [App Settings](settings.html) apply only to your other projects; a note there says so while the project is open
+- Applying a theme update brings the new version's sizes, which apply to images you upload from then on
 - Thumbnails for the media library are still generated
 - Other media settings (upload limits, global image quality) in App Settings still apply
 

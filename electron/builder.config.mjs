@@ -5,6 +5,7 @@ const isWinUnsigned = process.env.WIN_UNSIGNED === "1";
 // Linux (no MCP support yet).
 const relayResources = (nodeBinary) => [
   { from: "build/relay/widgetizer-mcp.mjs", to: "relay/widgetizer-mcp.mjs" },
+  // eslint-disable-next-line no-template-curly-in-string -- an electron-builder macro
   { from: "build/relay-runtime/${os}-${arch}/" + nodeBinary, to: "relay/" + nodeBinary },
   { from: "build/mcpb/widgetizer.mcpb", to: "relay/widgetizer.mcpb" },
 ];
@@ -19,13 +20,15 @@ export default {
   },
   files: [
     "dist",
-    // OSS shell server assembly and its helpers in app/server/ — the only backend
-    // files under app/ (the rest of app/ is frontend source already bundled into
-    // dist/ by Vite). They compose the @widgetizer/* backend packages, which are
-    // bundled via dependencies.
+    // OSS shell server assembly — the backend files under app/ (the rest of
+    // app/ is frontend source already bundled into dist/ by Vite). They compose
+    // the @widgetizer/* backend packages, which are bundled via dependencies.
+    // A new backend module directly under app/ must be listed here too, or the
+    // packaged server fails to import it.
     "app/server-common.js",
     "app/server",
     "!app/server/__tests__/**",
+    "app/viewerStartup.js",
     // Core assets + preview-iframe runtime modules are supplied by
     // @widgetizer/core and ride along via that dependency.
     "themes",
@@ -77,6 +80,7 @@ export default {
     maintainer: "Widgetizer <hello@widgetizer.org>",
     // The build script selects one architecture after preparing its native libs.
     target: ["deb"],
+    // eslint-disable-next-line no-template-curly-in-string -- electron-builder fills in these placeholders
     artifactName: "Widgetizer-${version}-${arch}.${ext}",
     category: "Development",
     icon: "electron/resources/icon.icns",
@@ -91,6 +95,7 @@ export default {
     createDesktopShortcut: "always",
   },
   win: {
+    // eslint-disable-next-line no-template-curly-in-string -- electron-builder fills in these placeholders
     artifactName: "Widgetizer-Setup-${version}.${ext}",
     target: [
       {

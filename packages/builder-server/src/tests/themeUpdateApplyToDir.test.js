@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
+import { renderPageLayout } from "@widgetizer/render-engine";
 import { applyThemeUpdateToDir } from "../services/themeUpdateService.js";
 
 async function makeFixture() {
@@ -56,6 +57,13 @@ test("applyThemeUpdateToDir: wholesale replace, add-only, merge, version", async
   // User's customized value survives; the new setting keeps the theme default
   assert.equal(merged.settings.global.colors[0].value, "#123456");
   assert.equal(merged.settings.global.colors[1].value, "#0f0");
+});
+
+test("applyThemeUpdateToDir: brings the theme's composition guide to a site made before it had one", async () => {
+  const { src, proj } = await makeFixture();
+  await fs.outputFile(path.join(src, "insights.md"), "How to compose pages");
+  await applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj });
+  assert.equal(await fs.readFile(path.join(proj, "insights.md"), "utf8"), "How to compose pages");
 });
 
 // A language's pages and a collection's main-language items both publish into a
@@ -259,6 +267,84 @@ test("applyThemeUpdateToDir: a failed swap leaves no enriched additions behind",
   assert.equal(await fs.readFile(themeJsonPath, "utf8"), original);
 });
 
+// The packaged app renders in production, where the engine keeps every snippet
+// it parsed and a publish reuses the icons it read. An update must not leave
+// either rendering the files the update replaced.
+async function makeRenderFixture() {
+  const { src, proj } = await makeFixture();
+  const layout = "{% render 'note' %}|{{ icons.star | raw }}";
+  for (const [dir, version] of [
+    [proj, "v1"],
+    [src, "v2"],
+  ]) {
+    await fs.outputFile(path.join(dir, "layout.liquid"), layout);
+    await fs.outputFile(path.join(dir, "snippets", "note.liquid"), `note ${version}`);
+    await fs.outputJson(path.join(dir, "assets", "icons.json"), { icons: { star: `star ${version}` } });
+  }
+  const root = path.dirname(proj);
+  const deps = {
+    projectId: `render-${path.basename(root)}`,
+    projectDir: proj,
+    coreWidgetsDir: path.join(root, "core-widgets"),
+    coreSnippetsDir: path.join(root, "core-snippets"),
+    getProjectData: () => null,
+    getMediaFiles: async () => ({ files: [] }),
+    listPages: async () => [],
+    sanitizeWidgetData: () => {},
+    preprocessThemeSettings: (raw) => raw,
+    buildRuntimeSiteIcons: () => ({}),
+  };
+  const publish = () => renderPageLayout(deps, { mainContent: "" }, { slug: "index" }, {}, "publish", {});
+  return { src, proj, publish };
+}
+
+async function inProduction(run) {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    await run();
+  } finally {
+    // Assigning undefined would store the string "undefined".
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+}
+
+test("applyThemeUpdateToDir: the next render uses the updated snippets and icons", async () => {
+  const { src, proj, publish } = await makeRenderFixture();
+  await inProduction(async () => {
+    assert.equal(await publish(), "note v1|star v1");
+    await applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj });
+    assert.equal(await publish(), "note v2|star v2");
+  });
+});
+
+test("applyThemeUpdateToDir: a render during a swap that is rolled back leaves nothing of the update cached", async () => {
+  const { src, proj, publish } = await makeRenderFixture();
+  // The menu addition is written after the snippets and icons are in place:
+  // render then, so the engine and icon cache hold the update's copies, and
+  // fail the write so the swap is undone.
+  const failing = path.join(proj, "menus", "footer.json");
+  const realOutputJson = fs.outputJson;
+  await inProduction(async () => {
+    let midSwap;
+    fs.outputJson = async (file, ...rest) => {
+      if (file === failing) {
+        midSwap = await publish();
+        throw new Error("disk full");
+      }
+      return realOutputJson(file, ...rest);
+    };
+    try {
+      await assert.rejects(applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj }), /left as it was/);
+    } finally {
+      fs.outputJson = realOutputJson;
+    }
+    assert.equal(midSwap, "note v2|star v2");
+    assert.equal(await publish(), "note v1|star v1");
+  });
+});
+
 test("applyThemeUpdateToDir: added globals and slug-less templates, moved and theme-supplied settings", async () => {
   const { src, proj } = await makeFixture();
   await fs.outputJson(path.join(proj, "pages", "contact.json"), { id: "contact", slug: "contact", uuid: "contact-en" });
@@ -306,4 +392,102 @@ test("applyThemeUpdateToDir: added globals and slug-less templates, moved and th
   const shipped = footer.find((s) => s.id === "shipped");
   assert.equal(shipped.value.pageUuid, faq.uuid, "a value the theme supplies is enriched");
   assert.equal(shipped.default.pageUuid, faq.uuid);
+});
+
+/**
+ * A theme source and a project made from its "warm" preset: the project holds
+ * the preset's look as defaults, and the owner has chosen one colour of their own.
+ */
+async function makePresetFixture() {
+  const { src, proj } = await makeFixture();
+  const themeSettings = (accent) => ({
+    version: "1.3.0",
+    settings: {
+      global: {
+        colors: [
+          { id: "primary", type: "color", default: "#00f" },
+          { id: "accent", type: "color", default: accent },
+          { id: "background", type: "color", default: "#fff" },
+        ],
+        typography: [{ id: "heading_font", type: "font_picker", default: { stack: "Inter", weight: 600 } }],
+      },
+    },
+  });
+  await fs.outputJson(path.join(src, "theme.json"), themeSettings("#0f0"));
+  await fs.outputJson(path.join(src, "presets", "warm", "preset.json"), {
+    settings: { accent: "#f60", background: "#fdf6ec", heading_font: { stack: "Fraunces", weight: 600 } },
+  });
+  await fs.outputJson(path.join(proj, "theme.json"), {
+    version: "1.0.0",
+    settings: {
+      global: {
+        colors: [
+          { id: "primary", type: "color", default: "#00f" },
+          { id: "accent", type: "color", default: "#f60" },
+          { id: "background", type: "color", default: "#fdf6ec", value: "#000" },
+        ],
+        typography: [{ id: "heading_font", type: "font_picker", default: { stack: "Fraunces", weight: 600 } }],
+      },
+    },
+  });
+  return { src, proj };
+}
+
+const settingOf = (themeJson, id) =>
+  Object.values(themeJson.settings.global)
+    .flat()
+    .find((item) => item.id === id);
+
+test("applyThemeUpdateToDir: a preset project keeps the preset's look, and the owner's choices win", async () => {
+  const { src, proj } = await makePresetFixture();
+
+  await applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj, preset: "warm" });
+
+  const theme = await fs.readJson(path.join(proj, "theme.json"));
+  assert.equal(settingOf(theme, "accent").default, "#f60", "the preset's colour is kept");
+  assert.deepEqual(settingOf(theme, "heading_font").default, { stack: "Fraunces", weight: 600 });
+  assert.equal(settingOf(theme, "primary").default, "#00f", "a setting the preset leaves alone follows the theme");
+  assert.equal(settingOf(theme, "background").value, "#000", "the owner's own choice is kept");
+  assert.equal(settingOf(theme, "background").default, "#fdf6ec");
+});
+
+test("applyThemeUpdateToDir: a preset changed by the update reaches the project", async () => {
+  const { src, proj } = await makePresetFixture();
+  await fs.outputJson(path.join(src, "presets", "warm", "preset.json"), {
+    settings: { accent: "#e50", background: "#fdf6ec", heading_font: { stack: "Fraunces", weight: 700 } },
+  });
+
+  await applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj, preset: "warm" });
+
+  const theme = await fs.readJson(path.join(proj, "theme.json"));
+  assert.equal(settingOf(theme, "accent").default, "#e50");
+  assert.deepEqual(settingOf(theme, "heading_font").default, { stack: "Fraunces", weight: 700 });
+});
+
+test("applyThemeUpdateToDir: no preset, or one the theme does not ship, takes the theme's defaults", async () => {
+  for (const preset of [null, "blank", "../warm"]) {
+    const { src, proj } = await makePresetFixture();
+    // A preset.json where `presets/../warm` leads, which that name must not reach.
+    await fs.outputJson(path.join(src, "warm", "preset.json"), { settings: { accent: "#bad" } });
+
+    await applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj, preset });
+
+    const theme = await fs.readJson(path.join(proj, "theme.json"));
+    assert.equal(settingOf(theme, "accent").default, "#0f0", `preset ${JSON.stringify(preset)}`);
+    assert.deepEqual(settingOf(theme, "heading_font").default, { stack: "Inter", weight: 600 });
+  }
+});
+
+test("applyThemeUpdateToDir: an unreadable preset settings file refuses the update and changes nothing", async () => {
+  const { src, proj } = await makePresetFixture();
+  await fs.outputFile(path.join(src, "presets", "warm", "preset.json"), "{ not json");
+  const before = await fs.readJson(path.join(proj, "theme.json"));
+
+  await assert.rejects(
+    applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj, preset: "warm" }),
+    /could not be prepared/,
+  );
+
+  assert.deepEqual(await fs.readJson(path.join(proj, "theme.json")), before);
+  assert.equal(await fs.readFile(path.join(proj, "assets", "old.css"), "utf8"), "stale");
 });

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Trash2, FolderOpen, CirclePlus, Copy, Download, MoreVertical, Check } from "lucide-react";
+import { Trash2, FolderOpen, CirclePlus, Copy, Download, MoreVertical, Check, Pencil } from "lucide-react";
 
 import PageLayout from "@widgetizer/editor-ui/components/layout/PageLayout.jsx";
 import LoadingSpinner from "@widgetizer/editor-ui/components/ui/LoadingSpinner.jsx";
@@ -12,6 +12,8 @@ import Button, { IconButton } from "@widgetizer/editor-ui/components/ui/Button.j
 import useProjectStore from "@widgetizer/editor-ui/stores/projectStore";
 import useToastStore from "@widgetizer/editor-ui/stores/toastStore";
 import useFormatDate from "@widgetizer/editor-ui/hooks/useFormatDate";
+import useOnThemeUpdate from "@widgetizer/editor-ui/hooks/useOnThemeUpdate";
+import { createLoadOrder } from "@widgetizer/editor-ui/lib/loadOrder";
 import {
   getAllProjects,
   deleteProject,
@@ -60,6 +62,19 @@ export default function Projects() {
     ? `/projects/add?next=${encodeURIComponent(searchParams.get("next"))}`
     : "/projects/add";
 
+  const [loads] = useState(createLoadOrder);
+  const loadProjects = async () => {
+    const isNewest = loads.start();
+    try {
+      const projectsData = await getAllProjects();
+      if (isNewest()) setProjects(projectsData);
+    } catch (err) {
+      if (!isNewest.superseded()) showToast(err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleDelete = async (data) => {
     try {
       const result = await deleteProject(data.projectId);
@@ -82,10 +97,41 @@ export default function Projects() {
 
   const { confirm, confirmationModal } = useConfirmationAction(handleDelete);
 
+  // The first load runs here rather than through loadProjects: the lint rule
+  // react-hooks/set-state-in-effect flags an effect that calls a function of
+  // this component that sets state. It does the same as loadProjects; change
+  // both together.
   useEffect(() => {
-    loadProjects();
+    const isNewest = loads.start();
+    (async () => {
+      try {
+        const projectsData = await getAllProjects();
+        if (isNewest()) setProjects(projectsData);
+      } catch (err) {
+        if (!isNewest.superseded()) showToast(err.message, "error");
+      } finally {
+        setLoading(false);
+      }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Shows the project's new theme version. The list stays as it is if this read fails.
+  useOnThemeUpdate(
+    async () => {
+      const isNewest = loads.start();
+      try {
+        const projectsData = await getAllProjects();
+        if (!isNewest()) return;
+        setProjects(projectsData);
+        setLoading(false);
+      } catch (err) {
+        console.error("Failed to load projects after a theme update:", err);
+        return false;
+      }
+    },
+    { anyProject: true },
+  );
 
   useEffect(() => {
     function handleClickOutside(event) {
@@ -108,17 +154,6 @@ export default function Projects() {
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, []);
-
-  const loadProjects = async () => {
-    try {
-      const projectsData = await getAllProjects();
-      setProjects(projectsData);
-    } catch (err) {
-      showToast(err.message, "error");
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const openDeleteConfirmation = (id, name) => {
     if (activeProject && id === activeProject.id) {
@@ -351,7 +386,20 @@ export default function Projects() {
                             <FolderOpen size={14} />
                             {t("projects.actions.openProject")}
                           </button>
-                          {!isCurrentProject && (
+                          {isCurrentProject ? (
+                            // The details page opens for the active project only, so no other row offers it.
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                navigate(`/projects/edit/${project.id}`);
+                              }}
+                              className={`${menuButtonClass} text-slate-700 hover:bg-slate-50`}
+                            >
+                              <Pencil size={14} />
+                              {t("navigation.projectDetails", "Project details")}
+                            </button>
+                          ) : (
                             <button
                               type="button"
                               onClick={() => {

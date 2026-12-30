@@ -15,8 +15,8 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -120,6 +120,87 @@ before(async () => {
 after(async () => {
   closeDb();
   await fs.remove(TEST_ROOT);
+});
+
+describe("a theme's image sizes", () => {
+  it("are warned about when the app would skip them", async () => {
+    const findings = await findingsAfter("image-sizes", (dir) =>
+      editJson(path.join(dir, "theme.json"), (manifest) => {
+        manifest.settings.imageSizes = { small: { width: 480 }, large: { enabled: false }, wide: { width: 20000 } };
+      }),
+    );
+    const warnings = findings.filter((finding) => finding.rule === "image-sizes");
+    assert.equal(warnings.length, 1, JSON.stringify(warnings));
+    assert.equal(warnings[0].level, "warning");
+    assert.match(warnings[0].message, /"wide" is ignored/);
+  });
+});
+
+describe("a theme's names and labels", () => {
+  it("are errors when they aren't text, in the theme and in its updates", async () => {
+    const both = { en: "Name", el: "Όνομα" };
+    const findings = await findingsAfter("non-text", async (dir) => {
+      await editJson(path.join(dir, "theme.json"), (manifest) => {
+        manifest.name = both;
+        manifest.author = both;
+      });
+      await fs.outputJson(path.join(dir, "widgets", "odd", "schema.json"), {
+        type: "odd",
+        displayName: both,
+        aliases: [both],
+        settings: [
+          { id: "a", type: "text", label: both, description: both },
+          { id: "b", type: "range", label: "B", min: 0, max: 9, unit: both },
+          { id: "c", type: "select", label: "C", options: [{ value: "x", label: both }] },
+          { id: "d", type: "table", label: "D", columns: [{ id: "day", type: "text", label: both }] },
+        ],
+        blocks: [{ type: "row", displayName: both, settings: [] }],
+      });
+      await fs.outputJson(path.join(dir, "collection-types", "odd", "schema.json"), {
+        type: "odd",
+        displayName: both,
+        displayNamePlural: both,
+        settings: [{ id: "title", type: "text", label: "Title", usedAsTitle: true }],
+      });
+      await fs.outputJson(path.join(dir, "presets", "presets.json"), { presets: [{ id: "one", name: both, description: both }] });
+      await fs.outputJson(path.join(dir, "updates", "99.0.0", "theme.json"), { name: both, version: "99.0.0", author: "A" });
+    });
+    assert.equal(validate(path.join(TEST_ROOT, "mutations", "non-text")).name, "non-text");
+    const reported = findings.filter((finding) => finding.rule === "theme-text");
+    assert.ok(reported.every((finding) => finding.level === "error"));
+    assert.deepEqual(reported.map((finding) => `${finding.file} ${finding.message}`).sort(), [
+      'collection-types/odd/schema.json "displayName" must be text.',
+      'collection-types/odd/schema.json "displayNamePlural" must be text.',
+      'presets/presets.json "presets[0].description" must be text.',
+      'presets/presets.json "presets[0].name" must be text.',
+      'theme.json "author" must be text.',
+      'theme.json "name" must be text.',
+      'updates/99.0.0/theme.json "name" must be text.',
+      'widgets/odd/schema.json "aliases[0]" must be text.',
+      'widgets/odd/schema.json "blocks[0].displayName" must be text.',
+      'widgets/odd/schema.json "displayName" must be text.',
+      'widgets/odd/schema.json "settings[0].description" must be text.',
+      'widgets/odd/schema.json "settings[0].label" must be text.',
+      'widgets/odd/schema.json "settings[2].options[0].label" must be text.',
+      'widgets/odd/schema.json "settings[3].columns[0].label" must be text.',
+      'widgets/odd/schema.json "settings[1].unit" must be text.',
+    ].sort());
+    // Each is reported once: not also as missing.
+    const repeats = findings.filter((finding) => ["widget-name", "setting-label", "setting-options", "presets"].includes(finding.rule) && /label|name/i.test(finding.message));
+    assert.deepEqual(repeats.filter((finding) => finding.file.includes("odd") || finding.message.startsWith("Every preset")), []);
+  });
+});
+
+describe("an empty preset or block name", () => {
+  it("is text, so it is not reported", async () => {
+    const findings = await findingsAfter("empty-names", async (dir) => {
+      await fs.outputJson(path.join(dir, "presets", "presets.json"), { default: "one", presets: [{ id: "one", name: "" }] });
+      await editJson(path.join(dir, "widgets", "accordion", "schema.json"), (schema) => {
+        schema.blocks[0].displayName = "";
+      });
+    });
+    assert.deepEqual(findings, []);
+  });
 });
 
 describe("theme skill contract", () => {
@@ -1018,5 +1099,452 @@ ${JSON.stringify(example, null, 2)}
     });
     const errors = findings.filter((finding) => finding.level === "error").map((finding) => `${finding.file}: [${finding.rule}] ${finding.message}`);
     assert.deepEqual(errors, ["presets/demo/insights.md: [guidance-structure] A preset guide needs ## Suits, ## Look, ## Adapting; missing ## Adapting."]);
+  });
+});
+
+describe("shared areas in a theme", () => {
+  const declare = (dir, areas = [{ id: "before_footer", label: "Before footer" }]) =>
+    editJson(path.join(dir, "theme.json"), (json) => {
+      json.sharedAreas = areas;
+    });
+  const place = (dir, output = "{{ shared_areas.before_footer | raw }}") =>
+    edit(path.join(dir, "layout.liquid"), (text) => text.replace("{{ footer | raw }}", `${output}\n    {{ footer | raw }}`));
+  const startWith = (dir, area) => fs.outputJson(path.join(dir, "templates/global/areas/before_footer.json"), area);
+  const rulesOf = (findings) => findings.map((finding) => `${finding.level}:${finding.rule}`);
+
+  it("accepts a declared, placed area with valid starting content", async () => {
+    const findings = await findingsAfter("area-valid", async (dir) => {
+      await declare(dir);
+      await place(dir);
+      await startWith(dir, { widgets: { w1: { type: "hero", settings: {} } }, widgetsOrder: ["w1"] });
+    });
+    assert.deepEqual(findings, []);
+  });
+
+  it("refuses an area order that names a widget twice, as a page's", async () => {
+    const findings = await findingsAfter("area-repeat", async (dir) => {
+      await declare(dir);
+      await place(dir);
+      await startWith(dir, { widgets: { w1: { type: "hero", settings: {} } }, widgetsOrder: ["w1", "w1"] });
+    });
+    assert.ok(hasError(findings, "template-shape"), JSON.stringify(findings));
+  });
+
+  it("refuses a bad declaration", async () => {
+    const findings = await findingsAfter("area-bad-id", (dir) => declare(dir, [{ id: "Before-Footer", label: "x" }]));
+    assert.ok(hasError(findings, "shared-areas"), JSON.stringify(findings));
+  });
+
+  it("warns when a declared area is never placed, or the layout places an undeclared one", async () => {
+    const unplaced = await findingsAfter("area-unplaced", (dir) => declare(dir));
+    assert.deepEqual(rulesOf(unplaced), ["warning:shared-areas"]);
+    const undeclared = await findingsAfter("area-undeclared", (dir) => place(dir));
+    assert.deepEqual(rulesOf(undeclared), ["warning:shared-areas"]);
+  });
+
+  it("requires | raw when the layout prints an area", async () => {
+    const findings = await findingsAfter("area-not-raw", async (dir) => {
+      await declare(dir);
+      await place(dir, "{{ shared_areas.before_footer }}");
+    });
+    assert.ok(hasError(findings, "layout-raw"), JSON.stringify(findings));
+  });
+
+  it("refuses a form or a page-only listing role in starting content, and checks widgets like a page's", async () => {
+    for (const [name, widget, rule] of [
+      ["area-form", { type: "core-form", settings: {} }, "shared-areas"],
+      ["area-role", { type: "hero", settings: { paginate: true } }, "shared-areas"],
+      ["area-unknown", { type: "invented", settings: {} }, "unknown-widget-type"],
+    ]) {
+      const findings = await findingsAfter(name, async (dir) => {
+        await declare(dir);
+        await place(dir);
+        await startWith(dir, { widgets: { w1: widget }, widgetsOrder: ["w1"] });
+      });
+      assert.ok(hasError(findings, rule), `${name}: ${JSON.stringify(findings)}`);
+    }
+  });
+});
+
+// Widget and block ids become HTML ids, the preview's data-widget-id lookups and
+// text in themes' own CSS and scripts: a letter or digit, then letters, digits,
+// `_` and `-`, at most 128 characters, never a built-in property name, and never
+// `header`/`footer` for a page or area widget. Templates are where readable ids
+// reach sites, so the checker holds them to it.
+describe("widget and block ids in templates", () => {
+  const index = (dir) => path.join(dir, "templates/index.json");
+  const rename = (widgets, from, to) => {
+    const out = {};
+    for (const [id, widget] of Object.entries(widgets)) out[id === from ? to : id] = widget;
+    return out;
+  };
+  const renameWidget = (dir, from, to) =>
+    editJson(index(dir), (page) => {
+      page.widgets = rename(page.widgets, from, to);
+      page.widgetsOrder = page.widgetsOrder.map((id) => (id === from ? to : id));
+    });
+  const errorsOf = (findings, rule) => findings.filter((finding) => finding.level === "error" && finding.rule === rule);
+
+  for (const [name, id] of [
+    ["header", "header"],
+    ["footer", "footer"],
+    ["built-in", "constructor"],
+    ["spaced", "hero banner"],
+    ["dotted", "hero.banner"],
+    ["leading-underscore", "_hero"],
+    ["long", "h".repeat(129)],
+  ]) {
+    it(`refuses a page widget id that breaks the rule (${name})`, async () => {
+      const findings = await findingsAfter(`widget-id-${name}`, (dir) => renameWidget(dir, "hero", id));
+      assert.ok(errorsOf(findings, "widget-id").length > 0, JSON.stringify(findings));
+    });
+  }
+
+  it("refuses an order entry that breaks the rule, even with no widget behind it", async () => {
+    const findings = await findingsAfter("widget-id-order", (dir) =>
+      editJson(index(dir), (page) => {
+        page.widgetsOrder.push("bad id");
+      }),
+    );
+    assert.ok(errorsOf(findings, "widget-id").some((finding) => finding.message.includes('"bad id"')), JSON.stringify(findings));
+  });
+
+  it("refuses a block id that breaks the rule, in the map or the order", async () => {
+    const findings = await findingsAfter("block-id", (dir) =>
+      editJson(index(dir), (page) => {
+        page.widgets.faq.blocks = rename(page.widgets.faq.blocks, "faq-1", "faq 1");
+        page.widgets.faq.blocksOrder = page.widgets.faq.blocksOrder.map((id) => (id === "faq-1" ? "faq 1" : id));
+        page.widgets.faq.blocksOrder.push("toString");
+      }),
+    );
+    const messages = errorsOf(findings, "widget-id").map((finding) => finding.message);
+    assert.ok(messages.some((message) => message.includes('"faq 1"')), JSON.stringify(findings));
+    assert.ok(messages.some((message) => message.includes('"toString"')), JSON.stringify(findings));
+  });
+
+  it("reports an order entry that isn't a string instead of failing", async () => {
+    const findings = await findingsAfter("widget-id-object", (dir) =>
+      editJson(index(dir), (page) => {
+        page.widgetsOrder.push({ toString: null });
+        page.widgets.faq.blocksOrder.push({ toString: null });
+      }),
+    );
+    assert.equal(errorsOf(findings, "widget-id").length, 2, JSON.stringify(findings));
+  });
+
+  it("accepts the editor's own ids and the starter's", async () => {
+    const findings = await findingsAfter("widget-id-editor", (dir) =>
+      renameWidget(dir, "hero", "widget_3f2a9c1e-8d4b-4e6f-9a0b-1c2d3e4f5a6b"),
+    );
+    assert.deepEqual(findings, []);
+  });
+
+  it("warns once, not per widget, about a page with no widgetsOrder: its widgets render in the order written", async () => {
+    const findings = await findingsAfter("no-order", (dir) =>
+      editJson(index(dir), (page) => {
+        delete page.widgetsOrder;
+      }),
+    );
+    const warnings = findings.filter((finding) => finding.level === "warning");
+    assert.equal(warnings.length, 1, JSON.stringify(findings));
+    assert.match(warnings[0].message, /widgetsOrder/);
+    assert.doesNotMatch(warnings[0].message, /will not render/);
+  });
+
+  it("counts only the widgets a page renders toward its one paginating widget", async () => {
+    const findings = await findingsAfter("pagination-unrendered", (dir) =>
+      editJson(index(dir), (page) => {
+        page.widgets.hero.settings.paginate = true;
+        page.widgets.spare = { type: "hero", settings: { paginate: true } };
+      }),
+    );
+    assert.equal(errorsOf(findings, "pagination").length, 0, JSON.stringify(findings));
+  });
+
+  it("warns about a widget template without data-widget-type", async () => {
+    const findings = await findingsAfter("no-widget-type", (dir) =>
+      edit(path.join(dir, "widgets/hero/widget.liquid"), (text) => text.replace(/\s*data-widget-type="[^"]*"/g, "")),
+    );
+    assert.ok(
+      findings.some((finding) => finding.level === "warning" && finding.rule === "editor-attributes"),
+      JSON.stringify(findings),
+    );
+  });
+
+  describe("shared-area templates", () => {
+    const declare = (dir) =>
+      editJson(path.join(dir, "theme.json"), (json) => {
+        json.sharedAreas = [
+          { id: "before_footer", label: "Before footer" },
+          { id: "after_header", label: "After header" },
+        ];
+      });
+    const place = (dir) =>
+      edit(path.join(dir, "layout.liquid"), (text) =>
+        text.replace(
+          "{{ footer | raw }}",
+          "{{ shared_areas.after_header | raw }}\n    {{ shared_areas.before_footer | raw }}\n    {{ footer | raw }}",
+        ),
+      );
+    const area = (dir, areaId, ids, root = "templates") =>
+      fs.outputJson(path.join(dir, root, "global/areas", `${areaId}.json`), {
+        widgets: Object.fromEntries(ids.map((id) => [id, { type: "hero", settings: {} }])),
+        widgetsOrder: ids,
+      });
+    const withAreas = async (dir) => {
+      await declare(dir);
+      await place(dir);
+    };
+
+    it("refuses an area widget id that a page template also uses", async () => {
+      const findings = await findingsAfter("area-page-clash", async (dir) => {
+        await withAreas(dir);
+        await area(dir, "before_footer", ["hero"]);
+      });
+      assert.ok(errorsOf(findings, "widget-id").some((finding) => finding.message.includes('"hero"')), JSON.stringify(findings));
+    });
+
+    it("names every page template that uses an area's widget id", async () => {
+      const findings = await findingsAfter("area-page-clash-two", async (dir) => {
+        await withAreas(dir);
+        await area(dir, "before_footer", ["hero"]);
+        await fs.copy(path.join(dir, "templates/index.json"), path.join(dir, "templates/about.json"));
+        await editJson(path.join(dir, "templates/about.json"), (page) => {
+          page.slug = "about";
+        });
+      });
+      const files = errorsOf(findings, "widget-id").map((finding) => finding.file).sort();
+      assert.deepEqual(files, ["templates/about.json", "templates/index.json"], JSON.stringify(findings));
+    });
+
+    it("refuses an id two area templates both use", async () => {
+      const findings = await findingsAfter("area-area-clash", async (dir) => {
+        await withAreas(dir);
+        await area(dir, "before_footer", ["promo"]);
+        await area(dir, "after_header", ["promo"]);
+      });
+      assert.ok(errorsOf(findings, "widget-id").some((finding) => finding.message.includes('"promo"')), JSON.stringify(findings));
+    });
+
+    it("refuses header/footer as an area widget id", async () => {
+      const findings = await findingsAfter("area-reserved", async (dir) => {
+        await withAreas(dir);
+        await area(dir, "before_footer", ["footer"]);
+      });
+      assert.ok(errorsOf(findings, "widget-id").length > 0, JSON.stringify(findings));
+    });
+
+    it("accepts distinct ids", async () => {
+      const findings = await findingsAfter("area-distinct", async (dir) => {
+        await withAreas(dir);
+        await area(dir, "before_footer", ["promo"]);
+        await area(dir, "after_header", ["notice"]);
+      });
+      assert.deepEqual(findings, []);
+    });
+
+    // A preset with its own templates replaces the theme's pages, and inherits each
+    // area it doesn't supply; its own copy of an area replaces the theme's.
+    const withPreset = async (dir) => {
+      await fs.outputJson(path.join(dir, "presets/presets.json"), { default: "dark", presets: [{ id: "dark", name: "Dark" }] });
+      await fs.outputJson(path.join(dir, "presets/dark/preset.json"), { settings: {} });
+      await fs.copy(path.join(dir, "templates"), path.join(dir, "presets/dark/templates"));
+      await fs.remove(path.join(dir, "presets/dark/templates/global/areas"));
+    };
+
+    it("checks a preset's pages against the areas it inherits", async () => {
+      const findings = await findingsAfter("preset-inherited-clash", async (dir) => {
+        await withAreas(dir);
+        await area(dir, "before_footer", ["promo"]);
+        await withPreset(dir);
+        await renameWidget(dir.replace(/$/, "/presets/dark"), "hero", "promo");
+      });
+      assert.ok(
+        errorsOf(findings, "widget-id").some((finding) => finding.file.startsWith("presets/dark/")),
+        JSON.stringify(findings),
+      );
+    });
+
+    it("compares a preset's own area, not the theme's copy it replaces", async () => {
+      const findings = await findingsAfter("preset-own-area", async (dir) => {
+        await withAreas(dir);
+        await area(dir, "before_footer", ["promo"]);
+        await withPreset(dir);
+        await area(dir, "before_footer", ["notice"], "presets/dark/templates");
+        await renameWidget(dir.replace(/$/, "/presets/dark"), "hero", "promo");
+      });
+      assert.equal(errorsOf(findings, "widget-id").length, 0, JSON.stringify(findings));
+    });
+  });
+});
+
+// A preset's starter images: project creation copies media/images/ and registers
+// media/manifest.json's entries in the media library. A manifest that can't be
+// read, or that doesn't match its images, makes that preset fail or lose images.
+describe("theme validator checks preset starter media", () => {
+  const presetMedia = (dir, ...parts) => path.join(dir, "preset-media", "demo", ...parts);
+  const ofRule = (findings) => findings.filter((finding) => finding.rule === "preset-media");
+  const entry = (extra = {}) => ({
+    filename: "hero.webp",
+    path: "/uploads/images/hero.webp",
+    sizes: { small: { path: "/uploads/images/hero-small.webp", width: 640, height: 320 } },
+    ...extra,
+  });
+  /** A demo preset with starter media: hero.webp and its small variant, as the manifest lists. */
+  async function withMedia(dir, manifest, { images = ["hero.webp", "hero-small.webp"], listed = true } = {}) {
+    if (listed) {
+      await fs.outputJson(path.join(dir, "presets", "presets.json"), { presets: [{ id: "demo", name: "Demo" }] });
+      await fs.copy(path.join(dir, "screenshot.webp"), path.join(dir, "presets", "demo", "screenshot.webp"));
+    }
+    for (const image of images) await fs.outputFile(presetMedia(dir, "images", image), "IMG");
+    if (manifest !== undefined) {
+      const file = presetMedia(dir, "manifest.json");
+      if (typeof manifest === "string") await fs.outputFile(file, manifest);
+      else await fs.outputJson(file, manifest);
+    }
+  }
+
+  it("has nothing to say about a manifest that matches its images", async () => {
+    const findings = await findingsAfter("preset-media-ok", (dir) => withMedia(dir, { files: [entry()] }));
+    assert.deepEqual(ofRule(findings), []);
+    assert.equal(hasError(findings, "invalid-json"), false);
+  });
+
+  it("refuses a manifest that isn't valid JSON, or has no files list", async () => {
+    const broken = await findingsAfter("preset-media-json", (dir) => withMedia(dir, '{ "files": [ '));
+    assert.ok(hasError(broken, "invalid-json"), JSON.stringify(broken));
+    const noFiles = await findingsAfter("preset-media-nofiles", (dir) => withMedia(dir, { images: [] }));
+    assert.ok(ofRule(noFiles).some((f) => f.level === "error" && /"files" must be an array/.test(f.message)));
+  });
+
+  it("refuses an entry without a filename, a path outside /uploads/images/, and a missing image or variant", async () => {
+    const findings = await findingsAfter("preset-media-entries", (dir) =>
+      withMedia(
+        dir,
+        {
+          files: [
+            entry(),
+            { path: "/uploads/images/x.webp" },
+            entry({ filename: "away.webp", path: "/images/away.webp", sizes: undefined }),
+            entry({ filename: "gone.webp", path: "/uploads/images/gone.webp", sizes: undefined }),
+            entry({ sizes: { large: { path: "/uploads/images/hero-large.webp" } } }),
+            null,
+          ],
+        },
+        { images: ["hero.webp", "hero-small.webp"] },
+      ),
+    );
+    const messages = ofRule(findings)
+      .filter((f) => f.level === "error")
+      .map((f) => f.message);
+    assert.ok(messages.some((m) => /files\[1\] needs a "filename"/.test(m)), JSON.stringify(messages));
+    assert.ok(messages.some((m) => /files\[2\] path must start with \/uploads\/images\//.test(m)), JSON.stringify(messages));
+    assert.ok(messages.some((m) => /files\[3\] names \/uploads\/images\/gone\.webp, but images\/gone\.webp is not there/.test(m)));
+    assert.ok(messages.some((m) => /files\[4\]\.sizes\.large names .*hero-large\.webp/.test(m)), JSON.stringify(messages));
+    assert.ok(messages.some((m) => /files\[5\] must be an object/.test(m)), JSON.stringify(messages));
+    assert.equal(messages.filter((m) => /files\[0\]/.test(m)).length, 0, JSON.stringify(messages));
+  });
+
+  it("accepts what seeding accepts: an empty path takes the default, and a size without a path only warns", async () => {
+    const findings = await findingsAfter("preset-media-lenient", (dir) =>
+      withMedia(dir, { files: [entry({ path: "", sizes: { small: { width: 640 } } })] }),
+    );
+    assert.deepEqual(ofRule(findings).filter((f) => f.level === "error"), []);
+    assert.ok(ofRule(findings).some((f) => f.level === "warning" && /sizes\.small has no path/.test(f.message)));
+  });
+
+  it("warns about images with no manifest, and media that matches no preset", async () => {
+    const noManifest = await findingsAfter("preset-media-nomanifest", (dir) => withMedia(dir, undefined));
+    assert.ok(ofRule(noManifest).some((f) => f.level === "warning" && /no manifest\.json/.test(f.message)));
+    const orphan = await findingsAfter("preset-media-orphan", (dir) => withMedia(dir, { files: [entry()] }, { listed: false }));
+    assert.ok(ofRule(orphan).some((f) => f.level === "warning" && /matches no preset/.test(f.message)));
+  });
+
+  it("refuses a path that leaves images/, and accepts a subfolder", async () => {
+    const findings = await findingsAfter("preset-media-paths", (dir) =>
+      withMedia(
+        dir,
+        {
+          files: [
+            entry({ filename: "escape.webp", path: "/uploads/images/../manifest.json", sizes: undefined }),
+            entry({ filename: "deep.webp", path: "/uploads/images/sub/deep.webp", sizes: undefined }),
+          ],
+        },
+        { images: ["sub/deep.webp"] },
+      ),
+    );
+    const errors = ofRule(findings).filter((f) => f.level === "error");
+    assert.equal(errors.length, 1, JSON.stringify(errors));
+    assert.match(errors[0].message, /files\[0\] path .* leaves images\//);
+  });
+
+  it("checks only the media a preset uses: its own folder wins over preset-media/", async () => {
+    const findings = await findingsAfter("preset-media-shadowed", async (dir) => {
+      await withMedia(dir, { files: [entry({ filename: "gone.webp", path: "/uploads/images/gone.webp" })] });
+      await fs.outputJson(path.join(dir, "presets", "demo", "media", "manifest.json"), { files: [] });
+    });
+    assert.deepEqual(ofRule(findings).filter((f) => f.level === "error"), []);
+    assert.ok(ofRule(findings).some((f) => f.level === "warning" && /is not used: presets\/demo\/media/.test(f.message)));
+  });
+
+  it("only warns about media for a listed preset that has no folder of its own", async () => {
+    const findings = await findingsAfter("preset-media-nofolder", async (dir) => {
+      await withMedia(dir, "{ broken");
+      await fs.remove(path.join(dir, "presets", "demo"));
+    });
+    assert.equal(hasError(findings, "invalid-json"), false, JSON.stringify(findings));
+    assert.ok(ofRule(findings).some((f) => f.level === "warning" && /has no presets\/demo\/ folder/.test(f.message)));
+  });
+
+  it("checks media inside a preset's own folder too", async () => {
+    const findings = await findingsAfter("preset-media-inside", async (dir) => {
+      await withMedia(dir, undefined, { images: [] });
+      await fs.remove(path.join(dir, "preset-media"));
+      await fs.outputJson(path.join(dir, "presets", "demo", "media", "manifest.json"), { files: [entry()] });
+    });
+    assert.ok(ofRule(findings).some((f) => f.level === "error" && /images\/hero\.webp is not there/.test(f.message)));
+  });
+});
+
+// A page at address 404 is the site's not-found page: it answers 404 wherever it
+// is linked, and the export always hides it from search engines.
+describe("theme validator and the not-found page", () => {
+  const menuFile = (dir) => path.join(dir, "menus", "main-menu.json");
+  const notFoundTemplate = (dir, seo) =>
+    fs.writeJson(path.join(dir, "templates", "404.json"), {
+      name: "Page not found",
+      slug: "404",
+      seo,
+      widgets: {},
+      widgetsOrder: [],
+    });
+
+  it("a menu item linking the not-found page is an error", async () => {
+    for (const link of ["404.html", "/404", "el/404.html", "/fr/404"]) {
+      const findings = await findingsAfter(`menu-404-${link.replace(/\W/g, "")}`, (dir) =>
+        editJson(menuFile(dir), (menu) => menu.items.push({ label: "Lost", link, items: [] })),
+      );
+      const finding = findings.find((f) => f.rule === "menu" && f.level === "error" && /"404 - Not found" page/.test(f.message));
+      assert.ok(finding, JSON.stringify(findings));
+    }
+  });
+
+  it("a menu item linking an ordinary page that only looks similar is fine", async () => {
+    const findings = await findingsAfter("menu-404-similar", (dir) =>
+      editJson(menuFile(dir), (menu) => menu.items.push({ label: "Guide", link: "404-guide.html", items: [] }, { label: "Story", link: "news/404.html", items: [] })),
+    );
+    assert.ok(!findings.some((f) => /"404 - Not found" page/.test(f.message)), JSON.stringify(findings));
+  });
+
+  it("a not-found template set to index is a warning", async () => {
+    const findings = await findingsAfter("template-404-index", (dir) => notFoundTemplate(dir, { robots: "index,follow" }));
+    const finding = findings.find((f) => f.level === "warning" && /"404 - Not found" page/.test(f.message));
+    assert.ok(finding, JSON.stringify(findings));
+    assert.ok(!findings.some((f) => f.level === "error"), JSON.stringify(findings));
+  });
+
+  it("a not-found template set to noindex is clean", async () => {
+    const findings = await findingsAfter("template-404-noindex", (dir) => notFoundTemplate(dir, { robots: "noindex,follow" }));
+    assert.ok(!findings.some((f) => /404 - Not found/.test(f.message)), JSON.stringify(findings));
   });
 });

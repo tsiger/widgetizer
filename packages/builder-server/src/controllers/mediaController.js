@@ -1,14 +1,16 @@
 import fs from "fs-extra";
-import path from "path";
+import { createReadStream } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pipeline } from "node:stream";
 import { v4 as uuidv4 } from "uuid";
-import multer from "multer";
 import sharp from "sharp";
 import { normalizeUploadName } from "../utils/uploadFileName.js";
-import DOMPurify from "isomorphic-dompurify";
-import { getThemeJsonPath } from "../config.js";
-import { LIMIT_KEYS } from "@widgetizer/core/adapters";
+import { readThemeImageSizes } from "@widgetizer/core/themeManifest";
 import { ALLOWED_MIME_TYPES, ALLOWED_UPLOAD_EXTENSIONS, getContentType, getMediaCategory } from "../utils/mimeTypes.js";
 import { getSetting } from "./appSettingsController.js";
+import { parseMediaUpload } from "../middleware/parseMediaUpload.js";
+import { getMaxUploadBytes, MAX_SVG_UPLOAD_BYTES } from "../utils/uploadLimits.js";
 import { getMediaUsage, refreshAllMediaUsageFromDir, ensureUsageSourceFormat } from "../services/mediaUsageService.js";
 import {
   withContentWriteLock,
@@ -17,57 +19,45 @@ import {
   assertLanguageStillEnabled,
 } from "../services/contentCoordination.js";
 import { bindRequestWriter, rethrowIfLocked, runMaintenanceWrite } from "../services/writeGate.js";
-import { getProjectFolderName, getProjectDetails } from "../utils/projectHelpers.js";
+import { getProjectFolderName } from "../utils/projectHelpers.js";
 import { handleProjectResolutionError } from "../utils/projectErrors.js";
 import { requestLanguage } from "../utils/contentLanguage.js";
 import * as mediaRepo from "../db/repositories/mediaRepository.js";
 import { getDb } from "../db/index.js";
+import { createKeyedSerializer } from "../utils/serializeByKey.js";
 
-import { stripHtmlToText } from "../services/sanitizationService.js";
+import { stripHtmlToText, sanitizeSvg } from "../services/sanitizationService.js";
 import { readMediaFile } from "../services/mediaService.js";
 
-// Get image processing settings from app settings
-async function getImageProcessingSettings(projectId) {
+
+/**
+ * The image sizes an upload to this project makes, as name -> { width, quality }.
+ * Sizes in the project's own copy of the theme replace the app's: they belong
+ * with the CSS beside them, which the installed theme may have moved on from.
+ */
+async function getImageProcessingSettings(storage, scope) {
   const quality = (await getSetting("media.imageProcessing.quality")) || 85;
-  const defaultSizesConfig = (await getSetting("media.imageProcessing.sizes")) || {
+  const appSizes = (await getSetting("media.imageProcessing.sizes")) || {
     thumb: { width: 150, enabled: true },
     small: { width: 480, enabled: true },
     medium: { width: 1024, enabled: true },
     large: { width: 1920, enabled: true },
   };
-  let sizesConfig = defaultSizesConfig;
+  let sizesConfig = appSizes;
 
-  // If projectId is provided, try to load theme-specific overrides
-  if (projectId) {
-    try {
-      const project = await getProjectDetails(projectId);
-      if (project && project.theme) {
-        const themeJsonPath = getThemeJsonPath(project.theme);
-        if (await fs.pathExists(themeJsonPath)) {
-          const themeConfig = await fs.readJson(themeJsonPath);
-          if (themeConfig.settings?.imageSizes) {
-            // When a theme defines image sizes, use them instead of app settings.
-            // Always ensure thumbnails are generated for the media library.
-            sizesConfig = {
-              ...themeConfig.settings.imageSizes,
-            };
-
-            const defaultThumb = defaultSizesConfig.thumb || { width: 150, enabled: true };
-            sizesConfig.thumb = {
-              ...defaultThumb,
-              ...(themeConfig.settings.imageSizes.thumb || {}),
-              enabled: true,
-            };
-          }
-        }
-      }
-    } catch (error) {
-      console.warn(
-        `[getImageProcessingSettings] Failed to load theme settings for project ${projectId}:`,
-        error.message,
-      );
-      // Fallback to global settings on error
+  try {
+    const themeJson = await storage.read(scope, "theme.json");
+    const { sizes: themeSizes } = readThemeImageSizes(themeJson && JSON.parse(themeJson.toString("utf8")));
+    if (themeSizes) {
+      // The media library needs a thumbnail, whatever the theme says.
+      const defaultThumb = appSizes.thumb || { width: 150 };
+      sizesConfig = { ...themeSizes, thumb: { ...defaultThumb, ...themeSizes.thumb, enabled: true } };
     }
+  } catch (error) {
+    console.warn(
+      `[getImageProcessingSettings] Could not read the theme of project ${scope.projectId}, using the app's image sizes:`,
+      error.message,
+    );
   }
 
   // Filter out disabled sizes and format for processing
@@ -81,6 +71,7 @@ async function getImageProcessingSettings(projectId) {
 
   return enabledSizes;
 }
+
 // Decode filenames supplied by upload clients without failing the whole request.
 function decodeFileName(filename) {
   try {
@@ -169,14 +160,7 @@ export async function atomicUpdateMediaFile(projectId, transformFn) {
   }).immediate();
 }
 
-// Files are buffered in memory (file.buffer); their bytes are persisted through
-// the injected assetStorage adapter (local FS in OSS, R2 in hosted) rather than
-// written straight to a hard-coded data dir. This keeps media tenant-isolated
-// and cloud-portable. The final filename + collision handling moved into
-// uploadProjectMedia (it needs the adapter to dedup against the store).
-const storage = multer.memoryStorage();
-
-// Configure multer file filter. Both signals must pass and agree: the declared
+// Configure the upload file filter. Both signals must pass and agree: the declared
 // MIME is client-controlled, while the stored extension determines both the
 // response Content-Type and which processing/sanitization path is required.
 export const mediaUploadFileFilter = (req, file, cb) => {
@@ -196,41 +180,41 @@ export const mediaUploadFileFilter = (req, file, cb) => {
   }
 };
 
-// Base multer config (shared by uploadWithLimit). The per-file size cap is NOT
-// set here — it is applied per-request by uploadWithLimit from the limits adapter.
-export const upload = multer({
-  storage,
-  fileFilter: mediaUploadFileFilter,
-});
-
-// Platform fallback when no limits adapter is wired (kept in sync with hosted's
-// CloudLimitsAdapter MAX_UPLOAD_SIZE_BYTES).
-const DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-
 /**
- * Per-request multer for the media upload route. Sources the per-file size cap
- * from the injected limits adapter and enforces it as a streaming multer limit,
- * so an oversize part is rejected BEFORE the whole file is buffered into memory.
- * resolveActiveProject runs first (router-level), so req.scope + req.adapters are
- * present here. LocalLimitsAdapter returns the configured OSS max; over-size
- * files fail fast with 413.
- * @param {import('express').Request} req
- * @param {import('express').Response} res
- * @param {import('express').NextFunction} next
+ * Multipart parser for the media upload route: streams each file part to a temp
+ * file and marks a part over the per-file limit (from the limits adapter) as
+ * refused instead of failing the batch. See parseMediaUpload.
  */
-export async function uploadWithLimit(req, res, next) {
-  try {
-    const cap = await req.adapters?.limits?.getLimit?.(req.scope, LIMIT_KEYS.MAX_UPLOAD_SIZE_BYTES);
-    const fileSize = Number.isFinite(cap) ? cap : DEFAULT_MAX_UPLOAD_BYTES;
-    multer({ storage, fileFilter: mediaUploadFileFilter, limits: { fileSize, files: 10 } }).array("files", 10)(
-      req,
-      res,
-      (error) => (error ? next(error) : bindRequestWriter(req, res, next)),
-    );
-  } catch (err) {
-    rethrowIfLocked(err);
-    next(err);
+const parseUpload = parseMediaUpload({ fileFilter: mediaUploadFileFilter });
+
+export function uploadWithLimit(req, res, next) {
+  return parseUpload(req, res, (error) => (error ? next(error) : bindRequestWriter(req, res, next)));
+}
+
+// Files processed at once: each can hold a decoded image in sharp.
+const UPLOAD_CONCURRENCY = 2;
+
+function formatMB(bytes) {
+  const mb = bytes / 1024 / 1024;
+  return Number.isInteger(mb) ? `${mb}MB` : `${mb.toFixed(2)}MB`;
+}
+
+function refusal(originalName, code, limitBytes, sizeBytes, reason) {
+  return { success: false, file: { originalName, code, limitBytes, sizeBytes, reason } };
+}
+
+/** Run `worker` over `items`, at most `limit` at a time; results keep item order. */
+async function mapWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function lane() {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await worker(items[i]);
+    }
   }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+  return results;
 }
 
 /**
@@ -272,9 +256,242 @@ export async function getProjectMedia(req, res) {
   }
 }
 
+// Upload names are handed out per project, one request at a time, and stay
+// taken in memory until the request that holds them has stored or refused every
+// file. A request's own listing of the folder can't see a file another request
+// is still processing, so without this two overlapping uploads of `photo.jpg`
+// are both given `photo.jpg`: the later write wins and two media records share
+// one file. In-process only, like the keyed serializer itself.
+const serializeUploadNames = createKeyedSerializer();
+/** projectId -> lower-cased `<subdir>/<name>` of every asset an upload in flight will write. */
+const uploadNamesInFlight = new Map();
+// Every upload to a project waits for the listing in progress, so one that never
+// finishes would block them all until a restart. The limit is generous because a
+// healthy listing can take many seconds: it shares libuv's threads with the
+// image processing of every upload on the server.
+const LISTING_TIMEOUT_MS = 60_000;
+
+/** The folder's keys, or a rejection when the listing fails or takes too long. */
+async function listUploads(assetStorage, scope, prefix) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Listing ${prefix} took longer than ${LISTING_TIMEOUT_MS / 1000} seconds.`)),
+      LISTING_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([assetStorage.list(scope, prefix), timeout]);
+  } catch (cause) {
+    throw new Error("Couldn't check the media folder, so nothing was uploaded.", { cause });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Uploads media files to a project with dynamic size validation.
- * Processes images (generates thumbnails), sanitizes SVGs, and validates file types.
+ * Give the names back once a request's files are stored or refused. Inside the
+ * serialized section, so it can't land between another request's listing and
+ * its choice of names: that request would no longer find the name here and
+ * might not have it in its listing yet.
+ */
+function releaseUploadNames(projectId, names) {
+  if (names.length === 0) return Promise.resolve();
+  return serializeUploadNames(projectId, async () => {
+    const inFlight = uploadNamesInFlight.get(projectId);
+    if (!inFlight) return;
+    for (const name of names) inFlight.delete(name);
+    if (inFlight.size === 0) uploadNamesInFlight.delete(projectId);
+  });
+}
+
+/**
+ * Stores one uploaded file: checks its size, generates its resized copies (and
+ * any re-encoded original) into `workDir`, reserves the total through the
+ * limits adapter's optional `reserveStorage`, then moves everything into the
+ * asset store, writes the media record and commits the bytes actually stored.
+ * Nothing reaches the store before the reservation is granted; any failure after
+ * it removes what was stored (and the record) and releases the reservation.
+ */
+async function storeUploadedFile({ file, subdir, filename, originalName }, ctx) {
+  const { scope, assetStorage, limits, maxUploadBytes, imageSizes, workDir } = ctx;
+
+  if (file.refused || file.size > maxUploadBytes) {
+    return refusal(
+      originalName,
+      "FILE_TOO_LARGE",
+      maxUploadBytes,
+      file.size,
+      `File size (${formatMB(file.size)}) exceeds limit of ${formatMB(maxUploadBytes)}.`,
+    );
+  }
+  if (file.mimetype === "image/svg+xml" && file.size > MAX_SVG_UPLOAD_BYTES) {
+    return refusal(
+      originalName,
+      "SVG_TOO_LARGE",
+      MAX_SVG_UPLOAD_BYTES,
+      file.size,
+      `SVG files are limited to ${formatMB(MAX_SVG_UPLOAD_BYTES)}; this one is ${formatMB(file.size)}.`,
+    );
+  }
+  if (!file.path) throw new Error("No file content received");
+
+  const fileInfo = {
+    id: uuidv4(),
+    filename,
+    originalName,
+    type: file.mimetype,
+    size: file.size,
+    uploaded: new Date().toISOString(),
+    path: `/uploads/${subdir}/${filename}`,
+    metadata: { alt: "", title: "", caption: "" },
+    sizes: {},
+  };
+
+  // Where the stored original's bytes come from: the upload itself, or a
+  // re-encoded / sanitized copy of it in workDir.
+  let originalSource = file.path;
+  const copies = [];
+
+  if (file.mimetype.startsWith("image/") && file.mimetype !== "image/svg+xml") {
+    const image = sharp(file.path, { limitInputPixels: 100_000_000 });
+    const metadata = await image.metadata();
+
+    // Safety: reject images with extreme dimensions (always enforced)
+    if (metadata.width > 10_000 || metadata.height > 10_000) {
+      return {
+        success: false,
+        file: {
+          originalName,
+          reason: `Image dimensions (${metadata.width}x${metadata.height}) exceed maximum of ${10_000}px.`,
+          sizeBytes: file.size,
+        },
+      };
+    }
+
+    fileInfo.width = metadata.width;
+    fileInfo.height = metadata.height;
+
+    const ext = path.extname(filename);
+    const encode = (op, quality) => {
+      if (file.mimetype === "image/jpeg") op.jpeg({ quality });
+      else if (file.mimetype === "image/png") op.png({ quality });
+      else if (file.mimetype === "image/webp") op.webp({ quality });
+      return op;
+    };
+
+    // Generate the sizes in parallel; a size that fails to generate is left out.
+    const sizeResults = await Promise.allSettled(
+      Object.entries(imageSizes).map(async ([sizeName, sizeConfig]) => {
+        if (sizeConfig.width >= metadata.width) return null;
+        const resizedFilename = `${path.basename(filename, ext)}-${sizeName}${ext}`;
+        const tempPath = path.join(workDir, `size-${sizeName}${ext}`);
+        const info = await encode(image.clone().resize({ width: sizeConfig.width }), sizeConfig.quality).toFile(tempPath);
+        return {
+          sizeName,
+          key: `images/${resizedFilename}`,
+          tempPath,
+          size: info.size,
+          data: { path: `/uploads/images/${resizedFilename}`, width: info.width, height: info.height },
+        };
+      }),
+    );
+    for (const result of sizeResults) {
+      if (result.status === "fulfilled" && result.value) copies.push(result.value);
+    }
+
+    // Recompress the original when it's no larger than the largest enabled
+    // size (it gets served via the imageTag fallback), reducing file size
+    // without changing dimensions. GIFs are excluded (animation frames).
+    if (file.mimetype !== "image/gif") {
+      const largestEnabledWidth = Math.max(...Object.values(imageSizes).map((s) => s.width));
+      if (metadata.width <= largestEnabledWidth) {
+        const quality = Math.max(...Object.values(imageSizes).map((s) => s.quality));
+        originalSource = path.join(workDir, `original${ext}`);
+        await encode(sharp(file.path), quality).toFile(originalSource);
+      }
+    }
+  } else if (file.mimetype === "image/svg+xml") {
+    // Bounded by MAX_SVG_UPLOAD_BYTES above.
+    const sanitizedSvg = sanitizeSvg(await fs.readFile(file.path, "utf-8"));
+    originalSource = path.join(workDir, "original.svg");
+    await fs.writeFile(originalSource, sanitizedSvg, "utf-8");
+  }
+
+  const originalBytes = (await fs.stat(originalSource)).size;
+  fileInfo.size = originalBytes;
+  const outputs = [{ key: `${subdir}/${filename}`, tempPath: originalSource, size: originalBytes }, ...copies];
+  const totalBytes = outputs.reduce((sum, output) => sum + output.size, 0);
+
+  let reservation = null;
+  if (typeof limits?.reserveStorage === "function") {
+    const answer = await limits.reserveStorage(scope, totalBytes);
+    if (!answer?.ok) {
+      const availableBytes = Number.isFinite(answer?.availableBytes) ? answer.availableBytes : 0;
+      return refusal(
+        originalName,
+        "STORAGE_FULL",
+        availableBytes,
+        totalBytes,
+        `Not enough storage left: this file needs ${formatMB(totalBytes)}, ${formatMB(availableBytes)} is available.`,
+      );
+    }
+    reservation = answer;
+  }
+
+  // A key is listed before its upload starts: an upload that fails partway can
+  // still leave bytes at the key (deleting a missing key is a no-op).
+  const storedKeys = [];
+  let recorded = false;
+  let committed = false;
+  try {
+    let storedBytes = 0;
+    for (const output of outputs) {
+      storedKeys.push(output.key);
+      const result = await assetStorage.upload(scope, output.key, createReadStream(output.tempPath));
+      storedBytes += Number.isFinite(result?.sizeBytes) ? result.sizeBytes : output.size;
+    }
+    for (const copy of copies) fileInfo.sizes[copy.sizeName] = copy.data;
+    // The record is written before the bytes are committed, so a record that
+    // can't be written leaves nothing stored or counted. Only the record takes the
+    // content-write section: holding it for a large upload would keep every page
+    // save waiting. A site whose writes are closed refuses the record.
+    await withContentWriteLock(scope.projectId, () => mediaRepo.addMediaFile(scope.projectId, fileInfo));
+    recorded = true;
+    if (reservation) {
+      committed = true; // a failing commit has settled the reservation too: never release after it
+      await reservation.commit(storedBytes);
+    }
+  } catch (error) {
+    if (recorded) {
+      try {
+        mediaRepo.deleteMediaFile(scope.projectId, fileInfo.id);
+      } catch (err) {
+        console.warn(`Could not remove the media record ${fileInfo.id} after a failed upload: ${err.message}`);
+      }
+    }
+    await Promise.all(
+      storedKeys.map((key) =>
+        Promise.resolve(assetStorage.delete(scope, key)).catch((err) =>
+          console.warn(`Could not remove media asset ${key} after a failed upload: ${err.message}`),
+        ),
+      ),
+    );
+    if (reservation && !committed) {
+      await reservation.release().catch((err) => console.warn(`Could not release a storage reservation: ${err.message}`));
+    }
+    throw error;
+  }
+
+  return { success: true, file: fileInfo };
+}
+
+/**
+ * Uploads media files to a project. `req.files` comes from uploadWithLimit:
+ * each entry's bytes are in a temp file at `path` (a part over the per-file
+ * limit arrives `refused`). Each file is refused or stored on its own, so one
+ * oversized file or one that doesn't fit the remaining storage doesn't fail the
+ * rest of the batch. Images get their resized copies, SVGs are sanitized.
  * @param {import('express').Request} req - Express request object with projectId in params and files in req.files
  * @param {import('express').Response} res - Express response object
  * @returns {Promise<void>}
@@ -291,238 +508,108 @@ export async function uploadProjectMedia(req, res) {
       return res.status(400).json({ error: "No valid files uploaded or received." });
     }
 
-    // Get the dynamic file size limit
-    const maxImageSizeMB = await getSetting("media.maxFileSizeMB");
-    // Pass projectId to allow theme overrides
-    const imageSizes = await getImageProcessingSettings(projectId);
+    const maxUploadBytes = await getMaxUploadBytes(req.adapters, scope);
+    const imageSizes = await getImageProcessingSettings(req.adapters.storage, scope);
 
     // Validate project ownership
     await getProjectFolderName(projectId);
 
-    // Sequential pre-pass: assign a collision-free filename to each file. The
-    // old multer disk-filename callback deduped against the upload dir; now we
-    // dedup against the adapter's existing keys (+ names assigned this request).
+    // Sequential pre-pass: assign a collision-free filename to each file,
+    // deduped against the adapter's existing keys and the names uploads in
+    // flight hold (this request's included). A raster image also writes
+    // `<name>-<size><ext>` copies, so a name is free only when every one of
+    // those is free too: a copy written over an existing asset would overwrite
+    // it, and a failed upload's cleanup would then delete it while its media
+    // record and page references remain.
     // Tests pass file.filename directly, bypassing this.
-    const listedNames = {};
-    async function uniqueName(subdir, originalName) {
-      if (!listedNames[subdir]) {
-        const keys = await Promise.resolve(assetStorage.list(scope, `${subdir}/`)).catch(() => []);
-        listedNames[subdir] = new Set(keys.map((k) => path.basename(k).toLowerCase()));
-      }
-      const taken = listedNames[subdir];
-      const normalized = normalizeUploadName(originalName, { fallback: subdir === "files" ? "file" : "image" });
-      const ext = path.extname(normalized);
-      const base = path.basename(normalized, ext);
-      let name = `${base}${ext}`;
-      let counter = 1;
-      // Case-insensitively: on Windows/macOS a legacy `photo.JPG` IS `photo.jpg`, so a
-      // case-sensitive check would hand out a name that overwrites the existing file.
-      while (taken.has(name.toLowerCase())) name = `${base}-${counter++}${ext}`;
-      taken.add(name.toLowerCase());
-      return name;
-    }
-
+    const sizeNames = Object.keys(imageSizes);
+    const heldNames = [];
     const prepared = [];
-    for (const file of files) {
-      const subdir = getMediaCategory(file.mimetype) === "file" ? "files" : "images";
-      // Multer hands the name over as latin1 bytes; decode once so the stored
-      // "original name" is the real one, not mojibake.
-      const originalName = decodeFileName(file.originalname);
-      const filename = file.filename || (await uniqueName(subdir, originalName));
-      prepared.push({ file, subdir, filename, originalName });
-    }
-
-    // Process files in parallel instead of sequentially
-    const filePromises = prepared.map(async ({ file, subdir, filename, originalName }) => {
-      try {
-        // Check file size against limit
-        const maxSizeMB = maxImageSizeMB || 5;
-        const maxSizeBytes = maxSizeMB * 1024 * 1024;
-
-        if (file.size > maxSizeBytes) {
-          return {
-            success: false,
-            file: {
-              originalName,
-              reason: `File size (${(file.size / 1024 / 1024).toFixed(2)}MB) exceeds limit of ${maxSizeMB}MB.`,
-              sizeBytes: file.size,
-            },
-          };
+    try {
+      await serializeUploadNames(projectId, async () => {
+        const listedNames = {};
+        async function uniqueName(subdir, originalName, variantSizes) {
+          if (!listedNames[subdir]) {
+            // A listing that fails is not an empty folder: every name would look
+            // free, and the upload would overwrite the file that has it.
+            const keys = await listUploads(assetStorage, scope, `${subdir}/`);
+            listedNames[subdir] = new Set(keys.map((k) => path.basename(k).toLowerCase()));
+          }
+          const listed = listedNames[subdir];
+          if (!uploadNamesInFlight.has(projectId)) uploadNamesInFlight.set(projectId, new Set());
+          const inFlight = uploadNamesInFlight.get(projectId);
+          const normalized = normalizeUploadName(originalName, { fallback: subdir === "files" ? "file" : "image" });
+          const ext = path.extname(normalized);
+          const base = path.basename(normalized, ext);
+          // Case-insensitively: on Windows/macOS a legacy `photo.JPG` IS `photo.jpg`, so a
+          // case-sensitive check would hand out a name that overwrites the existing file.
+          const namesFor = (stem) =>
+            [`${stem}${ext}`, ...variantSizes.map((size) => `${stem}-${size}${ext}`)].map((name) => name.toLowerCase());
+          const isTaken = (name) => listed.has(name) || inFlight.has(`${subdir}/${name}`);
+          let stem = base;
+          let counter = 1;
+          while (namesFor(stem).some(isTaken)) stem = `${base}-${counter++}`;
+          for (const name of namesFor(stem)) {
+            inFlight.add(`${subdir}/${name}`);
+            heldNames.push(`${subdir}/${name}`);
+          }
+          return `${stem}${ext}`;
         }
 
-        // --- File is within size limit, proceed with processing ---
-        // memoryStorage gives file.buffer; direct-controller tests pass file.path.
-        let sourceBuffer = file.buffer;
-        if (!sourceBuffer && file.path) sourceBuffer = await fs.readFile(file.path);
-        if (!sourceBuffer) throw new Error("No file content received");
-
-        const fileId = uuidv4();
-        const uploadPath = `/uploads/${subdir}/${filename}`;
-
-        const fileInfo = {
-          id: fileId,
-          filename,
-          originalName,
-          type: file.mimetype,
-          size: file.size,
-          uploaded: new Date().toISOString(),
-          path: uploadPath,
-          metadata: { alt: "", title: "", caption: "" },
-          sizes: {}, // Initialize sizes object
-        };
-
-        // The bytes that get stored as the "original" (possibly recompressed /
-        // sanitized below).
-        let originalBuffer = sourceBuffer;
-        const sizes = [];
-
-        // Process image files (thumbnails, dimensions etc.)
-        if (file.mimetype.startsWith("image/") && file.mimetype !== "image/svg+xml") {
-          const image = sharp(sourceBuffer, { limitInputPixels: 100_000_000 });
-          const metadata = await image.metadata();
-
-          // Safety: reject images with extreme dimensions (always enforced)
-          if (metadata.width > 10_000 || metadata.height > 10_000) {
-            return {
-              success: false,
-              file: {
-                originalName,
-                reason: `Image dimensions (${metadata.width}x${metadata.height}) exceed maximum of ${10_000}px.`,
-                sizeBytes: file.size,
-              },
-            };
-          }
-
-          fileInfo.width = metadata.width;
-          fileInfo.height = metadata.height;
-
-          // Generate image sizes in parallel, each uploaded through the adapter.
-          const sizePromises = Object.entries(imageSizes).map(async ([sizeName, sizeConfig]) => {
-            if (sizeConfig.width >= metadata.width) return null;
-
-            const ext = path.extname(filename);
-            const resizedFilename = `${path.basename(filename, ext)}-${sizeName}${ext}`;
-
-            // Preserve original format while applying quality settings
-            const resizeOp = image.clone().resize({ width: sizeConfig.width });
-            if (file.mimetype === "image/jpeg") {
-              resizeOp.jpeg({ quality: sizeConfig.quality });
-            } else if (file.mimetype === "image/png") {
-              resizeOp.png({ quality: sizeConfig.quality });
-            } else if (file.mimetype === "image/webp") {
-              resizeOp.webp({ quality: sizeConfig.quality });
-            }
-
-            const { data, info } = await resizeOp.toBuffer({ resolveWithObject: true });
-
-            return {
-              sizeName,
-              key: `images/${resizedFilename}`,
-              bytes: data,
-              data: {
-                path: `/uploads/images/${resizedFilename}`,
-                width: info.width,
-                height: info.height,
-              },
-            };
-          });
-
-          const sizeResults = await Promise.allSettled(sizePromises);
-          sizeResults.forEach((result) => {
-            if (result.status === "fulfilled" && result.value) sizes.push(result.value);
-          });
-
-          // Recompress the original when it's no larger than the largest enabled
-          // size (it gets served via the imageTag fallback), reducing file size
-          // without changing dimensions. GIFs are excluded (animation frames).
-          if (file.mimetype !== "image/gif") {
-            const largestEnabledWidth = Math.max(...Object.values(imageSizes).map((s) => s.width));
-
-            if (metadata.width <= largestEnabledWidth) {
-              const quality = Math.max(...Object.values(imageSizes).map((s) => s.quality));
-              const compressOp = sharp(sourceBuffer);
-
-              if (file.mimetype === "image/jpeg") {
-                compressOp.jpeg({ quality });
-              } else if (file.mimetype === "image/png") {
-                compressOp.png({ quality });
-              } else if (file.mimetype === "image/webp") {
-                compressOp.webp({ quality });
-              }
-
-              originalBuffer = await compressOp.toBuffer();
-              fileInfo.size = originalBuffer.length;
-            }
-          }
-        } else if (file.mimetype === "image/svg+xml") {
-          const sanitizedSvg = DOMPurify.sanitize(sourceBuffer.toString("utf-8"), {
-            USE_PROFILES: { svg: true },
-          });
-          originalBuffer = Buffer.from(sanitizedSvg, "utf-8");
-          fileInfo.size = originalBuffer.length;
-        }
-
-        return {
-          success: true,
-          file: fileInfo,
-          original: { key: `${subdir}/${filename}`, bytes: originalBuffer },
-          sizes,
-        };
-      } catch (error) {
-        console.error(`Failed to process file ${originalName}:`, error);
-        return {
-          success: false,
-          file: {
-            originalName,
-            reason: `Processing failed: ${error.message}`,
-          },
-        };
-      }
-    });
-
-    // Wait for all files to be processed
-    const results = await Promise.allSettled(filePromises);
-
-    const ready = [];
-    const processedFiles = [];
-    const rejectedFiles = [];
-
-    results.forEach((result) => {
-      if (result.status === "fulfilled") {
-        if (result.value.success) {
-          ready.push(result.value);
-        } else {
-          rejectedFiles.push(result.value.file);
-        }
-      } else {
-        rejectedFiles.push({
-          originalName: "Unknown file",
-          reason: `Unexpected error: ${result.reason}`,
-        });
-      }
-    });
-
-    // Bytes and rows land in the content-write section, so a site whose writes are closed gets neither.
-    if (ready.length)
-      await withContentWriteLock(projectId, async () => {
-        for (const { file, original, sizes } of ready) {
-          try {
-            await assetStorage.upload(scope, original.key, original.bytes);
-          } catch (error) {
-            console.error(`Failed to store file ${file.originalName}:`, error);
-            rejectedFiles.push({ originalName: file.originalName, reason: `Processing failed: ${error.message}` });
-            continue;
-          }
-          const stored = await Promise.allSettled(
-            sizes.map((size) => assetStorage.upload(scope, size.key, size.bytes)),
-          );
-          stored.forEach((outcome, index) => {
-            if (outcome.status === "fulfilled") file.sizes[sizes[index].sizeName] = sizes[index].data;
-          });
-          mediaRepo.addMediaFile(projectId, file);
-          processedFiles.push(file);
+        for (const file of files) {
+          const subdir = getMediaCategory(file.mimetype) === "file" ? "files" : "images";
+          const isRaster = Boolean(file.mimetype?.startsWith("image/")) && file.mimetype !== "image/svg+xml";
+          // The multipart name arrives as latin1 bytes; decode once so the stored
+          // "original name" is the real one, not mojibake.
+          const originalName = decodeFileName(file.originalname);
+          const filename = file.refused
+            ? null
+            : file.filename || (await uniqueName(subdir, originalName, isRaster ? sizeNames : []));
+          prepared.push({ file, subdir, filename, originalName });
         }
       });
+    } catch (error) {
+      await releaseUploadNames(projectId, heldNames);
+      throw error;
+    }
+
+    const ctx = { scope, assetStorage, limits: req.adapters.limits, maxUploadBytes, imageSizes };
+    let results;
+    try {
+      results = await mapWithConcurrency(prepared, UPLOAD_CONCURRENCY, async (item) => {
+        let workDir = null;
+        try {
+          workDir = await fs.mkdtemp(path.join(os.tmpdir(), "widgetizer-media-"));
+          return await storeUploadedFile(item, { ...ctx, workDir });
+        } catch (error) {
+          const locked = error?.statusCode === 423 ? error : null;
+          if (!locked) console.error(`Failed to process file ${item.originalName}:`, error);
+          return {
+            success: false,
+            locked,
+            file: {
+              originalName: item.originalName,
+              reason: locked ? error.message : `Processing failed: ${error.message}`,
+            },
+          };
+        } finally {
+          if (workDir) await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+        }
+      });
+    } finally {
+      await releaseUploadNames(projectId, heldNames);
+    }
+
+    const processedFiles = [];
+    const rejectedFiles = [];
+    // A site whose writes are closed took none of the files: say so, rather than blame each one.
+    const locked = results.find((result) => result.locked);
+    if (locked && !results.some((result) => result.success)) throw locked.locked;
+
+    for (const result of results) {
+      if (result.success) processedFiles.push(result.file);
+      else rejectedFiles.push(result.file);
+    }
 
     // Determine response status based on results
     const status = rejectedFiles.length > 0 && processedFiles.length === 0 ? 400 : 201; // Bad request if all failed, else Created
@@ -543,10 +630,10 @@ export async function uploadProjectMedia(req, res) {
     });
   }
 }
-
 /**
- * Updates metadata (alt text, title, description) for a media file.
- * @param {import('express').Request} req - Express request object with projectId and fileId in params, metadata in body
+ * Updates metadata (alt text, title, caption) for a media file of the request's
+ * project (`req.scope`), for the default language or `?language=`.
+ * @param {import('express').Request} req - Express request object with fileId in params, metadata in body
  * @param {import('express').Response} res - Express response object
  * @returns {Promise<void>}
  */
@@ -555,17 +642,11 @@ export async function updateMediaMetadata(req, res) {
     const lang = requestLanguage(req, res);
     if (!lang) return;
 
-    const { projectId, fileId } = req.params;
-    // Bind the inner :projectId to the owner-resolved scope. This route is
-    // path-in-path (.../media/projects/:projectId/media/:fileId/metadata); the
-    // router-level resolveActiveProject owner-checks the outer/stashed id before
-    // the inner :projectId binds, so without this a caller could target another
-    // tenant's project id in the leaf and overwrite their media metadata. OSS
-    // standalone is byte-neutral: its single active project's id always equals
-    // req.params.projectId, so the guard never fires for legitimate edits.
-    if (req.scope && projectId !== req.scope.projectId) {
-      return res.status(403).json({ error: "Project mismatch" });
-    }
+    // The project is the one resolveActiveProject resolved (and, in a
+    // multi-tenant host, authorized) for this request; the file is looked up
+    // within it, so another project's file id is simply not found.
+    const { projectId } = req.scope;
+    const { fileId } = req.params;
     const alt = stripHtmlToText(req.body.alt);
     const title = stripHtmlToText(req.body.title);
     const caption = stripHtmlToText(req.body.caption);
@@ -699,6 +780,76 @@ export async function deleteProjectMedia(req, res) {
 }
 
 /**
+ * Send a media file stream as the response body.
+ *
+ * `pipeline`, not `pipe`: when the client goes away (a video player drops its
+ * request on every seek) it destroys the file stream, which `pipe` leaves open
+ * with its descriptor held until the process runs out of them. When the file
+ * fails partway, it destroys the response, so the client sees the transfer cut
+ * off instead of waiting on it; the headers are already sent by then, so no
+ * error status is possible. Only a failure of the file itself is logged — a
+ * client that leaves is routine.
+ *
+ * Nothing is sent until the file has produced its first bytes (or ended), so a
+ * file that can't be read at all — removed or made unreadable after `stat` —
+ * still gets a 500 rather than a dropped connection.
+ */
+function streamToResponse(stream, res) {
+  return new Promise((resolve) => {
+    // The client left while the file was being opened: nothing to send it.
+    if (res.destroyed) {
+      stream.destroy();
+      resolve();
+      return;
+    }
+    const stopWaiting = () => {
+      stream.off("readable", onReadable);
+      stream.off("error", onEarlyError);
+      res.off("close", onEarlyClose);
+    };
+    // The pipeline starts inside this callback, so there is no moment between
+    // "readable" and the pipeline when an error or a closed response has no
+    // listener.
+    const onReadable = () => {
+      stopWaiting();
+      if (res.destroyed) {
+        stream.destroy();
+        resolve();
+        return;
+      }
+      let sourceFailed = false;
+      stream.once("error", () => {
+        sourceFailed = true;
+      });
+      pipeline(stream, res, (err) => {
+        if (err && sourceFailed) console.error("Error streaming project media:", err);
+      });
+      resolve();
+    };
+    const onEarlyError = (err) => {
+      stopWaiting();
+      stream.destroy();
+      console.error("Error streaming project media:", err);
+      if (!res.headersSent && !res.destroyed) {
+        // The file's length and range were set for the body that never came.
+        res.removeHeader("Content-Length");
+        res.removeHeader("Content-Range");
+        res.status(500).json({ error: "Failed to serve project media" });
+      }
+      resolve();
+    };
+    const onEarlyClose = () => {
+      stopWaiting();
+      stream.destroy();
+      resolve();
+    };
+    stream.once("readable", onReadable);
+    stream.once("error", onEarlyError);
+    res.once("close", onEarlyClose);
+  });
+}
+
+/**
  * Serves a media file from a project's uploads directory.
  * Supports lookup by file ID or filename, handles images, videos, and audio.
  * @param {import('express').Request} req - Express request object with projectId and fileId/filename in params
@@ -729,8 +880,8 @@ export async function serveProjectMedia(req, res) {
     }
 
     // This route is project-id-in-path (browser-native loads can't carry the
-    // X-Project-Id header), so resolveActiveProject may not have run — build the
-    // scope from the project, preserving any actor already resolved.
+    // X-Project-Id header), so the file's project comes from the path, not from
+    // the active project resolveActiveProject found; keep its actor, if any.
     const folderName = await getProjectFolderName(projectId);
     const scope = { ...(req.scope || {}), projectId, folderName };
 
@@ -742,11 +893,6 @@ export async function serveProjectMedia(req, res) {
 
     res.setHeader("Content-Type", getContentType(path.extname(key).toLowerCase()));
     res.setHeader("Accept-Ranges", "bytes");
-
-    const onStreamError = (err) => {
-      console.error("Error streaming project media:", err);
-      if (!res.headersSent) res.status(500).json({ error: "Failed to serve project media" });
-    };
 
     // Honor byte-range requests so audio/video can seek (HTTP 206). Without this,
     // media plays from the start (off a 200) but seeking snaps back to 0.
@@ -768,6 +914,16 @@ export async function serveProjectMedia(req, res) {
         return res.status(416).setHeader("Content-Range", `bytes */${fileSize}`).end();
       }
 
+      // Express runs this GET handler for HEAD as well: answer with the headers
+      // alone rather than open (and read through) the file. So a HEAD doesn't
+      // notice a file that fails to open after the stat above; a GET would.
+      if (req.method === "HEAD") {
+        res.status(206);
+        res.setHeader("Content-Range", `bytes ${start}-${end}/${fileSize}`);
+        res.setHeader("Content-Length", end - start + 1);
+        return res.end();
+      }
+
       const rangeStream = await req.adapters.assetStorage.download(scope, key, { start, end });
       if (!rangeStream) {
         return res.status(404).json({ error: "File not found" });
@@ -775,19 +931,21 @@ export async function serveProjectMedia(req, res) {
       res.status(206);
       res.setHeader("Content-Range", `bytes ${start}-${end}/${fileSize}`);
       res.setHeader("Content-Length", end - start + 1);
-      rangeStream.on("error", onStreamError);
-      rangeStream.pipe(res);
+      await streamToResponse(rangeStream, res);
       return;
     }
 
-    // No (or malformed) range — stream the full file.
+    // No (or malformed) range — stream the full file (HEAD: its headers only).
+    if (req.method === "HEAD") {
+      res.setHeader("Content-Length", fileSize);
+      return res.end();
+    }
     const stream = await req.adapters.assetStorage.download(scope, key);
     if (!stream) {
       return res.status(404).json({ error: "File not found" });
     }
     res.setHeader("Content-Length", fileSize);
-    stream.on("error", onStreamError);
-    stream.pipe(res);
+    await streamToResponse(stream, res);
   } catch (error) {
     rethrowIfLocked(error);
     console.error("Error serving project media:", error);

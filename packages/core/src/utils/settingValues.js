@@ -1,4 +1,5 @@
 import fontDefinitions from "../config/fonts.json" with { type: "json" };
+import { hasCssValueBreaker } from "./cssVariables.js";
 
 export const FONT_WEIGHTS = Object.fromEntries(
   [...fontDefinitions.system, ...fontDefinitions.google].map((font) => [font.stack, font.availableWeights]),
@@ -6,6 +7,9 @@ export const FONT_WEIGHTS = Object.fromEntries(
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VIDEO_RE = /^\/uploads\/files\/[^/\\]+\.mp4$/i;
+
+/** The colours a site-wide colour setting can hold; a save puts anything else back to the default. */
+export const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/;
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -131,6 +135,20 @@ export function settingValueProblems(setting, value, { icons = null, fonts = FON
       break;
     default:
       break;
+  }
+  return problems;
+}
+
+/**
+ * Problems with `value` for a site-wide theme setting: the ones above, and the
+ * ones a save would answer by putting the setting back to its default.
+ */
+export function themeValueProblems(setting, value) {
+  const problems = settingValueProblems(setting, value);
+  if (problems.length) return problems;
+  if (setting.type === "color" && !HEX_COLOR_REGEX.test(value)) problems.push(`"${value}" must be a colour like #1a2b3c`);
+  if (["text", "textarea"].includes(setting.type) && setting.outputAsCssVar && hasCssValueBreaker(value)) {
+    problems.push("can't hold characters that would end a CSS value (such as ; { or })");
   }
   return problems;
 }

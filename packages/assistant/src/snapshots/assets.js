@@ -33,6 +33,7 @@ export function createAssetLedger({ assetStorage, holdStore }) {
   const hashes = new Map();
   const cacheKey = (scope, key) => `${scope.projectId}\0${key}`;
   let neededBy = async () => new Set();
+  let holding = Promise.resolve();
 
   async function verifiedHeld(scope, sha) {
     const bytes = await holdStore.get(scope, sha);
@@ -51,6 +52,16 @@ export function createAssetLedger({ assetStorage, holdStore }) {
     return sha;
   }
 
+  async function holdNow(scope, key) {
+    // Most deletes have nothing to hold, so the file is read only when a copy could need it.
+    const needed = await neededBy(scope);
+    if (!needed.size) return;
+    const known = await hash(scope, key).catch(() => null);
+    if (!known || !needed.has(known) || (await verifiedHeld(scope, known))) return;
+    const bytes = await readAll(await Promise.resolve(assetStorage.download(scope, key)).catch(() => null));
+    if (bytes) await holdStore.put(scope, sha256(bytes), bytes);
+  }
+
   return {
     hash,
 
@@ -64,12 +75,11 @@ export function createAssetLedger({ assetStorage, holdStore }) {
     },
 
     /** Keep the file's current bytes before it is deleted or replaced, when a kept copy of the site needs them. */
-    async hold(scope, key) {
-      const bytes = await readAll(await Promise.resolve(assetStorage.download(scope, key)).catch(() => null));
-      if (!bytes) return;
-      const sha = sha256(bytes);
-      if (!(await neededBy(scope)).has(sha)) return;
-      if (!(await verifiedHeld(scope, sha))) await holdStore.put(scope, sha, bytes);
+    hold(scope, key) {
+      // One file at a time: a bulk delete asks for all of its files at once, and videos are large.
+      const held = holding.then(() => holdNow(scope, key));
+      holding = held.catch(() => {});
+      return held;
     },
 
     async heldBytes(scope) {

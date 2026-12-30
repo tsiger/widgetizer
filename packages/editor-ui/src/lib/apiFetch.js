@@ -3,6 +3,7 @@ import { getActiveProjectId } from "./activeProjectId";
 import { getApiBase } from "./apiBase";
 import { notifyMutationSuccess } from "./mutationEvents";
 import { getSiteGeneration, SITE_GENERATION_HEADER } from "./siteGeneration";
+import { hookHeaders, observeHookResponse } from "./requestHooks";
 
 const NON_MUTATING_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -23,18 +24,20 @@ export class ApiError extends Error {
 
 export async function apiFetch(path, options = {}) {
   const url = API_URL(path);
-  const headers = { ...options.headers };
+  // Taken before anything is awaited: it belongs to the content this call was made with.
+  const generation = getSiteGeneration();
+  const headers = { ...(await hookHeaders()), ...options.headers };
 
   const projectId = getActiveProjectId();
   if (projectId) {
     headers["X-Project-Id"] = projectId;
   }
-  const generation = getSiteGeneration();
   if (generation != null) headers[SITE_GENERATION_HEADER] = generation;
 
   const response = await fetch(url, { ...options, headers });
 
   const method = (options.method || "GET").toUpperCase();
+  observeHookResponse({ status: response.status, getHeader: (name) => response.headers.get(name), method, path });
   // A followed redirect (e.g. an intermediary bouncing to a login page) lands
   // on a 200 response that is not the mutation endpoint succeeding, so it must
   // not be announced as one.
@@ -50,6 +53,17 @@ export async function apiFetch(path, options = {}) {
 
 export function isApiError(error) {
   return error instanceof ApiError || error?.name === "ApiError";
+}
+
+/**
+ * The message the server's reply carried (`message` or `error`), or null when
+ * the failure had none (a network error, an empty or non-JSON body). Lets a
+ * caller show the route's own wording and fall back to its generic text.
+ */
+export function serverErrorMessage(error) {
+  if (!isApiError(error)) return null;
+  const message = error.data?.message || error.data?.error;
+  return typeof message === "string" && message.trim() ? message : null;
 }
 
 export function rethrowQueryError(error, fallbackMessage) {
@@ -104,12 +118,35 @@ export async function throwApiError(response, fallbackMessage = "Request failed"
   });
 }
 
-export async function parseJsonResponse(response, { fallbackMessage = "Request failed", emptyValue = null } = {}) {
+const REPLY_SHAPES = {
+  array: (data) => Array.isArray(data),
+  object: (data) => data !== null && typeof data === "object" && !Array.isArray(data),
+};
+
+/**
+ * `expect` ("array" or "object") names the shape a successful reply must have.
+ * A reply of any other shape (an empty body, an HTML page from something in
+ * front of the server, a list where an object belongs) fails like a failed
+ * request, with code `UNEXPECTED_REPLY`, so the caller's load-error path shows
+ * it instead of a screen treating it as empty content.
+ */
+export async function parseJsonResponse(
+  response,
+  { fallbackMessage = "Request failed", emptyValue = null, expect } = {},
+) {
   if (!response.ok) {
     await throwApiError(response, fallbackMessage);
   }
 
   const data = await readResponseBody(response);
+  if (expect && !REPLY_SHAPES[expect](data)) {
+    throw new ApiError(fallbackMessage, {
+      status: response.status,
+      statusText: response.statusText,
+      code: "UNEXPECTED_REPLY",
+      data,
+    });
+  }
   return data ?? emptyValue;
 }
 

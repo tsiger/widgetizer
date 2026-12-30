@@ -573,6 +573,86 @@ Turning on "Split into pages" also made the page the collection's main page, too
 
 **Body at:** `59f3703a:docs-llms/TODO-agents.md`.
 
+### GH148 · The testimonial carousel shows part of the next card on phones
+
+**Won't fix · Unrated · OSS · 2026-10-22**
+
+A user on 0.9.9 reported that Arch's testimonial slider shows a slice of the next card on small screens.
+
+**Resolution:** owner's decision: the peek of the next card is the intended design, hinting that the slider scrolls. No change. [GitHub #148](https://github.com/tsiger/widgetizer/issues/148)
+
+**Body at:** `e92cda65:docs-llms/TODO-agents.md`.
+
+### BACKUP-ZIP-NAME · Backups download as `project-export.zip` in the dev setup
+
+**Done · Low · OSS · 2026-10-22**
+
+Across origins (dev editor on :3000, API on :3001) the editor could not read the backup's `Content-Disposition`, so downloads fell back to `project-export.zip`.
+
+**Resolution:** the API's CORS setup exposes `Content-Disposition` (`createApp.js`), so the editor names the download `<project>-export-<timestamp>.zip`; covered in `infrastructure.test.js`. Fix `9c58f46d`.
+
+**Body at:** `e92cda65:docs-llms/TODO-agents.md`.
+
+### PREVIEW-FORM-SUBMIT · Submitting a form in the preview shows a raw server error
+
+**Done · Low · OSS · 2026-10-22**
+
+The Core Form posts to an address only a publishing host answers, so a submit in the preview showed Express's "Cannot POST".
+
+**Resolution:** in preview render mode the Core Form stops the submit and shows "This is a preview, so nothing was sent." in its status line; the form doc says so, and `coreWidgetStrings.test.js` covers it. Fix `f5bd88c4`.
+
+**Body at:** `e92cda65:docs-llms/TODO-agents.md`.
+
+### GH159 · Links whose target is gone still publish as working links
+
+**Won't fix · Unrated · OSS · 2026-10-22**
+
+Deleting a page or removing a language keeps a pointing link's label and empties its address, so the published menu item or button links to nowhere.
+
+**Resolution:** owner's decision: keeping the label is right, and re-pointing the link is the site owner's job; the published output is unchanged. A future tool that lists broken and empty links is tracked as [GitHub #164](https://github.com/tsiger/widgetizer/issues/164). [GitHub #159](https://github.com/tsiger/widgetizer/issues/159)
+
+**Body at:** `e92cda65:docs-llms/TODO-agents.md`.
+
+### R-ANCHOR · Finish same-page links in Site preview
+
+**Done · Low · OSS · 2026-11-07**
+
+`4c2d6f46` made a bare `#id` link in the standalone preview scroll to its element; it had no test, a `page.html#id` link dropped its fragment (the page opened at the top, even for the page on screen), and an encoded id wasn't found.
+
+**Resolution:** the render names its own file (`data-output-path`), so a `page.html#id` link to the page on screen scrolls in place; a link to another page sends the section with `NAVIGATE_PREVIEW` and the next render opens at it (`usePreviewFrameSrc` takes the route's hash only for a new render, so a hash-only change never reloads a spent render); fragments are decoded. Runtime, message, layout and server tests. Accepted: a same-page jump doesn't update the address or history, and a query-only `?q#id` link goes to the homepage (the link mapper's existing behaviour). Fix `5511bb4e`.
+
+**Body at:** `b8ae9387:docs-llms/TODO-agents.md`.
+
+### GH115 · Multilingual support
+
+**Done · Unrated · OSS · 2026-10-22**
+
+Sites in more than one language: languages are folders (`pages/el/`, `menus/el/`, `collections/<type>/el/`), every key built by `contentAddress.js`.
+
+**Resolution:** Steps 0–24 and R1–R8 built; both real-project walkthroughs passed; docs reconciled with the code (`202e9dfa`) and the checklist's Multilingual section extended to LANG-074 after a Fable/Codex gap review. Reviewed by the owner ("Generally all good"), small issues fixed and the rest logged; closed on GitHub on 2026-10-22. [GitHub #115](https://github.com/tsiger/widgetizer/issues/115)
+
+**Body at:** `349f5fa5:docs-llms/TODO-agents.md`.
+
+### GH162 · Links that open a new window go to the browser in the desktop app
+
+**Done · Unrated · OSS · 2026-10-22**
+
+Any `window.open` or `target="_blank"` from the preview, an export or a theme script opened a bare Widgetizer window.
+
+**Resolution:** `windowOpenTarget` (`electron/windowOpenPolicy.js`) sends the app server's own pages to a sandboxed window without the preload, other `http(s)` addresses to the system browser, and refuses the rest; links and redirects inside those windows follow the same rule. Fix `6f3803cb`, `97724002`. [GitHub #162](https://github.com/tsiger/widgetizer/issues/162)
+
+**Body at:** `349f5fa5:docs-llms/TODO-agents.md`.
+
+### R-VIEWROOT · Serve viewed exports where `/` is the export's root
+
+**Done · Low · OSS · 2026-11-16**
+
+The export viewer served files under `/api/export/view/:exportDir/`, so root-relative links and assets broke there, every exported `404.html` included, and a missing address answered JSON.
+
+**Resolution:** the OSS shells run an export viewer on a second loopback port (app port + 1 by default; `EXPORT_VIEWER_PORT`, `EXPORT_VIEWER_URL`, `off` as a last resort) that serves the export last opened with its Site URL path as the root, the nearest `404.html` for a missing address, and a start page that clears storage. View hands off to it with a script navigation, since Safari ignores `Clear-Site-Data` after a cross-origin redirect. Checked in Chrome, Firefox and Safari on macOS, Edge, Chrome and Firefox on Windows, Electron and Docker. Documented in [Site Exporting](../core-export.md#export-viewer) and `DOCKER.md`. Fix `06debd1c`…`ba6155bf` (branch `feat/export-viewer`). Follow-up: [GitHub #246](https://github.com/tsiger/widgetizer/issues/246).
+
+**Body at:** `4c024062:docs-llms/TODO-agents.md`.
+
 ## Reconciliation decisions
 
 - GitHub #115, #122, #126, #133, #134 and #135 have implementation evidence. Their remaining local entries are review/documentation/integration work, not instructions to rebuild the features. GitHub statuses were left unchanged.
@@ -580,3 +660,13 @@ Turning on "Split into pages" also made the page the collection's main page, too
 - Accepted behaviour is documented in domain pages: manual URLs remain authored, unknown imported media may remain missing, failed cleanup can leave dead references, theme update version recording is outside file rollback, and restart/cross-process limits are explicit.
 - R3's regression-test discipline is a working constraint, not a new product feature. Optional audit suggestions remain conditional rather than becoming launch requirements.
 - Old private-deployment details were not copied into the new task descriptions. Embedding tasks describe only public package contracts; results for a private application belong in its own documentation.
+
+### R-MEDIAREAD · A media-library read that failed part-way could leave a link to a left-out original
+
+**Done · Low · OSS · 2026-12-24**
+
+An export read the media library separately for page paths, for each render and for the used-image copy. When one read failed and a later one succeeded, a page could name an original the copy left out, and the export still reported success.
+
+**Resolution:** one read serves the whole export, rendering and copying alike, a failure included ([PR #302](https://github.com/tsiger/widgetizer/pull/302)). `exportSharedRenderData.test.js` covers a read that fails once.
+
+**Body at:** `25134a4d:docs-llms/TODO-agents.md`.

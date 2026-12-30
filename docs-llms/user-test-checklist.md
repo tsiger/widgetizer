@@ -68,6 +68,7 @@ Run the checklist in waves. Do not try to complete the whole thing in one sittin
 4. **Export pass** - export UI, exported site, downloaded ZIP contents, SEO files, form manifest.
 5. **Accessibility and polish pass** - keyboard-only, focus, modals, menus, narrow viewport, zoom.
 6. **Desktop pass** - Electron-only behavior and auto-update flow.
+7. **Docker pass** - the Docker image builds, runs, and keeps its data across a restart.
 
 ## Glossary
 
@@ -238,7 +239,7 @@ The Folder Name field is currently hidden. Mark PROJ-012, PROJ-013, PROJ-015 and
   Expected: A progress state appears, then a success message confirms the update.
 
 - [ ] PROJ-041 - After applying a theme update, check pages, collections, menus, media, and settings.
-  Expected: Project content is intact.
+  Expected: Project content is intact. A project made from a preset still has that preset's fonts and colours, and any setting you changed yourself keeps your choice.
 
 - [ ] PROJ-042 - Duplicate a project.
   Expected: A new row appears named like the original with "(Copy)".
@@ -254,6 +255,9 @@ The Folder Name field is currently hidden. Mark PROJ-012, PROJ-013, PROJ-015 and
 
 - [ ] PROJ-046 - Import a valid Widgetizer project backup ZIP.
   Expected: The import succeeds and the imported project opens as a new separate project.
+
+- [ ] PROJ-046B - Import a backup whose theme is not installed.
+  Expected: An amber note names the theme as soon as the file is chosen, and the import still succeeds. The project opens, edits, previews and exports.
 
 - [ ] PROJ-047 - Import a file that is not a ZIP.
   Expected: The import is rejected with a clear message and no project is created.
@@ -346,8 +350,8 @@ The Folder Name field is currently hidden. Mark PROJ-012, PROJ-013, PROJ-015 and
 - [ ] PROJ-070 - From the Logo picker, open an image's details, change its alt text and save the drawer.
   Expected: Only the image details are saved; Project details is not submitted.
 
-- [ ] PROJ-071 - Open the ⋮ menu of a project in the Projects list, then paste the Project details address of a project that isn't active into the address bar.
-  Expected: The menu has no "Project details" item, and the pasted address goes back to the Projects list.
+- [ ] PROJ-071 - Open the ⋮ menu of the active project in the Projects list, then of another project. Then paste the Project details address of a project that isn't active into the address bar.
+  Expected: Only the active project's menu has "Project details", and it opens that project's details. The pasted address goes back to the Projects list.
 
 - [ ] PROJ-071B - Create a project with a logo chosen on the Identity tab (try a PNG, then an SVG), then open its Project details and Media library.
   Expected: The logo shows a preview before creating. After creating, Identity shows that logo and the Media library lists it as used. A PDF or an image over the size limit is refused before creating.
@@ -1335,6 +1339,11 @@ Test each control type wherever it appears: widget settings, collection forms, S
 - [ ] SITESET-010E - Under Advanced, tick "Use Privacy-Friendly Font CDN", save, then preview and export and view a page's source.
   Expected: Font links point at `fonts.bunny.net`, not `fonts.googleapis.com`, in the editor preview too, and bold headings and bold body text look the same as with Google (a bold weight is not shown as regular). Unticking it brings Google Fonts back.
 
+- [ ] SITESET-010F - With a theme update that adds a collection type and a page, open the site in three tabs: Pages, a page in the editor with a link picker open, and Project details. Apply the update from Project details.
+  Expected: Without a reload, the new collection type shows in the Pages tab's sidebar, and the open link picker lists the new page.
+- [ ] SITESET-010G - With a theme update that adds a page, a menu, a site setting, a widget and a shared area, open the site in tabs: Pages, Menus, Site settings, a page in the editor, its preview window, and Project details. In the editor change a widget's text and, in Site settings, a color, without saving. Apply the update from Project details.
+  Expected: Without a reload, the lists show the new page and menu, Site settings and the editor show the new setting, widget and shared area, and both previews show the updated theme. The two edits are still there, unsaved, and can be undone in the editor.
+
 SITESET-011 to SITESET-016 use the Site Address field in Project details > Site.
 
 - [ ] SITESET-011 - Enter a Site Address with a query string (`https://example.com/?utm_source=x`) and save.
@@ -1380,11 +1389,11 @@ SITESET-011 to SITESET-016 use the Site Address field in Project details > Site.
 - [ ] APPSET-007 - Set image quality above 100 or blank.
   Expected: Invalid values are rejected.
 
-- [ ] APPSET-008 - Edit image size settings when the active theme does not own image sizes.
-  Expected: Controls are editable and save.
+- [ ] APPSET-008 - Edit image size settings when the active project's theme does not define image sizes.
+  Expected: Controls are editable and save. A grey text says the sizes apply to all projects, except those whose theme defines its own.
 
-- [ ] APPSET-009 - Open General settings when the active theme owns image sizes.
-  Expected: App image-size controls are hidden or disabled with an explanatory notice.
+- [ ] APPSET-009 - Edit image size settings when the active project's theme defines image sizes.
+  Expected: Controls are editable and save. An amber note names the theme and says changes only apply to the other projects.
 
 - [ ] APPSET-010 - Set Export versions to keep to a valid value.
   Expected: Value saves.
@@ -1478,7 +1487,7 @@ SITESET-011 to SITESET-016 use the Site Address field in Project details > Site.
   Expected: Only the configured number remains.
 
 - [ ] EXPORT-008 - View an export.
-  Expected: The exported site opens from the backend/export route, not the app 404 page.
+  Expected: The exported site opens in a new tab on the export viewer's address (the app's port plus one, e.g. `http://localhost:3002`), not the app 404 page.
 
 - [ ] EXPORT-009 - Download an export ZIP.
   Expected: A ZIP downloads, not an HTML app shell.
@@ -1577,6 +1586,41 @@ SITESET-011 to SITESET-016 use the Site Address field in Project details > Site.
 
 - [ ] EXPZIP-024 - Export with markdown output enabled and open a page's HTML.
   Expected: The markdown alternate link is a full address under the Site Address, folder included.
+
+### The "404 - Not found" Page
+
+- [ ] EXP404-001 - Create a page with the address `404` and some content (a heading, a menu), set a Site Address with a subfolder (e.g. `https://user.github.io/repo/`), and export.
+  Expected: The export has `404.html`. Its links and styles start with `/repo/`. It isn't in `sitemap.xml`, `robots.txt` has a `Disallow` line for it, and its head has a `noindex` robots tag and no canonical.
+
+- [ ] EXP404-002 - Serve the export from a local static server at `/repo/` and open a missing address two folders deep.
+  Expected: With a server that shows `404.html` for misses, the page looks right at that address, and its links work.
+
+- [ ] EXP404-003 - Open the `404` page's settings.
+  Expected: The filename is greyed and read-only, with a note saying it's your "404 - Not found" page, and there are no More settings. On a new page, the note appears as soon as you type `404` as the filename; if the language already has a "404 - Not found" page, an error names it instead. A Greek page's address field starts with `/el/`. Renaming another page to `404` shows an error.
+
+- [ ] EXP404-004 - On a site with a second language, translate the `404` page.
+  Expected: The copy is created at `404` in that language. If that language already has a page at `404`, the translation is refused with a message naming it.
+
+- [ ] EXP404-005 - With no Site Address, export a site that has a `404` page, View it, and change the address in the tab to `/404.html`.
+  Expected: The "404 - Not found" page shows styled like the other pages, and its menu and links work.
+
+- [ ] EXP404-006 - In the same tab, go to a missing address (e.g. `/no-such-page`, and `/blog/no-such-page`).
+  Expected: The site's "404 - Not found" page shows at that address, styled, with working links (not an error message in plain text).
+
+- [ ] EXP404-007 - On a site whose second language (e.g. Greek) has its own `404` page, export, View, and go to `/el/no-such-page`.
+  Expected: The Greek "404 - Not found" page shows. Without a Greek `404` page, the main one shows.
+
+- [ ] EXP404-008 - Repeat EXP404-005 to EXP404-007 with Clean URLs on.
+  Expected: The same results; extensionless links on the pages open their pages.
+
+- [ ] EXP404-009 - Set a Site Address with a subfolder (e.g. `https://user.github.io/repo/`), export again and View it.
+  Expected: The site opens under `/repo/`; going to `/` lands on `/repo/`, and a missing address under `/repo/` shows the styled "404 - Not found" page.
+
+- [ ] EXP404-010 - View one export version, then View an older one, and go back to the first tab and click a link.
+  Expected: The second View opens the older version. The first tab now shows pages from the older version, since the viewer shows the export opened last.
+
+- [ ] EXP404-012 - With Developer mode on, open an issues report from the Export page, then a PDF or image linked from an exported page.
+  Expected: Both open on the export viewer's address.
 
 ### Structured Data and Business Details on the Site
 
@@ -2117,7 +2161,10 @@ Run the web-app sections above in the desktop app too. This section covers only 
   Expected: The link opens in the operating system's default browser.
 
 - [ ] ELEC-006 - View an export or export issues report.
-  Expected: It opens in its own separate app window (no app controls in it). A link to another website inside that window opens in the default browser instead of loading there.
+  Expected: It opens in its own separate app window (no app controls in it), not in the default browser, even though it moves to the export viewer's address. Links between the site's pages stay in that window. A link to another website inside that window opens in the default browser instead of loading there.
+
+- [ ] ELEC-006A - In the desktop app, View an export that has a `404` page and open a missing address from a link (or type it into a page's link).
+  Expected: The styled "404 - Not found" page shows in the same app window.
 
 - [ ] ELEC-007 - Click an external link inside Site preview.
   Expected: Nothing opens: links to other sites are disabled in Site preview, so the preview window stays on the same page and no browser opens.
@@ -2160,6 +2207,116 @@ Run the web-app sections above in the desktop app too. This section covers only 
 
 - [ ] ELEC-020 - Watch the startup screen, then open Help > About Widgetizer Desktop.
   Expected: The startup screen says "Starting Widgetizer Desktop..." and the About box is titled "About Widgetizer Desktop" with the version. The installed app, its data folder and auto-update still go by "Widgetizer", so existing projects are all there.
+
+---
+
+## 20. Shared Areas
+
+Arch's **Before footer** area sits between the page content and the footer, on every page. Use a populated Arch project, and a copy of it with Greek added for the language tasks.
+
+### Editing
+
+- [ ] AREA-001 - Open any page in the editor and look below the page's widgets.
+  Expected: A "Before footer" section marked as shared, empty, with an Add widget button and a line saying it shows on every page.
+
+- [ ] AREA-002 - Add a Rich text widget to Before footer, type a heading, and watch the preview.
+  Expected: The section appears just above the footer while you type; the page's own widgets are unchanged.
+
+- [ ] AREA-003 - Click the new section in the preview.
+  Expected: It is selected in the Before footer list and its settings open, with a note that it is shared by every page in this language.
+
+- [ ] AREA-004 - Save, then open a different page.
+  Expected: The same section shows above that page's footer, in its Before footer list.
+
+- [ ] AREA-005 - Add a second widget to the area, drag it above the first, duplicate one, delete one, and add and edit a block.
+  Expected: Each action works as on a page, only inside the area; nothing moves into the page's list.
+
+- [ ] AREA-006 - Copy a page widget and paste it into Before footer, then copy an area widget and paste it into the page.
+  Expected: Independent copies in both directions: editing one never changes the other.
+
+- [ ] AREA-007 - Try to add a Form to Before footer, and try to paste a copied form into it.
+  Expected: Form is not offered in the area's widget list; pasting one shows a message that a form can't go in a shared area.
+
+- [ ] AREA-008 - Add a News grid (or another list of items) to Before footer and look at its settings.
+  Expected: No "Main page" and no "Split into pages" options; the list shows its items on every page.
+
+### Saving and undo
+
+- [ ] AREA-009 - Change only the area, then try to leave the editor.
+  Expected: The page is marked unsaved and leaving asks first; Save stores the area.
+
+- [ ] AREA-010 - Change the area and wait for autosave.
+  Expected: The change is saved without pressing Save.
+
+- [ ] AREA-011 - Change the area, save, then press Undo.
+  Expected: The change is undone and shows as unsaved again; saving stores the undone version.
+
+### Links, images and languages
+
+- [ ] AREA-012 - In the area, add a button that links to the About page and an image. Save. Rename About's address.
+  Expected: The button still goes to About on every page; the image shows.
+
+- [ ] AREA-013 - Open the image in Media.
+  Expected: "Used in" lists "Before footer (Shared area)", and deleting the image is refused while it is used.
+
+- [ ] AREA-014 - Delete the About page.
+  Expected: The area's button keeps its label but no longer links anywhere, in every language.
+
+- [ ] AREA-015 - On the Greek copy, add Greek with content already in the English area.
+  Expected: The Greek editor shows its own Before footer, starting as a copy of the English one; editing it does not change English.
+
+- [ ] AREA-016 - Remove Greek.
+  Expected: English keeps its area; nothing Greek remains.
+
+### Output
+
+- [ ] AREA-017 - Export the site and open it: the homepage, another page, a news article and page 2 of a split list.
+  Expected: The area shows above the footer on all of them; its links and images work from each.
+
+- [ ] AREA-018 - Export the Greek copy.
+  Expected: Greek pages show the Greek area, English pages the English one.
+
+- [ ] AREA-019 - Empty the area completely, save and export.
+  Expected: Nothing at all is printed above the footer: no gap, no empty box.
+
+### Projects and theme updates
+
+- [ ] AREA-020 - Duplicate the project, then download a backup and import it.
+  Expected: Both copies have the area with its content; editing the duplicate's area does not change the original.
+
+- [ ] AREA-021 - Update an older (0.9.10) Arch project to Arch 1.0.0.
+  Expected: The update succeeds; the project's pages, header and footer are unchanged, and the empty Before footer area appears in the editor.
+
+## 21. Docker
+
+Checks that the Docker image starts and works on its own. Run it from a fresh clone of the release commit, on a machine with Docker, with nothing else using ports 3001 and 3002.
+
+- [ ] DOCK-001 - Run `docker compose up --build`.
+  Expected: The image builds and the container starts without errors in its log.
+
+- [ ] DOCK-002 - Open `http://localhost:3001`.
+  Expected: The app loads with its first-launch screen.
+
+- [ ] DOCK-003 - Create an Arch project, upload a JPG and an SVG to Media, put the JPG in a widget, save and open Site preview.
+  Expected: The upload succeeds with its image sizes, and the image shows in the editor and in the preview.
+
+- [ ] DOCK-004 - Export the site and download the export ZIP.
+  Expected: The export succeeds and the ZIP's pages show the uploaded image.
+
+- [ ] DOCK-005 - Run `docker compose down`, then `docker compose up` again, and reopen the app.
+  Expected: The project, its pages, media and export are all still there.
+
+- [ ] DOCK-005A - View the export from DOCK-004 on the Export page.
+  Expected: It opens on `http://localhost:3002`, and its pages and images show.
+
+- [ ] DOCK-005B - Change the compose ports to `"8080:3001"` and `"8081:3002"` (and `SERVER_URL` to `http://localhost:8080`), run `docker compose up -d`, open `http://localhost:8080` and View an export.
+  Expected: The export opens on `http://localhost:8081`. Put the ports back afterwards.
+
+- [ ] DOCK-005C - Uncomment `EXPORT_VIEWER_PORT: "off"` in the compose file, run `docker compose up -d`, and View an export.
+  Expected: The export opens from the app's own address (`/api/export/view/...`); its normal pages work, while the "404 - Not found" page shows unstyled. Comment the line out again afterwards.
+
+- [ ] DOCK-006 - Run `docker compose down -v` to finish.
+  Expected: The container and its data volume are removed.
 
 ---
 

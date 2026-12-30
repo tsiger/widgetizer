@@ -7,13 +7,15 @@ import { useIsMultilang } from "../../../stores/projectStore";
 // Custom Combobox for menu editor with higher z-index and external control
 const MenuCombobox = memo(function MenuCombobox({ options, value, onChange, placeholder, isOpen, onOpenChange }) {
   const [searchTerm, setSearchTerm] = useState("");
+  // The text being typed, null when none is: see ui/Combobox.
+  const [draft, setDraft] = useState(null);
   const containerRef = useRef(null);
 
   const isMultilang = useIsMultilang();
   const selectedOption = useMemo(() => options.find((option) => option.value === value), [value, options]);
-  // Use value directly, no separate displayValue state
-  const displayValue = selectedOption ? selectedOption.label : value || "";
-  const badgeLanguage = isMultilang ? selectedOption?.language : undefined;
+  const displayValue = draft ?? (selectedOption ? selectedOption.label : value || "");
+  const badgeLanguage =
+    isMultilang && selectedOption && displayValue === selectedOption.label ? selectedOption.language : undefined;
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -30,6 +32,7 @@ const MenuCombobox = memo(function MenuCombobox({ options, value, onChange, plac
   const handleInputChange = (e) => {
     const text = e.target.value;
     setSearchTerm(text);
+    setDraft(text);
     onChange(text);
     if (!isOpen) {
       onOpenChange(true);
@@ -38,6 +41,7 @@ const MenuCombobox = memo(function MenuCombobox({ options, value, onChange, plac
 
   const handleOptionClick = (option) => {
     onChange(option.value);
+    setDraft(null);
     onOpenChange(false);
     setSearchTerm("");
   };
@@ -63,6 +67,7 @@ const MenuCombobox = memo(function MenuCombobox({ options, value, onChange, plac
             onOpenChange(true);
             setSearchTerm("");
           }}
+          onBlur={() => setDraft(null)}
           placeholder={placeholder}
           className={`form-input w-full ${badgeLanguage ? "pr-20" : "pr-10"}`}
         />

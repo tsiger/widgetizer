@@ -12,8 +12,8 @@
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 
 const TEST_ROOT = path.join(os.tmpdir(), `widgetizer-translations-test-${Date.now()}`);
 const TEST_DATA_DIR = path.join(TEST_ROOT, "data");
@@ -206,6 +206,24 @@ describe("create a page's version in another language", () => {
     const italian = await createPageVersion("about", { targetLanguage: "it" }, { language: "el" });
     assert.equal(italian._status, 201);
     assert.equal(italian._json.translationGroupId, source.uuid);
+  });
+
+  it("copies the order once, though the source names a widget twice", async () => {
+    // As a page written by hand or restored from a backup can be on disk.
+    await seedPage("about", { widgets: { a: { type: "text" }, b: { type: "text" } }, widgetsOrder: ["a", "a", "b", "a"] });
+    const res = await createPageVersion("about", { targetLanguage: "el" });
+    assert.equal(res._status, 201);
+    assert.deepEqual(res._json.widgetsOrder, ["a", "b"]);
+  });
+
+  it("copies a widget's repeated block once", async () => {
+    await seedPage("about", {
+      widgets: { a: { type: "text", blocks: { x: { type: "item" } }, blocksOrder: ["x", "x"] } },
+      widgetsOrder: ["a"],
+    });
+    const res = await createPageVersion("about", { targetLanguage: "el" });
+    assert.equal(res._status, 201);
+    assert.deepEqual(res._json.widgets.a.blocksOrder, ["x"]);
   });
 
   it("refuses its own language, an unknown one, and a missing page", async () => {

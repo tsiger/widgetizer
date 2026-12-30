@@ -5,7 +5,7 @@ export const BRIDGE_PROTOCOL = Object.freeze({ min: 1, max: 1 });
 // The relay this Widgetizer ships. A connected relay reporting an older version was
 // installed from an earlier Widgetizer (the Claude extension doesn't update itself),
 // so the Connect screen offers to update it. Keep in step with packages/mcp/package.json.
-export const RELAY_VERSION = "0.1.0";
+export const RELAY_VERSION = "0.2.0";
 
 export const CONNECTION_FILE_FORMAT = 1;
 export const CONNECTION_DIR = "assistant";

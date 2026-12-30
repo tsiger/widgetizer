@@ -75,7 +75,7 @@ A project's data lives in **three planes**, and one boundary principle governs a
 
 The former adapter-*bypass* read exceptions have been closed against this principle:
 
-- **Project theme settings → adapter.** `getProjectThemeSettings` / `saveProjectThemeSettings` now read/write
+- **Project theme settings → adapter.** `getProjectThemeSettings` / `saveProjectThemeSettingChanges` now read/write
   `storage.{read,write}(req.scope, 'theme.json')` (the old `readProjectThemeData` helper is gone).
 - **Render-path page/global/theme reads → dir-explicit readers.** `pageController.listProjectPagesData` /
   `readGlobalWidgetData` were replaced by `utils/projectContentFs.js`'s `listPagesFromDir` /
@@ -128,7 +128,7 @@ Renaming is a directory move plus a metadata update — the UUID is untouched. I
 
 1. The new folderName is validated (`/^[a-z0-9-]+$/`) and must be free both in SQLite (`projectRepo.projectFolderExists`) and on disk, so a folder a failed deletion left behind is never reused. Every other check that can refuse the request runs before anything moves.
 2. `fs.copy(oldDir, newDir)` (copy + remove rather than `fs.rename`, for Windows). A failed copy attempts to remove only the copy; a cleanup failure is logged and can leave it on disk.
-3. `projectRepo.updateProject()` points the row at the new `folderName`. If that write fails, the same best-effort removal of the copy runs and the old folder stays the project.
+3. `projectRepo.updateProject()` points the row at the new `folderName`. If that write fails, the same best-effort removal of the copy runs and the old folder stays the project. Once it succeeds, the render caches of both folders are dropped (`forgetProjectRenderCaches`), so a project later given the old folder, or this one renamed back to it, renders the files that are there.
 4. `fs.remove(oldDir)`. Once the row names the copy, the copy is never removed; an old folder that cannot be fully removed (a locked file) is returned as `folderLeftBehind` and the UI warns.
 5. The Project ID stays the same, so API routes, frontend URLs, and metadata references keep working.
 

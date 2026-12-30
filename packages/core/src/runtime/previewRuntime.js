@@ -20,8 +20,8 @@ import { getStandalonePreviewTarget } from "./standalonePreviewTarget.js";
 // sends `Referrer-Policy: no-referrer`. We use it to (a) target replies to the
 // editor instead of "*", and (b) reject control messages — notably the
 // script/HTML-injecting UPDATE_CUSTOM_SCRIPTS / MORPH_WIDGET — from any other
-// window. Empty when absent on standalone loads: we then fall back to permissive
-// behaviour so the preview never silently goes deaf.
+// window. Without it an editor-mode runtime obeys no control message at all; a
+// standalone load without it stays permissive, so its link navigation keeps working.
 const PARENT_ORIGIN = new URLSearchParams(window.location.search).get("parentOrigin") || "";
 
 function postToParent(data) {
@@ -59,7 +59,50 @@ const PREVIEW_SITE = (() => {
   };
 })();
 
+// The preview route of the page on screen, from its own file (`el/about.html`),
+// read the same way as a link to it. Null when the host doesn't say: a
+// `page.html#section` link to this page then reloads it at the section.
+const CURRENT_PAGE_TARGET = (() => {
+  const outputPath = document.querySelector("script[data-preview-mode]")?.dataset?.outputPath || "";
+  return outputPath
+    ? getStandalonePreviewTarget(outputPath, { collectionPrefixes: COLLECTION_PREFIXES, ...PREVIEW_SITE })
+    : null;
+})();
+
+// A link's fragment as an element id: `#caf%C3%A9` names `café`. Malformed
+// escapes are kept as written.
+function fragmentId(fragment) {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
+}
+
+// The preview's <base> points at the project's files, so the browser would
+// resolve `#section` out of the page; the element is found and shown here
+// instead, with focus moved to it as a real fragment link would.
+function scrollToFragment(id) {
+  if (!id) return;
+  const destination = document.getElementById(id);
+  if (!destination) return;
+  if (!destination.hasAttribute("tabindex")) destination.tabIndex = -1;
+  destination.focus({ preventScroll: true });
+  destination.scrollIntoView();
+}
+
+// The site settings each widget and the layout read during the full render.
+function readThemeReads() {
+  try {
+    return JSON.parse(document.getElementById("widgetizer-theme-reads")?.textContent || "null");
+  } catch {
+    return null;
+  }
+}
+
 // ── CSS Variables + Fonts ───────────────────────────────────────────────────
+
+const CSS_VARIABLE_KEY = /^--[A-Za-z0-9_-]+$/;
 
 function updateCssVariables(variables) {
   const styleTag = document.getElementById("theme-settings-styles");
@@ -68,11 +111,22 @@ function updateCssVariables(variables) {
     return;
   }
 
-  const cssString = Object.entries(variables)
-    .map(([key, value]) => `${key}: ${value};`)
-    .join("\n  ");
+  // Each variable is set as a property of the tag's own `:root` rule, never
+  // written as CSS text: a value can then only ever be a value, whatever it
+  // holds. The tag's rule is used, not the root element's inline style, so the
+  // variables keep the place in the cascade they have on the published page.
+  const sheet = styleTag.sheet;
+  if (!sheet) return;
+  let rule = Array.from(sheet.cssRules).find((candidate) => candidate.selectorText === ":root");
+  if (!rule) rule = sheet.cssRules[sheet.insertRule(":root {}", 0)];
 
-  styleTag.textContent = `:root {\n  ${cssString}\n}`;
+  // The theme fixes the set of variables, so the whole map replaces the rule's.
+  // A key that is not a custom property's name is left out: set as a property
+  // it would be a real declaration (`background`), not a variable.
+  rule.style.cssText = "";
+  for (const [key, value] of Object.entries(variables || {})) {
+    if (CSS_VARIABLE_KEY.test(key)) rule.style.setProperty(key, String(value));
+  }
 }
 
 const FONT_STYLESHEET_HOSTS = ["https://fonts.googleapis.com/", "https://fonts.bunny.net/"];
@@ -309,6 +363,13 @@ function reportElementBounds(widgetId, blockId = null) {
   postToParent({ type: "ELEMENT_BOUNDS", payload: { widgetId, blockId, bounds, blockBounds } });
 }
 
+// The editor keeps the document's scroll position across reloads, and can't read
+// it from a cross-origin frame, so the editor-mode runtime reports it.
+function reportScrollPosition() {
+  if (PREVIEW_MODE !== "editor") return;
+  postToParent({ type: "SCROLL_POSITION", payload: { scrollY: window.scrollY } });
+}
+
 // Scroll-triggered bounds reporting (debounced)
 let scrollDebounceTimer = null;
 function setupScrollBoundsReporting() {
@@ -323,6 +384,7 @@ function setupScrollBoundsReporting() {
         if (currentHoveredWidgetId) {
           reportHoverBounds();
         }
+        reportScrollPosition();
         renderOverlay();
       });
     },
@@ -576,13 +638,25 @@ function setupInteractionHandler() {
       const linkElement = event.target.closest("a");
       if (linkElement) {
         if (PREVIEW_MODE === "standalone") {
-          const href = linkElement.getAttribute("href");
+          const href = linkElement.getAttribute("href") || "";
+          const hashAt = href.indexOf("#");
+          const fragment = hashAt === -1 ? "" : fragmentId(href.slice(hashAt + 1));
+          // A bare `#section` is always this page.
+          if (hashAt === 0) {
+            event.preventDefault();
+            scrollToFragment(fragment);
+            return;
+          }
           const targetUrl = getStandalonePreviewTarget(href, { collectionPrefixes: COLLECTION_PREFIXES, ...PREVIEW_SITE });
           event.preventDefault();
           event.stopPropagation();
 
-          if (targetUrl) {
-            postToParent({ type: "NAVIGATE_PREVIEW", payload: { url: targetUrl } });
+          if (targetUrl && fragment && targetUrl === CURRENT_PAGE_TARGET) {
+            scrollToFragment(fragment);
+          } else if (targetUrl) {
+            // The section goes with the page: the preview passes it on to the
+            // next render as the frame's #fragment, shown once it has loaded.
+            postToParent({ type: "NAVIGATE_PREVIEW", payload: fragment ? { url: targetUrl, fragment } : { url: targetUrl } });
           }
           return;
         }
@@ -817,11 +891,17 @@ function setupOverlayClickHandler() {
 // ── Message Handler ─────────────────────────────────────────────────────────
 
 function handleMessage(event) {
+  if (!event.data || typeof event.data !== "object") return;
+
   // Only obey commands from the editor that framed us. Without this, any window
   // able to reach this iframe could post UPDATE_CUSTOM_SCRIPTS / MORPH_WIDGET and
-  // run code/inject HTML in the preview's origin. Enforced only when the editor
-  // told us its origin (see PARENT_ORIGIN); absent → permissive fallback.
-  if (PARENT_ORIGIN && event.origin !== PARENT_ORIGIN) return;
+  // run code/inject HTML in the preview's origin. An editor-mode runtime that was
+  // not told the editor's origin (see PARENT_ORIGIN) obeys nobody.
+  if (PARENT_ORIGIN) {
+    if (event.origin !== PARENT_ORIGIN) return;
+  } else if (PREVIEW_MODE === "editor") {
+    return;
+  }
 
   const { type, payload } = event.data;
 
@@ -1025,6 +1105,9 @@ function morphWidget(widgetId, newHtml) {
     preserveFormState(existingElement, newElement);
     cleanupWidget(widgetId);
 
+    // Swapping the element (and what its scripts do on update) can move the page;
+    // the view is put back where it was below.
+    const scrollY = window.scrollY;
     existingElement.parentNode.replaceChild(newElement, existingElement);
 
     if (newScripts.length > 0) {
@@ -1033,17 +1116,28 @@ function morphWidget(widgetId, newHtml) {
 
     // Load enqueued styles/scripts that aren't already in the document
     // Resolved against this document's <base>: the parsed fragment has none, so its own .src can point elsewhere.
-    const absolute = (url) => new URL(url, document.baseURI).href;
+    // A missing address, or one that can't be parsed (a stylesheet link in pasted embed
+    // code, a broken template), comes back null and is skipped, as a full page load would
+    // fail to load it; throwing here would abandon the rest of the update.
+    const absolute = (url) => {
+      if (!url) return null;
+      try {
+        return new URL(url, document.baseURI).href;
+      } catch {
+        return null;
+      }
+    };
     const loadedStyles = new Set([...document.querySelectorAll('link[rel="stylesheet"][href]')].map((l) => l.href));
     const loadedScripts = new Set([...document.querySelectorAll("script[src]")].map((s) => s.src));
     for (const link of enqueuedLinks) {
-      if (!loadedStyles.has(absolute(link.getAttribute("href")))) {
+      const href = absolute(link.getAttribute("href"));
+      if (href && !loadedStyles.has(href)) {
         document.head.appendChild(link.cloneNode(true));
       }
     }
     for (const script of enqueuedScripts) {
       const src = absolute(script.getAttribute("src"));
-      if (!loadedScripts.has(src)) {
+      if (src && !loadedScripts.has(src)) {
         loadedScripts.add(src);
         const s = document.createElement("script");
         s.src = src;
@@ -1055,6 +1149,7 @@ function morphWidget(widgetId, newHtml) {
 
     newElement.dataset.initialized = "true";
     newElement.dispatchEvent(new CustomEvent("widget:updated", { bubbles: true, detail: { widgetId } }));
+    if (window.scrollY !== scrollY) window.scrollTo(0, scrollY);
 
     // Re-render overlay after morph (element positions may have changed)
     requestAnimationFrame(() => renderOverlay());
@@ -1154,12 +1249,22 @@ function initializeRuntime() {
   // Re-render overlay on window resize
   window.addEventListener("resize", () => renderOverlay());
 
+  const announceReady = () => {
+    postToParent({ type: "PREVIEW_READY", payload: { themeReads: readThemeReads() } });
+    reportScrollPosition();
+  };
+
+  // A page reached through a `page.html#section` link opens at the section,
+  // once images and fonts have settled the layout.
+  if (PREVIEW_MODE === "standalone" && window.location.hash.length > 1) {
+    const showFragment = () => scrollToFragment(fragmentId(window.location.hash.slice(1)));
+    if (document.readyState === "complete") showFragment();
+    else window.addEventListener("load", showFragment, { once: true });
+  }
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => {
-      postToParent({ type: "PREVIEW_READY" });
-    });
+    document.addEventListener("DOMContentLoaded", announceReady);
   } else {
-    postToParent({ type: "PREVIEW_READY" });
+    announceReady();
   }
 }
 

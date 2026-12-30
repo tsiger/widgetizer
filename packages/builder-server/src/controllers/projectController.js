@@ -1,28 +1,31 @@
 import fs from "fs-extra";
 import { isSafePathSegment } from "../utils/pathSecurity.js";
-import { extractZipSafely, openZip, readZipEntry, UnsafeZipError } from "../utils/zipSafety.js";
+import { DuplicateZipEntryError, extractZipSafely, openZip, readZipEntry, UnsafeZipError } from "../utils/zipSafety.js";
 import { mediaLibraryProblem, contentFilesProblem } from "../utils/backupContentChecks.js";
-import path from "path";
+import path from "node:path";
 import * as themeController from "./themeController.js";
-import archiver from "archiver";
+import { streamZipToResponse } from "../utils/zipResponse.js";
 import {
   DATA_DIR,
   APP_ROOT,
   getProjectDir,
   getProjectImagesDir,
-  getThemeDir,
+  getProjectThemeJsonPath,
 } from "../config.js";
-import { randomUUID } from "crypto";
+import { randomUUID } from "node:crypto";
 import { ZIP_MIME_TYPES } from "../utils/mimeTypes.js";
 import { hasAvailableUpdate } from "../utils/updateStatus.js";
 import * as projectRepo from "../db/repositories/projectRepository.js";
+import { forgetProjectRenderCaches } from "@widgetizer/render-engine";
 import { requestLanguage } from "../utils/contentLanguage.js";
 import { readWidgetSchemas, schemasNeedResolvedDefaults, resolveSchemaDefaults } from "../services/siteReader.js";
 import * as mediaRepo from "../db/repositories/mediaRepository.js";
 import { stripHtmlToText } from "../services/sanitizationService.js";
+import { readSiteIdentity } from "../services/siteIdentityInput.js";
+import { registerPresetMedia } from "../services/presetMedia.js";
 import { isReservedItemSlug } from "@widgetizer/core/contentAddress";
+import { themeDisplayName } from "@widgetizer/core/themeManifest";
 import { isValidSiteUrl, siteUrlHasQueryOrFragment } from "@widgetizer/core/urlSafety";
-import { normalizeSiteIdentity } from "@widgetizer/core/siteIdentity";
 import {
   DEFAULT_LANGUAGE,
   hasNumericRegion,
@@ -81,31 +84,6 @@ function siteUrlRejection(value) {
     : "Invalid Site Address. Please enter a valid URL (e.g., https://mysite.com).";
 }
 
-function stripTextFields(group, keys) {
-  if (!group || typeof group !== "object" || Array.isArray(group)) return group;
-  const stripped = { ...group };
-  for (const key of keys) {
-    if (typeof stripped[key] === "string") stripped[key] = stripHtmlToText(stripped[key]);
-  }
-  return stripped;
-}
-
-// Only human-readable text is tag-stripped. URLs, email, phone and the logo path
-// are left exactly as sent for core to accept or refuse: stripping re-serialises
-// through DOMPurify, which would silently rewrite a query string.
-function readSiteIdentity(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return normalizeSiteIdentity(raw);
-  const identity = stripTextFields(raw, ["priceRange"]);
-  identity.text = stripTextFields(raw.text, ["publicName", "description"]);
-  if (Array.isArray(raw.locations)) {
-    identity.locations = raw.locations.map((location) => {
-      const stripped = stripTextFields(location, ["streetAddress", "addressLocality", "addressRegion", "postalCode"]);
-      if (stripped !== location) stripped.text = stripTextFields(location.text, ["label"]);
-      return stripped;
-    });
-  }
-  return normalizeSiteIdentity(identity);
-}
 
 function siteIdentityRejection(errors) {
   return { error: "Invalid business details.", fields: errors };
@@ -297,25 +275,7 @@ export async function seedPresetMedia(folderName, projectId, presetMediaDir) {
   const manifestPath = path.join(presetMediaDir, "manifest.json");
   if (!(await fs.pathExists(manifestPath))) return;
 
-  const manifest = await fs.readJSON(manifestPath);
-  const now = new Date().toISOString();
-  for (const entry of manifest.files || []) {
-    if (!entry.filename) continue;
-    mediaRepo.addMediaFile(projectId, {
-      id: randomUUID(),
-      filename: entry.filename,
-      originalName: entry.originalName || entry.filename,
-      type: entry.type || "",
-      size: entry.size || 0,
-      uploaded: now,
-      path: entry.path || `/uploads/images/${entry.filename}`,
-      width: entry.width || null,
-      height: entry.height || null,
-      metadata: { alt: entry.alt || "", title: entry.title || "", caption: entry.caption || "" },
-      sizes: entry.sizes || {},
-      source: "preset",
-    });
-  }
+  registerPresetMedia(projectId, await fs.readJSON(manifestPath));
 }
 
 /**
@@ -390,23 +350,22 @@ export async function getAllProjects(req, res) {
       return themeMetadataById.get(themeId);
     };
 
-    // Enrich projects with hasThemeUpdate flag and theme display name
+    // Enrich projects with hasThemeUpdate flag and theme display name. The name
+    // comes from the project's own copy of the theme, which may be the only one:
+    // a project can be here without its theme being installed.
     const enrichedProjects = await Promise.all(
       projects.map(async (project) => {
         let hasThemeUpdate = false;
-        let themeName = project.theme; // Fallback to folder ID
+        const projectTheme = await fs.readJson(getProjectThemeJsonPath(project.folderName)).catch(() => null);
+        const themeName = themeDisplayName(projectTheme, project.theme);
 
-        if (project.theme) {
+        // Only flag updates if the project has opted in via receiveThemeUpdates
+        if (project.theme && project.receiveThemeUpdates) {
           try {
-            const { theme: themeData } = await getThemeMetadata(project.theme);
-            themeName = themeData.name || project.theme;
-
-            // Only flag updates if the project has opted in via receiveThemeUpdates
-            if (project.receiveThemeUpdates) {
-              hasThemeUpdate = hasAvailableUpdate(project.themeVersion, themeData.version);
-            }
+            const { theme: installedTheme } = await getThemeMetadata(project.theme);
+            hasThemeUpdate = hasAvailableUpdate(project.themeVersion, installedTheme.version);
           } catch {
-            // If theme doesn't exist or can't be read, use folder ID as fallback
+            // The theme isn't installed here, so there is nothing to update from.
           }
         }
 
@@ -544,7 +503,7 @@ export async function createProject(req, res) {
     } catch (error) {
       await discardHalfMadeProject(null, projectDir);
       console.error(`[ProjectController] Reading the preset failed: ${error.message}`);
-      throw new Error("The project could not be created from this preset, so nothing was created.");
+      throw new Error("The project could not be created from this preset, so nothing was created.", { cause: error });
     }
     // A preset the user picked and did not get is a failed creation, not a
     // warning: the project would claim that preset while missing its content,
@@ -557,7 +516,7 @@ export async function createProject(req, res) {
       } catch (error) {
         await discardHalfMadeProject(null, projectDir);
         console.error(`[ProjectController] Seeding preset collections failed: ${error.message}`);
-        throw new Error("The project could not be created from this preset, so nothing was created.");
+        throw new Error("The project could not be created from this preset, so nothing was created.", { cause: error });
       }
     }
 
@@ -596,7 +555,7 @@ export async function createProject(req, res) {
         // The row exists by now, so both halves have to go.
         await discardHalfMadeProject(newProject.id, projectDir);
         console.error(`[ProjectController] Seeding preset media failed: ${error.message}`);
-        throw new Error("The project could not be created from this preset, so nothing was created.");
+        throw new Error("The project could not be created from this preset, so nothing was created.", { cause: error });
       }
     }
 
@@ -792,7 +751,7 @@ export async function updateProject(req, res) {
           await fs.copy(oldDir, newDir);
         } catch (copyError) {
           await discardCopy();
-          throw new Error(`Failed to rename project directory: ${copyError.message}`);
+          throw new Error(`Failed to rename project directory: ${copyError.message}`, { cause: copyError });
         }
       }
 
@@ -817,6 +776,10 @@ export async function updateProject(req, res) {
 
       let folderLeftBehind = null;
       if (folderRename) {
+        // The old folder may be given to another project, and this one may have
+        // rendered from the new one before (renamed away and back).
+        forgetProjectRenderCaches(oldDir);
+        forgetProjectRenderCaches(newDir);
         // Windows can still hold handles from the copy for a moment.
         await new Promise((resolve) => setTimeout(resolve, 100));
         try {
@@ -956,7 +919,7 @@ export async function duplicateProject(req, res) {
         );
       }
       console.error(`[ProjectController] Duplication failed: ${copyError.message}`);
-      throw new Error("The project could not be duplicated, so no copy was made.");
+      throw new Error("The project could not be duplicated, so no copy was made.", { cause: copyError });
     }
 
     // Save new project to DB
@@ -977,7 +940,7 @@ export async function duplicateProject(req, res) {
     } catch (mediaError) {
       await discardHalfMadeProject(newProject.id, newDir);
       console.error(`[ProjectController] Duplicating the media library failed: ${mediaError.message}`);
-      throw new Error("The project could not be duplicated, so no copy was made.");
+      throw new Error("The project could not be duplicated, so no copy was made.", { cause: mediaError });
     }
 
     await refreshMediaUsageAfterStructuralChange(newProject.id, "project duplication");
@@ -1106,8 +1069,8 @@ export async function exportProject(req, res) {
 
     // Media metadata is read BEFORE the response starts streaming. It is part of
     // the backup, not a nicety, so a read failure has to be answerable with a
-    // status code — once `archive.pipe(res)` runs, the only thing left to send
-    // is a truncated ZIP that looks like a complete one.
+    // status code — once the ZIP starts streaming, a failure can only cut the
+    // download off.
     let mediaData;
     try {
       mediaData = mediaRepo.getMediaFiles(project.id);
@@ -1127,25 +1090,6 @@ export async function exportProject(req, res) {
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", `attachment; filename="${zipFilename}"`);
 
-    // Create ZIP archive
-    const archive = archiver("zip", {
-      zlib: { level: 9 }, // Maximum compression
-    });
-
-    // Handle archiver errors
-    archive.on("error", (err) => {
-      console.error("Archive error:", err);
-      if (!res.headersSent) {
-        res.status(500).json({ error: "Failed to create ZIP archive" });
-      }
-    });
-
-    // Pipe archive data to response
-    archive.pipe(res);
-
-    // Add manifest
-    archive.append(JSON.stringify(manifest, null, 2), { name: "project-export.json" });
-
     // Add all project files recursively
     // Exclude system files and directories
     const excludePatterns = [/^\./, /node_modules/, /\.git/];
@@ -1163,34 +1107,37 @@ export async function exportProject(req, res) {
       return excludePatterns.some((pattern) => pattern.test(relativePath));
     };
 
-    async function addDirectory(dir, baseDir = projectDir) {
-      const entries = await fs.readdir(dir, { withFileTypes: true });
-      for (const entry of entries) {
+    async function* projectFiles(dir) {
+      for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
         const fullPath = path.join(dir, entry.name);
         if (shouldExclude(fullPath)) continue;
 
         if (entry.isDirectory()) {
-          await addDirectory(fullPath, baseDir);
+          yield* projectFiles(fullPath);
         } else if (entry.isFile()) {
-          const relativePath = path.relative(baseDir, fullPath);
-          archive.file(fullPath, { name: relativePath });
+          yield {
+            name: path.relative(projectDir, fullPath),
+            stats: await fs.stat(fullPath),
+            open: () => fs.createReadStream(fullPath),
+          };
         }
       }
     }
 
-    await addDirectory(projectDir);
+    async function* backupEntries() {
+      yield { name: "project-export.json", content: JSON.stringify(manifest, null, 2) };
+      yield* projectFiles(projectDir);
+      // Serialize media metadata from SQLite into the ZIP. Written even when the
+      // library is empty: the entry's presence is what tells a restore that this
+      // backup describes the library, rather than leaving it to guess.
+      yield { name: MEDIA_METADATA_ENTRY, content: JSON.stringify({ files: mediaData.files || [] }, null, 2) };
+    }
 
-    // Serialize media metadata from SQLite into the ZIP. Written even when the
-    // library is empty: the entry's presence is what tells a restore that this
-    // backup describes the library, rather than leaving it to guess.
-    archive.append(JSON.stringify({ files: mediaData.files || [] }, null, 2), { name: MEDIA_METADATA_ENTRY });
-
-    // Finalize the archive
-    await archive.finalize();
+    await streamZipToResponse(res, backupEntries());
   } catch (error) {
     rethrowIfLocked(error);
     console.error("Error exporting project:", error);
-    if (!res.headersSent) {
+    if (!res.headersSent && !res.destroyed) {
       res.status(500).json({ error: error.message || "Failed to export project" });
     }
   }
@@ -1342,7 +1289,9 @@ async function backupContentProblem(dir, languages) {
 
 /**
  * Imports a project from an uploaded ZIP archive.
- * Validates the archive structure and theme compatibility before import.
+ * Validates the archive structure and content before import. The theme need not
+ * be installed: the backup holds the project's own copy, and only theme updates
+ * need the installed one.
  * @param {import('express').Request} req - Express request object with ZIP file in req.file
  * @param {import('express').Response} res - Express response object
  * @returns {Promise<void>}
@@ -1368,6 +1317,17 @@ export async function importProject(req, res) {
     try {
       zip = await openZip(uploadedFilePath);
     } catch (error) {
+      // A backup made before media metadata became SQLite-only can carry two
+      // entries named `uploads/media.json`: the file that was on disk and the
+      // serialized library. They describe different libraries and nothing says
+      // which is current, so the import refuses rather than picking one. (Which
+      // name repeats isn't known reliably, so the message covers that case.)
+      if (error instanceof DuplicateZipEntryError) {
+        return res.status(400).json({
+          error:
+            "This backup holds more than one file under the same name, so there is no way to tell which one is current. Backups made by older versions can carry two media libraries (two copies of uploads/media.json). Re-export the project with this version and import that backup instead.",
+        });
+      }
       return res.status(400).json({ error: error.message });
     }
     // The unpacking budget is measured against the file as it is on disk.
@@ -1385,18 +1345,6 @@ export async function importProject(req, res) {
 
     if (zipEntries.length === 0) {
       return res.status(400).json({ error: "Uploaded ZIP file is empty" });
-    }
-
-    // A backup made before media metadata became SQLite-only can carry two
-    // entries named `uploads/media.json` — the file that was on disk and the
-    // serialized library. They describe different libraries and nothing says
-    // which is current, so the import refuses rather than picking one.
-    const mediaMetadataEntries = zipEntries.filter((entry) => entry.entryName === "uploads/media.json");
-    if (mediaMetadataEntries.length > 1) {
-      return res.status(400).json({
-        error:
-          "This backup contains more than one media library (two copies of uploads/media.json), and there is no way to tell which one is current. Re-export the project with this version and import that backup instead.",
-      });
     }
 
     // Find and validate manifest
@@ -1440,14 +1388,6 @@ export async function importProject(req, res) {
     // writes. The theme and preset name folders; the rest becomes the project row.
     const manifestProblem = importManifestProblem(manifest.project);
     if (manifestProblem) return res.status(400).json({ error: refusedBackupMessage(manifestProblem) });
-
-    // Check if theme exists
-    const themeDir = getThemeDir(manifest.project.theme);
-    if (!(await fs.pathExists(themeDir))) {
-      return res.status(400).json({
-        error: `Theme "${manifest.project.theme}" not found in this installation. Please install the theme first.`,
-      });
-    }
 
     // Resolve a unique name + folder pair using the same scheme as createProject.
     // If a project with the same name already exists, the imported one becomes
@@ -1562,7 +1502,7 @@ export async function importProject(req, res) {
         try {
           mediaData = await fs.readJson(mediaJsonPath);
         } catch (mediaError) {
-          throw new Error(`This backup's media library could not be read (uploads/media.json): ${mediaError.message}`);
+          throw new Error(`This backup's media library could not be read (uploads/media.json): ${mediaError.message}`, { cause: mediaError });
         }
         // A library with no files is a project that has none, and restores as
         // none. A file that parses but is not a library at all — `{}`, or a
@@ -1583,7 +1523,7 @@ export async function importProject(req, res) {
             mediaRepo.writeMediaData(newProject.id, mediaData);
           }
         } catch (mediaError) {
-          throw new Error(`This backup's media library could not be restored: ${mediaError.message}`);
+          throw new Error(`This backup's media library could not be restored: ${mediaError.message}`, { cause: mediaError });
         }
         // Only now: the file is the restore's input, and deleting it after a
         // failure would turn a recoverable one into a silent loss.

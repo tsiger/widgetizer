@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/apiFetch";
+import { reportThemeRefreshFailed } from "../lib/themeUpdateListeners.js";
 import useProjectStore from "../stores/projectStore";
 
 // Module-level cache: projectId:lang → { data, timestamp }
@@ -129,6 +130,7 @@ export function useThemeLocale() {
       })
       .catch(() => {
         // don't cache errors
+        if ((generations[projectId] || 0) === startedAt) reportThemeRefreshFailed(projectId);
       })
       .finally(() => {
         if (inflightPromise === request) {

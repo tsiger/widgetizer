@@ -43,6 +43,7 @@ The header and footer are the site's global parts: one of each, shared by every 
 - `contactDetailsLine1` and `contactDetailsLine2` hold a phone number, an email address or an address line. Never a tagline or a slogan.
 - `ctaButtonLink` is the one action the site wants most (book, call, get a quote). Give it a verb.
 - `sticky` keeps the header in view while scrolling; `center_nav` puts the menu between the logo and the actions; `full_width` lets the header span the window on wide screens.
+- The area above the footer (Before footer) is a shared area: its sections repeat on every page. The site owner edits it in the page editor.
 - The footer is built from blocks: `logo_text` for the name or logo, `text_block` for a short description or hours, `menu_block` for a menu, `social_block` for the site's social links, `business_details` for address and contact lines, `badges_block` for certifications. Three or four blocks are plenty; the `copyright` line is written once.
 
 ## Collections

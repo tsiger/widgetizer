@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { randomUUID } from "node:crypto";
 import { ConflictError } from "@widgetizer/core/errors";
 import {
   syncPageMediaUsageOnDelete,
@@ -16,9 +16,10 @@ import { stripHtmlToText } from "../services/sanitizationService.js";
 import { LIMIT_KEYS, MAX_WIDGETS_PER_PAGE } from "@widgetizer/core/adapters";
 import { sanitizeSlug, generateUniqueSlug } from "../utils/slugHelpers.js";
 import { generateCopyName } from "../utils/namingHelpers.js";
-import { isHomeSlug, isReservedPageSlug, pageKey } from "@widgetizer/core/contentAddress";
+import { isHomeSlug, isNotFoundSlug, isReservedPageSlug, pageKey } from "@widgetizer/core/contentAddress";
+import { renderedWidgetOrder, uniqueBlockOrders, uniqueWidgetOrder } from "@widgetizer/core/widgetOrder";
 import { listPageSlugs, readPage } from "../services/siteReader.js";
-import { requestLanguage, projectLanguageContexts, withoutLanguage } from "../utils/contentLanguage.js";
+import { languageNameForMessage, requestLanguage, projectLanguageContexts, withoutLanguage } from "../utils/contentLanguage.js";
 import {
   assertHasIdentity,
   assertLanguageFree,
@@ -68,9 +69,12 @@ async function readWidgetSchema(storage, scope, type) {
   }
 }
 
-export async function enforcePaginationRules({ scope, storage, widgets }) {
+export async function enforcePaginationRules({ scope, storage, widgets, widgetsOrder }) {
   const paginators = [];
-  for (const widget of Object.values(widgets || {})) {
+  // Only the widgets the page shows count: one it holds but renders nowhere splits
+  // nothing. Every widget still has `paginate` switched off when its schema can't.
+  const shown = new Set(renderedWidgetOrder(widgets, widgetsOrder));
+  for (const [id, widget] of Object.entries(widgets || {})) {
     if (widget?.settings?.paginate !== true) continue;
     const schema = await readWidgetSchema(storage, scope, widget.type);
     const perPageSetting = schema?.collection?.perPageSetting;
@@ -78,6 +82,7 @@ export async function enforcePaginationRules({ scope, storage, widgets }) {
       widget.settings.paginate = false;
       continue;
     }
+    if (!shown.has(id)) continue;
     const declared = schema.settings.find((setting) => setting?.id === perPageSetting);
     const perPage = Number(widget.settings[perPageSetting] ?? declared?.default);
     if (!Number.isInteger(perPage) || perPage < 1) {
@@ -107,6 +112,9 @@ const SLUG_REFUSALS = {
   RESERVED_SLUG: "Reserved slug",
   SLUG_TAKEN: "Slug already exists",
   SECOND_HOMEPAGE: "Slug already exists",
+  NOT_FOUND_ADDRESS_LOCKED: "Address locked",
+  NOT_FOUND_TRANSLATION_ADDRESS: "Address locked",
+  NOT_FOUND_EXISTS: "\"404 - Not found\" page exists",
 };
 
 function respondMissingMedia(res, error) {
@@ -169,8 +177,23 @@ async function claimPageSlug({ scope, storage, pageId, pageData, previousPageId,
     }
   }
 
+  // The not-found page's address is set when the page is created and never
+  // changes: renaming it would quietly turn it off, and renaming another page
+  // onto it would make a page the owner never meant as one.
+  if (previousPageId && previousPageId !== pageId && (isNotFoundSlug(previousPageId) || isNotFoundSlug(pageId))) {
+    throw new ConflictError(`The "404 - Not found" page's filename can't change, and no other page can take the filename 404.`, {
+      code: "NOT_FOUND_ADDRESS_LOCKED",
+    });
+  }
+
   const current = withCurrentLanguages(scope.projectId, lang);
   if (!previousPageId) {
+    // A language has one "404 - Not found" page: a new page asking for 404 when
+    // another write took it first is refused, not renumbered into an ordinary page.
+    if (isNotFoundSlug(pageId)) {
+      const exists = await notFoundExistsError(storage, scope, lang);
+      if (exists) throw exists;
+    }
     const slug = await generateUniqueSlug(pageId, pageSlugTaken(storage, scope, current), { fallback: "page" });
     if (slug !== pageId) Object.assign(pageData, { id: slug, slug });
     return slug;
@@ -362,6 +385,9 @@ export async function updatePage(req, res) {
   try {
     const oldSlug = req.params.id; // The slug used to identify the file to update
     const pageData = req.body; // Contains potentially new name and slug
+    // Kept once each, as a content save does.
+    if (Array.isArray(pageData.widgetsOrder)) pageData.widgetsOrder = uniqueWidgetOrder(pageData.widgetsOrder);
+    if (pageData.widgets) pageData.widgets = uniqueBlockOrders(pageData.widgets);
     let desiredNewSlug = pageData.slug; // The slug the user wants
 
     // Defensive sanitization for SEO fields
@@ -420,59 +446,59 @@ export async function updatePage(req, res) {
     }
 
     if (pageData.widgets) {
-      const paginationError = await enforcePaginationRules({ scope, storage, widgets: pageData.widgets });
+      const paginationError = await enforcePaginationRules({
+        scope,
+        storage,
+        widgets: pageData.widgets,
+        widgetsOrder: pageData.widgetsOrder,
+      });
       if (paginationError) return res.status(422).json({ error: paginationError });
     }
 
-    // Read old file first to preserve original creation date and uuid
-    let originalCreationDate = new Date().toISOString();
-    let existingUuid = null;
-    let existingGroupId = null;
-    let existingWidgets = {};
-    try {
-      const oldBuf = await storage.read(scope, pageKey(oldSlug, lang));
-      if (oldBuf != null) {
-        const oldData = JSON.parse(oldBuf.toString("utf8"));
-        originalCreationDate = oldData.created || originalCreationDate;
-        existingUuid = oldData.uuid || null; // Preserve stable uuid across renames
-        existingGroupId = oldData.translationGroupId || null;
-        existingWidgets = oldData.widgets || {}; // Preserve widgets if not included in request
-      }
-      // If old file doesn't exist (e.g. first save after create error, or manual rename), allow creation
-    } catch (readError) {
-      console.warn(`Could not read old page file ${oldSlug} during update: ${readError.message}`);
-    }
-
-    // Construct the final page data for saving
-    const resolvedUuid = existingUuid || randomUUID();
-    // A page cannot be its own parent. The picker never offers it, and the
-    // breadcrumb builder would drop the loop anyway, but a direct API call
-    // should not be able to write it.
-    const parentPageUuid =
-      typeof pageData.parentPageUuid === "string" &&
-      pageData.parentPageUuid.trim() &&
-      pageData.parentPageUuid !== resolvedUuid
-        ? pageData.parentPageUuid.trim()
-        : undefined;
-
-    const finalUpdatedPageData = {
-      ...pageData, // Start with submitted data
-      parentPageUuid, // undefined drops the key entirely when cleared
-      uuid: resolvedUuid, // Preserve existing uuid or generate new one if missing
-      translationGroupId: existingGroupId || resolvedUuid,
-      language: lang.language,
-      id: finalNewSlug, // Use the final unique slug as ID
-      slug: finalNewSlug, // Use the final unique slug
-      name: pageData.name || `Page ${finalNewSlug}`, // Ensure name exists
-      widgets: pageData.widgets || existingWidgets, // Use submitted widgets or keep existing
-      created: originalCreationDate, // Preserve original creation date
-      updated: new Date().toISOString(), // Set new update timestamp
-    };
-
     // Both writes in one section, for the same reason as savePageContent below:
     // the sweep writes other pages in this language and must not outlive the
-    // section that checked the language still exists.
+    // section that checked the language still exists. The stored page is read in
+    // the section too: anything the request doesn't name (the widgets and their
+    // order, when the page settings form saves) is the stored page's as it is now,
+    // so content saved after the form was opened is kept.
+    let finalUpdatedPageData;
     const movedFrom = await withContentWriteLock(scope.projectId, async () => {
+      let stored = {};
+      try {
+        const oldBuf = await storage.read(scope, pageKey(oldSlug, lang));
+        // If the old file doesn't exist (e.g. first save after a create error, or a
+        // manual rename), the update creates it.
+        if (oldBuf != null) stored = JSON.parse(oldBuf.toString("utf8"));
+      } catch (readError) {
+        console.warn(`Could not read old page file ${oldSlug} during update: ${readError.message}`);
+      }
+
+      const resolvedUuid = stored.uuid || randomUUID();
+      // A page cannot be its own parent. The picker never offers it, and the
+      // breadcrumb builder would drop the loop anyway, but a direct API call
+      // should not be able to write it. A request that doesn't name a parent keeps
+      // the stored one; an empty one clears it.
+      const requestedParent = Object.hasOwn(pageData, "parentPageUuid") ? pageData.parentPageUuid : stored.parentPageUuid;
+      const parentPageUuid =
+        typeof requestedParent === "string" && requestedParent.trim() && requestedParent !== resolvedUuid
+          ? requestedParent.trim()
+          : undefined;
+
+      finalUpdatedPageData = {
+        ...stored, // The stored page, as it is now
+        ...pageData, // What the request names
+        parentPageUuid, // undefined drops the key entirely when cleared
+        uuid: resolvedUuid, // Preserve existing uuid or generate new one if missing
+        translationGroupId: stored.translationGroupId || resolvedUuid,
+        language: lang.language,
+        id: finalNewSlug, // Use the final unique slug as ID
+        slug: finalNewSlug, // Use the final unique slug
+        name: pageData.name || `Page ${finalNewSlug}`, // Ensure name exists
+        widgets: pageData.widgets || stored.widgets || {},
+        created: stored.created || new Date().toISOString(), // Preserve original creation date
+        updated: new Date().toISOString(), // Set new update timestamp
+      };
+
       await persistPageInSection({
         scope,
         storage,
@@ -489,6 +515,7 @@ export async function updatePage(req, res) {
             storage,
             keepPageId: finalNewSlug,
             widgets: finalUpdatedPageData.widgets,
+            widgetsOrder: finalUpdatedPageData.widgetsOrder,
             lang,
           })
         : [];
@@ -699,6 +726,30 @@ export async function bulkDeletePages(req, res) {
  * @param {import('express').Response} res - Express response object
  * @returns {Promise<void>}
  */
+/**
+ * A language has one "404 - Not found" page. When it already has one, a new page
+ * or a translation given the filename 404 is refused, naming that page, rather
+ * than renumbered into an ordinary page.
+ * @returns {Promise<ConflictError|null>}
+ */
+async function notFoundExistsError(storage, scope, lang, { replacing = false } = {}) {
+  const buf = await storage.read(scope, pageKey("404", lang));
+  if (buf == null) return null;
+  let name = "404";
+  try {
+    name = JSON.parse(buf.toString("utf8")).name || name;
+  } catch {
+    // Unreadable: name it by its filename.
+  }
+  const language = languageNameForMessage(lang.language);
+  const how = replacing
+    ? `It's already used for ${language}. To replace it with a translation of this page, delete it first.`
+    : "A language has only one.";
+  return new ConflictError(`${language} already has a "404 - Not found" page ("${name}"). ${how}`, {
+    code: "NOT_FOUND_EXISTS",
+  });
+}
+
 export async function createPage(req, res) {
   try {
     const pageData = req.body; // Get all data including SEO
@@ -719,6 +770,12 @@ export async function createPage(req, res) {
       return res.status(400).json({ error: "Page name is required." });
     }
 
+    const requested = sanitizeSlug(pageData.slug && pageData.slug.trim() ? pageData.slug : pageData.name);
+    if (isNotFoundSlug(requested)) {
+      const exists = await notFoundExistsError(storage, scope, lang);
+      if (exists) throw exists;
+    }
+
     // Use submitted slug if provided, otherwise generate from name
     let slug;
     if (pageData.slug && pageData.slug.trim()) {
@@ -737,7 +794,9 @@ export async function createPage(req, res) {
       language: lang.language,
       id: slug,
       slug,
+      // A new page has no widgets yet, so no order to keep.
       widgets: {},
+      widgetsOrder: [],
       created: new Date().toISOString(),
       updated: new Date().toISOString(),
     };
@@ -772,6 +831,12 @@ export async function savePageContent(req, res) {
   const { id } = req.params;
   try {
     const pageData = req.body; // Get all data including SEO
+    // A repeated id is the same widget again; every renderer would render each
+    // entry. Dropped rather than refused: the editor posts back the order it
+    // loaded, so content that already carries repeats must still save.
+    pageData.widgetsOrder = uniqueWidgetOrder(pageData.widgetsOrder);
+    // The same for each widget's blocks.
+    pageData.widgets = uniqueBlockOrders(pageData.widgets);
 
     // Defensive sanitization for SEO fields
     if (pageData.seo) {
@@ -818,42 +883,49 @@ export async function savePageContent(req, res) {
         .json({ error: `Too many widgets on this page (${widgetCount}); the maximum is ${maxWidgets}.` });
     }
 
-    const paginationError = await enforcePaginationRules({ scope, storage, widgets: pageData.widgets });
+    const paginationError = await enforcePaginationRules({
+      scope,
+      storage,
+      widgets: pageData.widgets,
+      widgetsOrder: pageData.widgetsOrder,
+    });
     if (paginationError) return res.status(422).json({ error: paginationError });
-
-    // Read existing data to preserve timestamps etc.
-    let existingData = {};
-    let loadedExisting = false;
-    try {
-      const buf = await storage.read(scope, pageKey(id, lang));
-      if (buf != null) {
-        existingData = JSON.parse(buf.toString("utf8"));
-        loadedExisting = true;
-      }
-    } catch (err) {
-      console.warn(`Error reading existing page data for ${id}:`, err);
-      // Decide if this should be a fatal error
-    }
-    // If the file didn't exist (or couldn't be read/parsed), set default created timestamp
-    if (!loadedExisting && !existingData.created) {
-      existingData.created = new Date().toISOString();
-    }
-
-    // Combine existing data with new content, preserving all fields including SEO
-    const updatedPageData = {
-      ...existingData, // Start with existing data
-      ...pageData, // Override with new data (including SEO)
-      uuid: existingData.uuid || randomUUID(), // Preserve existing uuid or generate if missing
-      id: pageData.slug, // Use slug from request body as the ID
-      created: existingData.created, // Always preserve original creation date
-      updated: new Date().toISOString(), // Set new update timestamp
-    };
-    updatedPageData.translationGroupId = existingData.translationGroupId || updatedPageData.uuid;
 
     // ONE section for both writes. The anchor sweep writes other pages in this
     // language, so leaving it outside let a language removal land between the two
     // and the sweep then recreated a page in the language that had just gone.
+    // The stored page is read in the section too, so a page settings save that
+    // lands while this one waits is the page it builds on, not one it overwrites.
     const { usageStale, movedFrom } = await withContentWriteLock(scope.projectId, async () => {
+      // Read existing data to preserve timestamps etc.
+      let existingData = {};
+      let loadedExisting = false;
+      try {
+        const buf = await storage.read(scope, pageKey(id, lang));
+        if (buf != null) {
+          existingData = JSON.parse(buf.toString("utf8"));
+          loadedExisting = true;
+        }
+      } catch (err) {
+        console.warn(`Error reading existing page data for ${id}:`, err);
+        // Decide if this should be a fatal error
+      }
+      // If the file didn't exist (or couldn't be read/parsed), set default created timestamp
+      if (!loadedExisting && !existingData.created) {
+        existingData.created = new Date().toISOString();
+      }
+
+      // Combine existing data with new content, preserving all fields including SEO
+      const updatedPageData = {
+        ...existingData, // Start with existing data
+        ...pageData, // Override with new data (including SEO)
+        uuid: existingData.uuid || randomUUID(), // Preserve existing uuid or generate if missing
+        id: pageData.slug, // Use slug from request body as the ID
+        created: existingData.created, // Always preserve original creation date
+        updated: new Date().toISOString(), // Set new update timestamp
+      };
+      updatedPageData.translationGroupId = existingData.translationGroupId || updatedPageData.uuid;
+
       const persisted = await persistPageInSection({
         scope,
         storage,
@@ -874,6 +946,7 @@ export async function savePageContent(req, res) {
         storage,
         keepPageId: pageData.slug,
         widgets: updatedPageData.widgets,
+        widgetsOrder: updatedPageData.widgetsOrder,
         lang,
       });
       return { ...persisted, movedFrom: moved };
@@ -906,9 +979,10 @@ export async function savePageContent(req, res) {
  * a widget whose schema does not declare one can never hold an anchor. Each
  * language has its own listing pages, so the sweep stays inside the language.
  */
-export async function clearListingAnchorsElsewhere({ scope, storage, keepPageId, widgets, lang }) {
+export async function clearListingAnchorsElsewhere({ scope, storage, keepPageId, widgets, widgetsOrder, lang }) {
   const claimed = new Set();
-  for (const widget of Object.values(widgets || {})) {
+  // Only a widget the page shows claims its collection, as the listing index reads it.
+  for (const widget of renderedWidgetOrder(widgets, widgetsOrder).map((id) => widgets[id])) {
     if (widget?.settings?.listing_anchor && widget.type) claimed.add(widget.type);
   }
   if (claimed.size === 0) return [];
@@ -938,7 +1012,8 @@ export async function clearListingAnchorsElsewhere({ scope, storage, keepPageId,
     const page = JSON.parse(buf.toString("utf8"));
 
     let modified = false;
-    for (const widget of Object.values(page.widgets || {})) {
+    // Only a widget the page shows holds the anchor; one it doesn't show keeps its setting.
+    for (const widget of renderedWidgetOrder(page.widgets, page.widgetsOrder).map((id) => page.widgets[id])) {
       if (!widget?.settings?.listing_anchor || !widget.type) continue;
       const collectionType = await collectionOf(widget.type);
       if (!collectionType || !claimedCollections.has(collectionType)) continue;
@@ -1003,19 +1078,21 @@ export async function duplicatePage(req, res) {
     // leave two pages claiming the same collection, which the save-time sweep
     // never sees (a duplicate is written directly), so the tie-break would pick
     // by slug rather than by what the user meant. The copy starts unclaimed.
-    const duplicatedWidgets = {};
-    for (const [widgetId, widget] of Object.entries(originalPageData.widgets || {})) {
-      duplicatedWidgets[widgetId] =
-        widget?.settings?.listing_anchor === true
-          ? { ...widget, settings: { ...widget.settings, listing_anchor: false } }
-          : widget;
-    }
+    // fromEntries keeps an own `__proto__` widget key an ordinary key.
+    const duplicatedWidgets = Object.fromEntries(
+      Object.entries(originalPageData.widgets || {}).map(([widgetId, widget]) => [
+        widgetId,
+        widget?.settings?.listing_anchor === true ? { ...widget, settings: { ...widget.settings, listing_anchor: false } } : widget,
+      ]),
+    );
 
     // A copy is a new page in its own translation group, not a translation of the original.
     const uuid = randomUUID();
     const newPage = {
       ...originalPageData,
-      widgets: duplicatedWidgets,
+      // A stored file can carry repeats (written by hand, restored from a backup).
+      widgets: uniqueBlockOrders(duplicatedWidgets),
+      widgetsOrder: uniqueWidgetOrder(originalPageData.widgetsOrder),
       uuid,
       translationGroupId: uuid,
       language: lang.language,
@@ -1080,7 +1157,20 @@ export async function createPageLanguageVersion(req, res) {
       const groupId = groupIdOf(source);
       assertLanguageFree(await findPageInGroup({ storage, scope, lang: target, groupId }), target.language, "page");
 
-      const desiredSlug = sanitizeSlug(req.body?.slug || "") || source.slug || req.params.id;
+      // A translation of the not-found page is its language's not-found page,
+      // so it keeps the address; no other page's translation may take it.
+      const requestedSlug = sanitizeSlug(req.body?.slug || "");
+      if (requestedSlug && isNotFoundSlug(source.slug) !== isNotFoundSlug(requestedSlug)) {
+        throw new ConflictError('A translation of the "404 - Not found" page must have the filename 404.', {
+          code: "NOT_FOUND_TRANSLATION_ADDRESS",
+        });
+      }
+      if (isNotFoundSlug(source.slug)) {
+        const exists = await notFoundExistsError(storage, scope, target, { replacing: true });
+        if (exists) throw exists;
+      }
+
+      const desiredSlug = requestedSlug || source.slug || req.params.id;
       const slug = await generateUniqueSlug(desiredSlug, pageSlugTaken(storage, scope, target), { fallback: "page" });
 
       const created = {
@@ -1089,6 +1179,9 @@ export async function createPageLanguageVersion(req, res) {
         // the new version at the other language. The new version starts with its
         // own automatic address instead.
         ...(source.seo ? { seo: { ...source.seo, canonical_url: "" } } : {}),
+        // A stored file can carry repeats (written by hand, restored from a backup).
+        widgetsOrder: uniqueWidgetOrder(source.widgetsOrder),
+        widgets: uniqueBlockOrders(source.widgets),
         uuid: randomUUID(),
         translationGroupId: groupId,
         language: target.language,

@@ -11,34 +11,7 @@ import useThemeStore from "../stores/themeStore";
 import useProjectStore from "../stores/projectStore";
 import useGuardedFormPage from "../hooks/useGuardedFormPage";
 import { useThemeLocale } from "../hooks/useThemeLocale";
-
-/**
- * A save warning as text, in the editor's own words: each carries a `code`. A
- * corrected value names its setting the way the field is labelled (the theme's
- * label, translated); while the theme's words are not loaded yet the setting
- * goes unnamed rather than showing its key. A correction that names no
- * setting, as the older whole-file save reports them, keeps the server's sentence.
- */
-function describeWarning(warning, t, tTheme) {
-  switch (warning.code) {
-    case "MEDIA_USAGE_STALE":
-      return t("themeSettings.toasts.mediaUsageStale");
-    case "SETTING_REMOVED":
-    case "SETTING_AMBIGUOUS":
-      return t("themeSettings.toasts.settingRemoved");
-    case "VALUE_CORRECTED": {
-      const label = warning.label || warning.id;
-      if (!label) return warning.message || t("themeSettings.toasts.valueCorrectedUnnamed");
-      const name = tTheme(label);
-      if (label.startsWith("tTheme:") && name === label.slice("tTheme:".length)) {
-        return t("themeSettings.toasts.valueCorrectedUnnamed");
-      }
-      return t("themeSettings.toasts.valueCorrected", { label: name });
-    }
-    default:
-      return warning.message || t("themeSettings.toasts.valueCorrectedUnnamed");
-  }
-}
+import { describeThemeSaveWarning } from "../utils/themeSaveWarnings";
 
 export default function Settings() {
   const { t } = useTranslation();
@@ -46,6 +19,7 @@ export default function Settings() {
 
   const settings = useThemeStore((s) => s.settings);
   const loading = useThemeStore((s) => s.loading);
+  const loadError = useThemeStore((s) => s.error);
   const saving = useThemeStore((s) => s.saving);
   const hasChanges = useThemeStore((s) => s.hasUnsavedThemeChanges());
   const { loadSettings, updateThemeSetting, resetThemeSettings, saveSettings, clearConflict, discardDraft } =
@@ -60,10 +34,12 @@ export default function Settings() {
   // The project-scoped boundary in RequireActiveProject remounts this
   // component on project switch. The loadedProjectId check preserves
   // in-flight drafts when navigating Settings -> Editor -> Settings
-  // within the same project.
+  // within the same project. A failed load leaves this project's id with no
+  // settings, so coming back tries again — once per visit: the store is read
+  // here, not subscribed to, or a load that keeps failing would retry in a loop.
   useEffect(() => {
-    const { loadedProjectId } = useThemeStore.getState();
-    if (loadedProjectId !== activeProject?.id) {
+    const { loadedProjectId, settings: loaded, loading: inFlight } = useThemeStore.getState();
+    if (loadedProjectId !== activeProject?.id || (!loaded && !inFlight)) {
       loadSettings(activeProject?.id);
     }
   }, [activeProject?.id, loadSettings]);
@@ -115,18 +91,21 @@ export default function Settings() {
       if (result.conflict) {
         // The edits are kept on top of the current settings, still unsaved —
         // except any for a setting the theme no longer has, which the warnings name.
-        const extra = (result.warnings ?? []).map((warning) => describeWarning(warning, t, tTheme));
+        const extra = (result.warnings ?? []).map((warning) => describeThemeSaveWarning(warning, t, tTheme));
         showToast([t("themeSettings.toasts.conflict"), ...extra].join(" "), "warning");
         clearConflict();
       } else if (result.warnings?.length) {
-        showToast(result.warnings.map((warning) => describeWarning(warning, t, tTheme)).join(" "), "warning");
+        showToast(result.warnings.map((warning) => describeThemeSaveWarning(warning, t, tTheme)).join(" "), "warning");
       } else {
         showToast(t("themeSettings.toasts.saveSuccess"), "success");
       }
     } catch (error) {
       if (useProjectStore.getState().activeProject?.id !== projectAtSaveStart.id) return;
       console.error("Failed to save theme settings:", error);
-      showToast(t("themeSettings.toasts.saveError"), "error");
+      // Retrying can't fix a refusal for an image deleted from the library.
+      const message =
+        error?.code === "MEDIA_REFERENCE_MISSING" ? "themeSettings.toasts.mediaMissing" : "themeSettings.toasts.saveError";
+      showToast(t(message), "error");
     }
   };
 
@@ -171,6 +150,13 @@ export default function Settings() {
               values={extractSettingsValues(settings)}
               onChange={handleSettingChange}
             />
+          ) : loadError ? (
+            <div className="p-6 text-center text-slate-500">
+              <p className="mb-4">{t("themeSettings.toasts.loadError")}</p>
+              <Button onClick={() => loadSettings(activeProject?.id)} variant="secondary">
+                {t("themeSettings.retry")}
+              </Button>
+            </div>
           ) : (
             <div className="p-6 text-center text-slate-500">{t("themeSettings.noSettings")}</div>
           )}

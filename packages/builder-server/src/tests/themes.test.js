@@ -14,8 +14,8 @@
 import { describe, it, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 
 // ============================================================================
 // Isolated test environment
@@ -71,7 +71,6 @@ const {
   deleteTheme,
   uploadTheme,
   getProjectThemeSettings,
-  saveProjectThemeSettings,
   resolvePresetPaths,
   getThemePresets,
   getProjectThemeLocale,
@@ -149,11 +148,13 @@ function buildThemeZip(themeName, opts = {}) {
     description = "A test theme",
     name = themeName,
     includeScreenshot = true,
+    screenshotName = "screenshot.webp",
     includeLayout = true,
     includeAssets = true,
     includeTemplates = true,
     includeWidgets = true,
     themeJsonOverride = null,
+    updateName = name,
     updates = [], // Array of { version, themeJsonVersion?, files? }
     extraFiles = {},
   } = opts;
@@ -164,9 +165,9 @@ function buildThemeZip(themeName, opts = {}) {
   const themeJson = themeJsonOverride || { name, version, author, description };
   zip.addFile(`${themeName}/theme.json`, Buffer.from(JSON.stringify(themeJson, null, 2)));
 
-  // screenshot.png
+  // screenshot
   if (includeScreenshot) {
-    zip.addFile(`${themeName}/screenshot.png`, Buffer.from("fake-png-data"));
+    zip.addFile(`${themeName}/${screenshotName}`, Buffer.from("fake-image-data"));
   }
 
   // layout.liquid
@@ -205,7 +206,7 @@ function buildThemeZip(themeName, opts = {}) {
     const uThemeVersion = update.themeJsonVersion || uVersion;
     zip.addFile(
       `${themeName}/updates/${uVersion}/theme.json`,
-      Buffer.from(JSON.stringify({ name, version: uThemeVersion, author, description })),
+      Buffer.from(JSON.stringify({ name: updateName, version: uThemeVersion, author, description })),
     );
     if (update.files) {
       for (const [filePath, content] of Object.entries(update.files)) {
@@ -293,7 +294,7 @@ async function createThemeOnDisk(themeId, opts = {}) {
   await fs.outputFile(getThemeJsonPath(themeId), JSON.stringify({ name, version, author, description: "Disk theme" }));
 
   // screenshot, layout
-  await fs.writeFile(path.join(themeDir, "screenshot.png"), "png");
+  await fs.writeFile(path.join(themeDir, "screenshot.webp"), "png");
   await fs.writeFile(path.join(themeDir, "layout.liquid"), "<html></html>");
 
   // assets, templates
@@ -893,7 +894,7 @@ describe("uploadTheme validation", () => {
   it("returns 400 when theme.json is missing", async () => {
     // buildThemeZip always adds theme.json, so build manually:
     const zip = new AdmZip.default();
-    zip.addFile("my-theme/screenshot.png", Buffer.from("png"));
+    zip.addFile("my-theme/screenshot.webp", Buffer.from("png"));
     zip.addFile("my-theme/layout.liquid", Buffer.from("<html></html>"));
     zip.addFile("my-theme/assets/style.css", Buffer.from("body{}"));
     zip.addFile("my-theme/templates/home.json", Buffer.from("{}"));
@@ -906,11 +907,19 @@ describe("uploadTheme validation", () => {
     assert.ok(res._json.message.includes("theme.json"));
   });
 
-  it("returns 400 when screenshot.png is missing", async () => {
+  it("returns 400 when there is no screenshot", async () => {
     const buffer = buildThemeZip("no-screenshot", { includeScreenshot: false });
     const res = await callController(uploadTheme, { file: buffer });
     assert.equal(res._status, 400);
-    assert.ok(res._json.message.includes("screenshot.png"));
+    assert.ok(res._json.message.includes("screenshot.webp"));
+  });
+
+  it("accepts an older theme whose screenshot is a png", async () => {
+    const buffer = buildThemeZip("png-theme", { screenshotName: "screenshot.png" });
+    const res = await callController(uploadTheme, { file: buffer });
+    assert.equal(res._status, 201);
+    assert.ok(await fs.pathExists(path.join(getThemeDir("png-theme"), "screenshot.png")));
+    await fs.remove(getThemeDir("png-theme"));
   });
 
   it("returns 400 when layout.liquid is missing", async () => {
@@ -944,7 +953,7 @@ describe("uploadTheme validation", () => {
   it("returns 400 when theme.json has invalid JSON", async () => {
     const zip = new AdmZip.default();
     zip.addFile("bad-json-theme/theme.json", Buffer.from("{ broken JSON!!!"));
-    zip.addFile("bad-json-theme/screenshot.png", Buffer.from("png"));
+    zip.addFile("bad-json-theme/screenshot.webp", Buffer.from("png"));
     zip.addFile("bad-json-theme/layout.liquid", Buffer.from("<html></html>"));
     zip.addFile("bad-json-theme/assets/s.css", Buffer.from(""));
     zip.addFile("bad-json-theme/templates/h.json", Buffer.from("{}"));
@@ -1029,6 +1038,104 @@ describe("uploadTheme collection-schema validation", () => {
     const res = await callController(uploadTheme, { file: buffer });
     assert.equal(res._status, 201);
     assert.equal(res._json.theme.id, "good-collection-theme");
+  });
+});
+
+// ============================================================================
+// Names and labels that aren't text: an upload is refused, and a theme that is
+// already installed (or came with a backup) is read as if they were missing.
+// ============================================================================
+
+describe("a theme whose names or labels aren't text", () => {
+  const BOTH = { en: "Name", el: "Όνομα" };
+  const installed = [];
+  const upload = async (themeName, opts) => {
+    installed.push(themeName);
+    return callController(uploadTheme, { file: buildThemeZip(themeName, opts) });
+  };
+
+  afterEach(async () => {
+    while (installed.length) {
+      const themeName = installed.pop();
+      await fs.remove(getThemeDir(themeName));
+      invalidateThemeSourceCache(themeName);
+    }
+  });
+
+  it("is refused on upload, naming the file and the field", async () => {
+    const res = await upload("text-name", { name: BOTH });
+    assert.equal(res._status, 400);
+    assert.equal(res._json.message, 'Invalid theme: theme.json: "name" must be text.');
+    assert.equal(await fs.pathExists(getThemeDir("text-name")), false);
+  });
+
+  it("is refused for every kind of file, naming two problems and counting the rest", async () => {
+    const res = await upload("text-many", {
+      extraFiles: {
+        "widgets/card/schema.json": JSON.stringify({ type: "card", displayName: BOTH, aliases: [BOTH] }),
+        "widgets/global/header/schema.json": JSON.stringify({ type: "header", displayName: BOTH }),
+        "collection-types/news/schema.json": JSON.stringify({
+          type: "news",
+          displayNamePlural: BOTH,
+          settings: [{ id: "title", type: "text", usedAsTitle: true }],
+        }),
+        "presets/presets.json": JSON.stringify({ presets: [{ id: "one", name: "One", description: BOTH }] }),
+      },
+    });
+    assert.equal(res._status, 400);
+    assert.deepEqual([...res._json.errors].sort(), [
+      'collection-types/news/schema.json: "displayNamePlural" must be text',
+      'presets/presets.json: "presets[0].description" must be text',
+      'widgets/card/schema.json: "aliases[0]" must be text',
+      'widgets/card/schema.json: "displayName" must be text',
+      'widgets/global/header/schema.json: "displayName" must be text',
+    ]);
+    assert.match(res._json.message, /^Invalid theme: .+ must be text; .+ must be text; and 3 more\.$/);
+  });
+
+  it("is refused when only an update has the mistake, for a new theme and for an installed one", async () => {
+    const updates = [{ version: "1.1.0", files: { "widgets/hero/schema.json": JSON.stringify({ type: "hero", displayName: BOTH }) } }];
+    const message = 'Invalid theme: updates/1.1.0/widgets/hero/schema.json: "displayName" must be text.';
+
+    const asNew = await upload("text-update", { updates });
+    assert.equal(asNew._status, 400);
+    assert.equal(asNew._json.message, message);
+
+    assert.equal((await upload("text-update", {}))._status, 201);
+    const asUpdate = await upload("text-update", { updates });
+    assert.equal(asUpdate._status, 400);
+    assert.equal(asUpdate._json.message, message);
+    assert.equal(await fs.pathExists(getThemeVersionDir("text-update", "1.1.0")), false);
+  });
+
+  it("can be put right by an update", async () => {
+    assert.equal((await upload("text-fixed", {}))._status, 201);
+    await fs.writeJson(getThemeJsonPath("text-fixed"), { name: BOTH, version: "1.0.0", author: "A" });
+    invalidateThemeSourceCache("text-fixed");
+    // The ZIP's own files still have the mistake, as its author's 1.0.0 did.
+    const res = await upload("text-fixed", { name: BOTH, updateName: "Fixed", updates: [{ version: "1.1.0" }] });
+    assert.equal(res._status, 201, JSON.stringify(res._json));
+    assert.equal(res._json.theme.name, "Fixed");
+  });
+
+  it("is listed under its folder name, and its presets under their ids", async () => {
+    assert.equal((await upload("text-installed", {}))._status, 201);
+    const themeDir = getThemeDir("text-installed");
+    await fs.writeJson(path.join(themeDir, "theme.json"), { name: BOTH, author: BOTH, description: BOTH, version: "1.0.0" });
+    await fs.outputJson(path.join(themeDir, "presets", "presets.json"), { presets: [{ id: "one", name: BOTH, description: BOTH }] });
+    await fs.writeJson(path.join(themeDir, "widgets", "hero", "schema.json"), { type: "hero", displayName: BOTH });
+    invalidateThemeSourceCache("text-installed");
+
+    const listed = (await callController(getAllThemes))._json.find((theme) => theme.id === "text-installed");
+    assert.equal(listed.name, "text-installed");
+    assert.equal(listed.author, undefined);
+    assert.equal(listed.description, undefined);
+
+    const { presets } = (await callController(getThemePresets, { params: { id: "text-installed" } }))._json;
+    assert.deepEqual(presets, [{ id: "one", name: "one", isDefault: false, hasScreenshot: false }]);
+
+    const widgets = (await callController(getThemeWidgets, { params: { id: "text-installed" } }))._json;
+    assert.deepEqual(widgets, [{ type: "hero" }]);
   });
 });
 
@@ -1145,7 +1252,7 @@ describe("uploadTheme update validation", () => {
     const zip = new AdmZip.default();
     const n = "upd-bad-ver";
     zip.addFile(`${n}/theme.json`, Buffer.from(JSON.stringify({ name: n, version: "1.0.0", author: "a" })));
-    zip.addFile(`${n}/screenshot.png`, Buffer.from("png"));
+    zip.addFile(`${n}/screenshot.webp`, Buffer.from("png"));
     zip.addFile(`${n}/layout.liquid`, Buffer.from("<html></html>"));
     zip.addFile(`${n}/assets/s.css`, Buffer.from(""));
     zip.addFile(`${n}/templates/h.json`, Buffer.from("{}"));
@@ -1161,7 +1268,7 @@ describe("uploadTheme update validation", () => {
     const zip = new AdmZip.default();
     const n = "upd-no-json";
     zip.addFile(`${n}/theme.json`, Buffer.from(JSON.stringify({ name: n, version: "1.0.0", author: "a" })));
-    zip.addFile(`${n}/screenshot.png`, Buffer.from("png"));
+    zip.addFile(`${n}/screenshot.webp`, Buffer.from("png"));
     zip.addFile(`${n}/layout.liquid`, Buffer.from("<html></html>"));
     zip.addFile(`${n}/assets/s.css`, Buffer.from(""));
     zip.addFile(`${n}/templates/h.json`, Buffer.from("{}"));
@@ -1221,7 +1328,7 @@ describe("uploadTheme — new theme", () => {
 
     const themeDir = getThemeDir("fresh-theme");
     assert.ok(await fs.pathExists(path.join(themeDir, "theme.json")));
-    assert.ok(await fs.pathExists(path.join(themeDir, "screenshot.png")));
+    assert.ok(await fs.pathExists(path.join(themeDir, "screenshot.webp")));
     assert.ok(await fs.pathExists(path.join(themeDir, "layout.liquid")));
     assert.ok(await fs.pathExists(path.join(themeDir, "assets")));
     assert.ok(await fs.pathExists(path.join(themeDir, "templates")));
@@ -1391,7 +1498,7 @@ describe("copyThemeToProject", () => {
 });
 
 // ============================================================================
-// getProjectThemeSettings / saveProjectThemeSettings (scope + storage adapter)
+// getProjectThemeSettings (scope + storage adapter)
 // ============================================================================
 
 describe("getProjectThemeSettings", () => {
@@ -1412,6 +1519,23 @@ describe("getProjectThemeSettings", () => {
     assert.ok(res._json.settings);
   });
 
+  it("leaves out names and labels that aren't text", async () => {
+    const themePath = getProjectThemeJsonPath("theme-test-project");
+    const original = await fs.readFile(themePath, "utf8");
+    const both = { en: "Colour", el: "Χρώμα" };
+    await fs.writeJson(themePath, {
+      name: both,
+      version: "1.0.0",
+      settings: { global: { colors: [{ id: "bg", type: "color", label: both, description: both }] } },
+    });
+    try {
+      const res = await callController(getProjectThemeSettings, { params: {} });
+      assert.deepEqual(res._json, { version: "1.0.0", settings: { global: { colors: [{ id: "bg", type: "color" }] } } });
+    } finally {
+      await fs.outputFile(themePath, original);
+    }
+  });
+
   it("returns 404 when theme.json is missing", async () => {
     // Strict: a missing theme surfaces as 404 (adapter read → null), never a
     // silent default.
@@ -1426,22 +1550,6 @@ describe("getProjectThemeSettings", () => {
     } finally {
       await fs.outputFile(themePath, original); // restore for later tests
     }
-  });
-});
-
-describe("saveProjectThemeSettings", () => {
-  it("saves theme settings to project", async () => {
-    const newSettings = { settings: { global: { colors: [{ id: "bg", value: "#000" }] } } };
-    const res = await callController(saveProjectThemeSettings, {
-      params: { projectId: "theme-test-project-uuid" },
-      body: newSettings,
-    });
-    assert.equal(res._status, 200);
-    assert.ok(res._json.message.includes("saved"));
-
-    // Verify persisted — read back through the same storage adapter the handler wrote.
-    const saved = JSON.parse((await themeStorage.read(TEST_SCOPE, "theme.json")).toString("utf8"));
-    assert.equal(saved.settings.global.colors[0].id, "bg");
   });
 });
 
@@ -1629,13 +1737,15 @@ describe("getThemePresets", () => {
         presets: [
           { id: "default", name: "Default", description: "Base style" },
           { id: "dark", name: "Dark Mode", description: "Dark theme" },
+          { id: "old", name: "Old", description: "Its screenshot is still a png" },
         ],
       }),
     );
+    await fs.outputFile(path.join(presetsDir, "old", "screenshot.png"), "fake-png");
     // Add screenshot for dark preset
     const darkDir = path.join(presetsDir, "dark");
     await fs.ensureDir(darkDir);
-    await fs.writeFile(path.join(darkDir, "screenshot.png"), "fake-png");
+    await fs.writeFile(path.join(darkDir, "screenshot.webp"), "fake-png");
   });
 
   after(async () => {
@@ -1646,10 +1756,12 @@ describe("getThemePresets", () => {
     const res = await callController(getThemePresets, { params: { id: PRESET_EP_THEME } });
     assert.equal(res._status, 200);
     assert.equal(res._json.default, "default");
-    assert.equal(res._json.presets.length, 2);
+    assert.equal(res._json.presets.length, 3);
 
     const defaultPreset = res._json.presets.find((p) => p.id === "default");
     assert.ok(defaultPreset.isDefault);
+    assert.equal(defaultPreset.hasScreenshot, false);
+    assert.ok(res._json.presets.find((p) => p.id === "old").hasScreenshot);
 
     const darkPreset = res._json.presets.find((p) => p.id === "dark");
     assert.ok(!darkPreset.isDefault);

@@ -95,7 +95,7 @@ The [Widgetizer Theme skill](../skills/widgetizer-theme/SKILL.md) provides a tas
 
 ### **[arch-design-system.md](arch-design-system.md)** - Arch Theme Design System
 
-**Purpose**: Reference for the **Arch THEME's** CSS-custom-property design system — tokens, color schemes, typography, spacing, grid/carousel, component/block patterns, header/footer, body-class style settings, and the `theme.json` → `{% theme_settings %}` → `base.css` pipeline (renamed from `theme-design-system.md` to disambiguate from the editor-UI style guide) **When to use**:
+**Purpose**: Reference for the **Arch THEME's** CSS-custom-property design system — tokens, color schemes, typography, spacing, grid/carousel, component/block patterns, header/footer, body-class style settings, and the `theme.json` → `{% theme_settings %}` → `base.css` pipeline **When to use**:
 
 - Understanding the Arch theme's design tokens and CSS variables
 - Looking up spacing, typography, or color token values
@@ -103,7 +103,7 @@ The [Widgetizer Theme skill](../skills/widgetizer-theme/SKILL.md) provides a tas
 - Using layout containers, grids, carousels, and component/block classes
 - Tracing the CSS variable pipeline from theme.json to rendered CSS
 
-**Key topics**: Design tokens (`--space-*`/`--font-size-*` tables, single source), color-scheme classes, typography (Inter heading + body defaults), spacing scale (`spacing-airy` 1.2, `--section-padding-block` × `--spacing-scale`), layout containers, grid/carousel system, card/button/form/icon components, block system, header/footer globals, `--card-shadow` token, reveal animations, responsive breakpoints, widget inventory (56 page + 2 global), snippets inventory, CSS variable pipeline
+**Key topics**: Design tokens (`--space-*`/`--font-size-*` tables, single source), color-scheme classes, typography (Inter heading + body defaults), spacing scale (`spacing-airy` 1.2, `--section-padding-block` × `--spacing-scale`), layout containers, grid/carousel system, card/button/form/icon components, block system, header/footer globals, `--card-shadow` token, reveal animations, responsive breakpoints, widget inventory (57 page + 2 global), snippets inventory, CSS variable pipeline
 
 ---
 
@@ -273,7 +273,7 @@ The [Widgetizer Theme skill](../skills/widgetizer-theme/SKILL.md) provides a tas
 - Working with usage tracking and deletion protection
 - Troubleshooting upload size limits or streaming
 
-**Key topics**: Per-project storage/resizing, upload file names that keep their words (`normalizeUploadName`), SQLite metadata incl. per-language alt/title/caption (`media_file_translations`), projectScopedRouter media routes (`'/'`, `'/:fileId'`, `'/bulk-delete'`, `'/refresh-usage'`, `'/:fileId/usage'` via `X-Project-Id`; `uploadWithLimit` middleware), `MEDIA_ACCEPT`/`NON_IMAGE_ACCEPT`, `getMediaCategory` (PDF → `uploads/files/`), audio and MP4 video byte-range (HTTP 206) streaming, usage tracking (pages/global/site settings/og_image/embedded-richtext/collection items, recursive scan), decompression-bomb guards, two-gate size enforcement, deletion protection (usage re-derived from content before a delete), Copy URL
+**Key topics**: Per-project storage/resizing, upload file names that keep their words (`normalizeUploadName`), SQLite metadata incl. per-language alt/title/caption (`media_file_translations`), projectScopedRouter media routes (`'/'`, `'/:fileId'`, `'/bulk-delete'`, `'/refresh-usage'`, `'/:fileId/usage'` via `X-Project-Id`; `uploadWithLimit` middleware), `MEDIA_ACCEPT`/`NON_IMAGE_ACCEPT`, `getMediaCategory` (PDF → `uploads/files/`), audio and MP4 video byte-range (HTTP 206) streaming, usage tracking (pages/global/site settings/og_image/embedded-richtext/collection items, recursive scan), decompression-bomb guards, upload limits (per-file limit from the limits adapter, uploads streamed to temp files and refused per file, optional `reserveStorage`, `GET /limits`), deletion protection (usage re-derived from content before a delete), Copy URL
 
 ---
 
@@ -286,7 +286,7 @@ The [Widgetizer Theme skill](../skills/widgetizer-theme/SKILL.md) provides a tas
 - Implementing export functionality and history tracking
 - Troubleshooting export issues
 
-**Key topics**: `exportProjectToDir()` core with fail-fast validation-before-write, scope-resolved endpoints (`X-Project-Id`, no `:projectId` in path), versioning/history (`sizeBytes`/`hasIssuesReport`/`developerMode`, `cleanupProjectExports`, failed-export recording), `renderingService` split (render-engine + builder-server), collection item-page export + two-pass validation, Clean URLs (one flag snapshot per export → links, canonicals, sitemap/robots; file names unchanged; viewer `<path>.html` fallback), forms manifest + `manifest.collections`, markdown alternate link, file-asset export (`assets/files/`, `/uploads/files/` rewrite, `filePath` var), `collectionDeps` adapter threading, ZIP downloads, site icons, multilingual output (language-first folders, per-language headers/footers, hreflang alternates, languages without a homepage skipped with a warning), paginated listing copies, structured data (JSON-LD graph per page type, Site URL requirement, ids on the page's own address, identity logo shipped via `global:site-identity`, `structuredData.readiness` in the export result)
+**Key topics**: `generateSite()` producing the site as a stream, `exportProjectToDir()` writing it to disk, fail-fast validation-before-write (forms included), scope-resolved endpoints (`X-Project-Id`, no `:projectId` in path), versioning/history (`sizeBytes`/`hasIssuesReport`/`developerMode`, `cleanupProjectExports`, failed-export recording), `renderingService` split (render-engine + builder-server), collection item-page export + two-pass validation, Clean URLs (one flag snapshot per export → links, canonicals, sitemap/robots; file names unchanged; viewer `<path>.html` fallback), forms manifest + `manifest.collections`, markdown alternate link, file-asset export (`assets/files/`, `/uploads/files/` rewrite, `filePath` var), `collectionDeps` adapter threading, ZIP downloads, site icons, multilingual output (language-first folders, per-language headers/footers, hreflang alternates, languages without a homepage skipped with a warning), paginated listing copies, structured data (JSON-LD graph per page type, Site URL requirement, ids on the page's own address, identity logo shipped via `global:site-identity`, `structuredData.readiness` in the export result)
 
 ---
 
@@ -340,7 +340,7 @@ The [Widgetizer Theme skill](../skills/widgetizer-theme/SKILL.md) provides a tas
 - Understanding server-side setting enforcement
 - Implementing setting validation and schema defaults
 
-**Key topics**: Schema-driven UI (`AppSettings.jsx`/`AppSettingsPanel.jsx` in `app/src/`, `useAppSettings.js` + `appSettings.schema.json` in `packages/editor-ui/src/`), active-project-scoped upload (`POST '/'`, `X-Project-Id`/`req.scope`), two-stage enforcement (multer limits-adapter cap + controller `getSetting` comparison), `useGuardedFormPage`, schema defaults (maxFileSizeMB 50, quality 85), pointers to core-media.md/core-export.md/core-packages.md
+**Key topics**: Schema-driven UI (`AppSettings.jsx`/`AppSettingsPanel.jsx` in `app/src/`, `useAppSettings.js` + `appSettings.schema.json` in `packages/editor-ui/src/`), active-project-scoped upload (`POST '/'`, `X-Project-Id`/`req.scope`), the upload size limit (`maxFileSizeMB` reaches uploads only as the local limits adapter's `MAX_UPLOAD_SIZE_BYTES`), `useGuardedFormPage`, schema defaults (maxFileSizeMB 50, quality 85), pointers to core-media.md/core-export.md/core-packages.md
 
 ---
 
@@ -384,7 +384,7 @@ The [Widgetizer Theme skill](../skills/widgetizer-theme/SKILL.md) provides a tas
 
 ### **[core-editor-ui-style-guide.md](core-editor-ui-style-guide.md)** - Editor/Admin App Style Guide
 
-**Purpose**: Standalone visual style guide for the **ADMIN/EDITOR app chrome** (pink accent + slate neutrals, typography, spacing, Tailwind/HTML snippets for buttons/inputs/tables/cards/badges/toasts/modals/sidebar/layout) — renamed from `core-design-system.md` to disambiguate from the Arch theme design system **When to use**:
+**Purpose**: Standalone visual style guide for the **ADMIN/EDITOR app chrome** (pink accent + slate neutrals, typography, spacing, Tailwind/HTML snippets for buttons/inputs/tables/cards/badges/toasts/modals/sidebar/layout) **When to use**:
 
 - Building or styling editor/admin UI chrome (not theme output)
 - Looking up the pink-accent + slate palette, typography, or spacing
@@ -430,7 +430,7 @@ The [Widgetizer Theme skill](../skills/widgetizer-theme/SKILL.md) provides a tas
 
 ### **[future-mcp.md](future-mcp.md)** - Future: Widgetizer MCP Server
 
-**Purpose**: Proposal and rationale for a local MCP (Model Context Protocol) server that lets MCP-compatible LLM clients drive Widgetizer through its existing local API and documented schema rules **When to use**:
+**Purpose**: Proposal and rationale for a local MCP (Model Context Protocol) server that lets MCP-compatible LLM clients drive Widgetizer through its existing local API and documented schema rules (an initial MCP assistant implementation lives on the unmerged `mcp` branch; not merged into `1.0.0`). **When to use**:
 
 - Evaluating the case for a Widgetizer MCP server
 - Understanding the proposed MCP-tool ↔ REST-API mapping and resource model
@@ -470,21 +470,15 @@ The [Widgetizer Theme skill](../skills/widgetizer-theme/SKILL.md) provides a tas
 
 ---
 
-### **[future-shared-widget-areas.md](future-shared-widget-areas.md)** - Future: Shared Widget Areas
+### **[future-shared-widget-areas.md](future-shared-widget-areas.md)** - Shared Widget Areas (Design Notes)
 
-**Purpose**: Brainstorming notes for theme-defined shared areas (e.g. After header, Before footer) that hold ordinary widgets per language, and what saving, links, media, languages and export must account for. Not implemented.
+**Purpose**: Design notes for theme-defined shared areas (e.g. After header, Before footer) that hold ordinary widgets per language, and what saving, links, media, languages and export must account for. First version (Arch's per-language `Before footer` area — editing, saving, preview and export) is implemented on `1.0.0` (not yet released) and documented in [domain/entities/shared-area.md](domain/entities/shared-area.md); follow-ups live in [roadmap.md](roadmap.md) and the implementation plan is in [future-shared-widget-areas-plan.md](future-shared-widget-areas-plan.md).
 
 ---
 
 ### **[future-themes.md](future-themes.md)** - Future: Themes and Arch Presets
 
 **Purpose**: Candidate sector directions (workshops/manufacturers first; architecture, education, therapy, tours) and whether each should be a new theme or an Arch preset. A recommendation, not a roadmap.
-
----
-
-### **[future_draft_collection_item_editor.md](future_draft_collection_item_editor.md)** - Future: Editable Collection Type Templates
-
-**Purpose**: Placeholder for discussing how collection-type templates could become editable in the editor. No content yet.
 
 ---
 
@@ -513,7 +507,6 @@ The [Widgetizer Theme skill](../skills/widgetizer-theme/SKILL.md) provides a tas
 
 ## 🧭 Plans & Reference Lists
 
-- **[plan-preset-media.md](plan-preset-media.md)** — Plan for the theme-root `preset-media/<id>/` folder that keeps Arch's preset images out of update deltas and runtime copies. Shipped in 0.9.9; the durable rules live in theme-preset-file-format.md.
 - **[release-microsoft-store.md](release-microsoft-store.md)** — Step-by-step guide for a future Microsoft Store (MSIX/AppX) submission at 1.0.0, including the repo changes to reapply (appx config block, a Store-build flag that disables the auto-updater).
 - **[preset-plans/bedrock.md](preset-plans/bedrock.md)** — Working plan for the Bedrock preset (strategy brief and page plan), with its [image prompts](preset-plans/bedrock-images.json) and [image usage map](preset-plans/bedrock-images-usage.md).
 - **[arch-fonts-list.csv](arch-fonts-list.csv)** / **[arch-icons-list.txt](arch-icons-list.txt)** — Reference lists of available font stacks/weights and Arch's Tabler icon names, for preset and widget authoring.
@@ -522,6 +515,9 @@ The [Widgetizer Theme skill](../skills/widgetizer-theme/SKILL.md) provides a tas
 
 ## ✅ Project Tracking
 
+- **[roadmap.md](roadmap.md)** — Proposed feature order after the 1.0.0 launch (links to GitHub issues and `future-*.md` notes).
+- **[TODO-agents.md](TODO-agents.md)** / **[TODO-humans.md](TODO-humans.md)** — Paired internal notes register (agent and plain-English views) for unconfirmed checks, deferred items, and embedding requirements not tracked on GitHub. Completed notes retire to [history/completed-tasks.md](history/completed-tasks.md).
+- **[dependency-upgrades.md](dependency-upgrades.md)** — Upgrading npm packages: where each package is declared, what `npm update --save` gets wrong (workspace references, `editor-ui` peers), versions npm skips (`min-release-age`, 0.x, Node/npm floor), known traps (Vite 8 and CommonJS-only packages, the `eslint-plugin-react` override, the theme skill catalog), and the checks to run after.
 - **[user-test-checklist.md](user-test-checklist.md)** — Standalone manual user-test checklist (no codebase knowledge assumed): IDs/actions/expected results, test pack/setup, and run waves for confirming create/edit/preview/export/backup/import/update/delete flows.
 
 ---

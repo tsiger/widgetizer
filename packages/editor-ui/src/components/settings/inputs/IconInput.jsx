@@ -39,7 +39,7 @@ function sanitizeIconBody(body) {
  */
 export default function IconInput({ value, onChange, options, allow_patterns, defaultValue }) {
   const activeProject = useProjectStore((state) => state.activeProject);
-  const { fetchIcons, getIcons, loading, error } = useIconsStore();
+  const { fetchIcons, getIcons, loading, error, generations } = useIconsStore();
   const [searchTerm, setSearchTerm] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
@@ -76,13 +76,15 @@ export default function IconInput({ value, onChange, options, allow_patterns, de
   const iconsData = getIcons(projectId);
   const isLoading = loading[projectId];
   const fetchError = error[projectId];
+  const generation = generations[projectId];
 
-  // Fetch icons on mount (uses cache if available)
+  // Fetch icons on mount (uses cache if available), and again when they are
+  // invalidated, e.g. by a theme update applied in another tab
   useEffect(() => {
     if (projectId) {
       fetchIcons(projectId);
     }
-  }, [projectId, fetchIcons]);
+  }, [projectId, fetchIcons, generation]);
 
   // Detect if icons are grouped or flat, and normalize to a consistent structure
   const { isGrouped, normalizedIcons, flatIconsMap } = useMemo(() => {

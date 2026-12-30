@@ -8,7 +8,7 @@ Use normal LiquidJS control flow, assignments, captures, loops, and `render` for
 
 | Context | Author-facing values |
 | --- | --- |
-| Layout | `header`, `main_content`, `footer` (already rendered HTML); `body_class`, `page_title`; `page`, `project`, `theme`, `site_icons`, `imagePath`, `filePath` |
+| Layout | `header`, `main_content`, `footer`, `shared_areas.<id>` (already rendered HTML); `body_class`, `page_title`; `page`, `project`, `theme`, `site_icons`, `imagePath`, `filePath` |
 | Widget | `widget.id`, `.type`, `.settings`, `.blocks`, `.blocksOrder`, `.index`; `theme`, `site_icons`, `imagePath`, `filePath`; `page` and `project` on page-aware renders |
 | Collection item template | `item` (prepared record), `collection` (definition), `page` (page-shaped item context), `project`, `theme`, media paths/icons |
 | Paginating widget | `pagination` only for the widget driving pagination; page-aware contexts also expose `page.pagination` |
@@ -76,7 +76,7 @@ Named arguments use `key: value` syntax, separated by commas. The table covers e
 
 ### Image details that affect correctness
 
-`image` looks up the basename in the project's media library. It is not a general remote-image or theme-asset loader. Requested sizes fall back to the original when unavailable. Without metadata it still constructs an upload URL; that does not prove the binary exists or will be exported.
+`image` looks up the basename in the project's media library. It is not a general remote-image or theme-asset loader. A requested size that is unavailable falls back to `large`, then to the original. Without metadata it still constructs an upload URL; that does not prove the binary exists or will be exported.
 
 Registered media supplies localized alt/title and dimensions; an explicit nonempty alt/title wins. An empty `alt` argument does not suppress a nonempty metadata alt. SVGs do not get raster dimensions/variants. `srcset: true` requires multiple usable candidates and skips the library thumbnail; `sizes` is emitted only with an actual srcset. Explicit `loading` wins over `lazy`. Choose eager loading intentionally for the first important image.
 

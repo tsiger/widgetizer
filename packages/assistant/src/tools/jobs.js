@@ -83,7 +83,7 @@ export const stopJobTool = {
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   recordsOutcome: true,
   async run(ctx) {
-    const job = await requireJobs(ctx).stop({ jobId: ctx.args.jobId, reason: "assistant" });
+    const job = await requireJobs(ctx).stop({ jobId: ctx.args.jobId, reason: "assistant", session: ctx.session });
     return { data: { job } };
   },
 };

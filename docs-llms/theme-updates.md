@@ -36,7 +36,7 @@ themes/                          # Seed directory (source, git-tracked)
   arch/
     theme.json                   # Base version (e.g., 1.0.0)
     layout.liquid
-    screenshot.png
+    screenshot.webp
     widgets/
     assets/
     locales/
@@ -158,7 +158,8 @@ These theme files can be updated in projects (the `UPDATABLE_PATHS` list in `the
 | `locales/`          | Entire folder replaced                |
 | `collection-types/` | Entire folder replaced (theme-owned)  |
 | `theme.json`        | **Merged** (see Settings Merge below) |
-| `screenshot.png`    | Replaced with new version             |
+| `screenshot.webp`    | Replaced with new version             |
+| `insights.md`        | Replaced with new version             |
 
 `collection-types/` defines the schema/layout for collections and is **theme-owned**, so it is replaced wholesale on update. The collection **item data** under `data/projects/<folder>/collections/<type>/` is user content and stays protected — it is never touched by a theme update. See [Collections](core-collections.md).
 
@@ -191,64 +192,91 @@ Existing content is left as it is: a hand-typed link that already names a page t
 
 ## Theme Settings Merge
 
-When updating `theme.json`, the system uses intelligent merging (`mergeThemeSettings` in `themeUpdateService.js`):
+Each setting in a project's `theme.json` has two slots, and the merge treats them differently:
 
-### Rules
+- **`value`** — what the owner chose in the editor. Kept through every update.
+- **`default`** — the project's starting look: the theme's default, or, for a project made from a preset, the preset's value written there at creation (see [theme-presets.md](theme-presets.md)). Rebuilt from the new theme on every update.
 
-1. **New settings** from the theme are **added** to the project
-2. **Existing user values** are **preserved** (not overwritten)
-3. **Removed settings** (deleted by theme author) are **removed** from the project
+The update builds the new `theme.json` in three steps while it is prepared (`applyThemeUpdateToDir` in `themeUpdateService.js`):
+
+1. **Read the new theme's `theme.json`.** Its schema and defaults are the starting point.
+2. **Apply the project's preset again.** The project row records the preset it was created from (`preset`). Its `preset.json` settings are read from the theme being applied (`presets/<preset>/` in the theme source, so `latest/` when one exists) and written into the matching settings' `default`, exactly as creation does it (`applyPresetSettings` in `utils/presetSettings.js`, matched by setting id across all groups). Without this step the merge would hand a preset project the plain theme defaults and the preset's look would be lost.
+3. **Merge in the owner's values** (`mergeThemeSettings`):
+   - a setting in both keeps the owner's `value`; everything else comes from the new item
+   - a setting the update **moved** to another group keeps the owner's `value` too (`carryMovedSettingValues`)
+   - a **new** setting keeps the new definition as it is, including its preset-adjusted default and any `value` the theme itself supplies
+   - a setting the theme **removed** is dropped, with its `value`
+   - `settings.imageSizes` comes whole from the new theme, or is absent when it has none: the sizes are the theme's design, not an owner's choice. Images already uploaded keep the copies they have
+
+Link defaults and values the new `theme.json` brings, the preset's included, are enriched with page references between steps 2 and 3, so an owner's carried-over value is left exactly as it was.
+
+The preset step, case by case:
+
+| Project's `preset` | Result |
+|---|---|
+| none, or a preset with no folder (such as `blank`) | no preset settings; the theme's defaults |
+| a preset folder with no `preset.json` | no preset settings; the theme's defaults, and the update goes ahead |
+| a preset the new theme ships | that preset's settings **as the new version has them** — a preset changed in the update reaches the project, except where the owner set a `value` |
+| a preset the new theme no longer ships — deleted from the effective theme source (`latest/`, or the root when there is none), not merely left out of a delta | no preset settings; the project takes the theme's defaults and loses that look, though the owner's values stay (known limit) |
+| a name that is not a single safe folder name (only possible through an imported backup) | not read; the theme's defaults |
+| a preset whose `preset.json` cannot be read | the update is refused while it is prepared, and the project is unchanged |
+
+`applyThemeUpdateToDir` takes the preset as its `preset` argument. The packaged update passes the project's; an embedding app that calls it directly must pass it too, or preset projects lose their look.
 
 ### Example
 
-**Theme's new `theme.json`:**
+A project made from a preset that sets `accent` to `#ff6600`. The owner later changed `text` in the editor.
+
+**The project's `theme.json` before the update:**
 
 ```json
 {
   "settings": {
     "global": {
       "colors": [
-        { "id": "primary", "default": "#0000ff" },
-        { "id": "secondary", "default": "#ff0000" },
-        { "id": "accent", "default": "#00ff00" } // NEW setting
+        { "id": "accent", "default": "#ff6600" },
+        { "id": "text", "default": "#111111", "value": "#222222" },
+        { "id": "old_color", "default": "#999999" }
       ]
     }
   }
 }
 ```
 
-**User's current `theme.json`:**
+**The new theme's `theme.json`** (`old_color` removed, `link` added, `accent`'s default changed):
 
 ```json
 {
   "settings": {
     "global": {
       "colors": [
-        { "id": "primary", "default": "#123456" }, // User changed this
-        { "id": "secondary", "default": "#ff0000" },
-        { "id": "old_color", "default": "#999999" } // Removed by theme author
+        { "id": "accent", "default": "#00ff00" },
+        { "id": "text", "default": "#111111" },
+        { "id": "link", "default": "#0000ff" }
       ]
     }
   }
 }
 ```
 
-**Result after merge:**
+**After the update** (the new version of the preset still sets `accent` to `#ff6600`):
 
 ```json
 {
   "settings": {
     "global": {
       "colors": [
-        { "id": "primary", "default": "#123456" }, // User value preserved
-        { "id": "secondary", "default": "#ff0000" },
-        { "id": "accent", "default": "#00ff00" } // New setting added
-        // old_color removed (not in new theme)
+        { "id": "accent", "default": "#ff6600" }, // the preset's, applied again
+        { "id": "text", "default": "#111111", "value": "#222222" }, // the owner's value kept
+        { "id": "link", "default": "#0000ff" } // new setting, theme default
+        // old_color dropped: the new theme removed it
       ]
     }
   }
 }
 ```
+
+A project with no preset gets `accent` `#00ff00`, the new theme default.
 
 ## User Workflow
 
@@ -262,7 +290,7 @@ When updating `theme.json`, the system uses intelligent merging (`mergeThemeSett
 6. System syncs seed updates into `data/themes/{name}/updates/` and builds `latest/` there
 7. Zip and distribute the entire theme folder (including `updates/`)
 
-> For bundled themes maintained in git (e.g. Arch), steps 1–3 can be generated automatically with `npm run theme:update-delta -- themes/{name} --from <old-version> --version <new-version>` (add `--dry-run` to preview). It git-diffs between release tags and writes the `updates/<version>/` folder — copied files for additions/edits plus `deleted/` markers for removals. See `scripts/theme-update-delta.js`.
+> For bundled themes maintained in git (e.g. Arch), steps 1–3 can be generated automatically with `npm run theme:update-delta -- themes/{name} --from <old-version> --version <new-version>` (add `--dry-run` to preview). It runs the theme checker (`validateTheme`, as `npm run validate:theme`) first and stops on any error (warnings are printed; with `--force`, the `updates/<version>/` folder being replaced is left out of the check), then git-diffs between release tags and writes the `updates/<version>/` folder — copied files for additions/edits plus `deleted/` markers for removals. See `scripts/theme-update-delta.js`.
 
 ### Distributing Theme Updates
 
@@ -338,15 +366,24 @@ After the theme is updated:
 1. Projects page shows update indicator (arrow icon) next to affected projects
 2. User edits the project
 3. User clicks "Apply Theme Update" (or similar action)
-4. System copies updated files, merges settings
+4. System copies updated files, applies the project's preset settings again, and merges the owner's settings (see [Theme Settings Merge](#theme-settings-merge))
 5. Project's `themeVersion` is updated — only after the files are in place, so a failed update stays available to retry. This write is outside the file rollback: if it fails, the new files stay with the old recorded version, and the next update re-applies them
-6. Frontend invalidates the cached projects list so refreshed project reads immediately show the new version and cleared update badge
+6. Frontend invalidates the cached projects list so refreshed project reads immediately show the new version and cleared update badge, and drops what the editor keeps from the project's theme (see [What an update clears](#what-an-update-clears))
 
 ### Applying is staged and rolled back
 
 `applyThemeUpdateToDir` first undoes an interrupted run, if one left its plan behind (see below). It then prepares the whole update in `.theme-update-stage/` inside the project folder before touching anything; a failure there changes nothing. The staged copy is then checked: an update whose staged `collection-types` has a `hasItemPages` collection prefixed with one of the project's languages (the optional `languages` argument; the packaged update passes the project's additional codes) is refused with `statusCode` 409 and its stage removed, since that collection's main-language items would publish into the language's folder. Checking the staged copy checks exactly what would be applied. The schemas are read the way the project loads them (`loadableCollectionSchemas`), so an invalid one, or one sharing its prefix, is no clash. A refused update has repaired an interrupted run but applied nothing. Otherwise it writes a plan (what it will add, which paths it will create where the project had none) into `.theme-update-backup/`, moves each displaced path into that backup, and swaps the staged paths, the merged `theme.json` and the new menus/pages in. A failure during the swap attempts to remove what was placed and put back what was displaced; if that undo fails, the backup and plan stay on disk and the update fails without claiming the project was left as it was. A run killed partway, or a failed undo, leaves the plan behind, and the next update of that project tries to undo it first (`recoverInterruptedUpdate`), stopping and keeping the plan if that undo fails again; a backup without a plan belonged to a run that had already finished and is discarded. Both folders start with a dot, which keeps them out of backup exports.
 
 One update runs at a time per project, inside the project's content-write section, so a theme-settings save that arrives during an update waits for it and then applies on top.
+
+### What an update clears
+
+An update changes files that the renderer and the editor keep in memory, so both drop their copies; otherwise the old theme keeps showing until a restart or reload.
+
+- **Renderer.** Whatever the outcome (applied, refused, rolled back, or an interrupted run recovered), `applyThemeUpdateToDir` calls `forgetProjectRenderCaches(projectDir)` from `@widgetizer/render-engine`. It drops the project's Liquid engine, which in production keeps every snippet it has parsed for as long as the process runs (widget templates and the layout are read from disk on every render; LiquidJS's cache holds up to 1,024 templates, far more than a theme's snippets, and past that drops the least recently used, which are then read again), and its cached `icons.json`, which a publish never checks for changes. An icon read that was running at that moment uses what it read for its own render but does not cache it. The caches are per process: `projectDir` must be the same string passed as `deps.projectDir` when rendering, and a process that did not apply the update keeps its copies.
+- **Editor.** After a successful apply, `projectManager.applyThemeUpdate` calls `forgetThemeDerivedData(projectId)`. It drops the theme's labels (`invalidateThemeLocale`), its collection types (`invalidateCollectionSchemas`; mounted screens such as the sidebar read them again), the link targets (`invalidateLinkTargetsCache`; the update can add pages), its icons (`iconsStore.invalidate`) and the media list, whose usage the update recounts. Link pickers and icon fields on screen read again too, keeping what they show until the answer arrives. A read that was running when they were dropped cannot put its older answer back into the cache. Theme settings are dropped by the shell that applied the update (`ProjectsEdit`), since only it knows whether the updated project is the one open.
+- **Other tabs.** `forgetThemeDerivedData` also announces the update to the browser's other tabs (`lib/themeUpdateChannel.js`), where `useThemeUpdateSync`, mounted by the shell, drops the same data. The screens that keep a copy of their own then read it again in the background (`useOnThemeUpdate`): the Pages, Menus, items and projects lists, Project details' version and update offer, the page, menu and parent-page pickers, item forms and the media library. What is on screen stays until the answer arrives, and if the read fails.
+- **Open editor, Site settings and previews.** `refreshAfterThemeUpdate` reads the updated theme settings, widget types, shared areas, header and footer, and applies them in one step, after any running save. Unsaved edits go on top and stay unsaved, undo history is kept on the new theme, and the preview renders again. An unsaved edit to a setting or shared area the theme no longer has can't be kept; a message says so. What could not be read is tried again when the tab regains focus, here and on the screens that read their own lists, which keep what they show until then. Another browser shows the update after a reload.
 
 ## Version Validation
 
@@ -403,6 +440,7 @@ Projects track theme update information:
 
 - `packages/builder-server/src/controllers/themeController.js` — Theme CRUD, `latest/` snapshot building (`buildLatestSnapshot`), source resolution, and the 5s source cache
 - `packages/builder-server/src/services/themeUpdateService.js` — Project update logic, `UPDATABLE_PATHS`, and `mergeThemeSettings`
+- `packages/builder-server/src/utils/presetSettings.js` — `readPresetSettings` / `applyPresetSettings`, shared by project creation and theme updates
 - `packages/builder-server/src/utils/semver.js` — Version parsing and comparison
 - `packages/builder-server/src/utils/updateStatus.js` — Shared update-status shaping on top of semver comparison
 - `packages/builder-server/src/routes/themes.js`, `packages/builder-server/src/routes/projects.js` — REST routes listed above

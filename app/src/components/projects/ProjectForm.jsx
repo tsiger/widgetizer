@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { ExternalLink, Check } from "lucide-react";
 import { apiFetch } from "@widgetizer/editor-ui/lib/apiFetch";
 import LoadingSpinner from "@widgetizer/editor-ui/components/ui/LoadingSpinner.jsx";
@@ -41,6 +41,9 @@ function toFormValues(initialData) {
   };
 }
 
+// presetsFor before the first render has set the presets state up for a theme.
+const PRESETS_NOT_SET = Symbol("presets not set");
+
 export default function ProjectForm({
   initialData = { name: "", description: "", siteTitle: "", theme: "", siteUrl: "", cleanUrls: false },
   onSubmit,
@@ -77,17 +80,18 @@ export default function ProjectForm({
     handleSubmit: rhfHandleSubmit,
     formState: { errors, isDirty },
     reset,
-    watch,
     setValue,
+    control,
   } = useForm({
     defaultValues: toFormValues(initialData),
   });
 
-  // Watch name for auto-folder-name generation
-  const name = watch("name");
-
-  // Watch theme selection for preset fetching
-  const selectedTheme = watch("theme");
+  // name: auto folder name; theme: preset fetching; the rest feed the identity
+  // fields and the default-language guard.
+  const [name, selectedTheme, identityValues, siteUrl, siteTitle, logoFile, defaultLanguage] = useWatch({
+    control,
+    name: ["name", "theme", "siteIdentity", "siteUrl", "siteTitle", "logoFile", "defaultLanguage"],
+  });
 
   // Notify parent of dirty state changes
   useEffect(() => {
@@ -123,8 +127,11 @@ export default function ProjectForm({
     return () => observer.disconnect();
   }, [presets, themes, presetsLoading, activeTab]);
 
-  // Track previous initialData to prevent infinite loops
-  const prevInitialDataRef = useRef(JSON.stringify(initialData));
+  // Track previous initialData to prevent infinite loops. The theme version is only
+  // shown, never edited: a theme update applied in another tab changes it, and must
+  // not reset what is being typed.
+  const initialDataKey = JSON.stringify({ ...initialData, themeVersion: undefined });
+  const prevInitialDataRef = useRef(initialDataKey);
 
   // Auto-generate folderName from name for new projects
   useEffect(() => {
@@ -135,30 +142,64 @@ export default function ProjectForm({
 
   // Reset form when initialData actually changes
   useEffect(() => {
-    const currentInitialDataStr = JSON.stringify(initialData);
-    if (prevInitialDataRef.current !== currentInitialDataStr) {
+    if (prevInitialDataRef.current !== initialDataKey) {
       reset(toFormValues(initialData));
-      prevInitialDataRef.current = currentInitialDataStr;
+      prevInitialDataRef.current = initialDataKey;
     }
   });
 
   // Load themes and auto-select default
   useEffect(() => {
-    loadThemes();
+    (async () => {
+      try {
+        const response = await apiFetch("/api/themes");
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+        }
+        const data = await response.json();
+        setThemes(data);
+
+        // Auto-select Default theme for new projects
+        if (isNew && !initialData.theme) {
+          const defaultTheme = data.find((theme) => theme.id === "default" || theme.name.toLowerCase() === "default");
+          if (defaultTheme) {
+            setValue("theme", defaultTheme.id);
+          }
+        }
+      } catch {
+        showToast(t("forms.project.loadThemesError"), "error");
+      } finally {
+        setLoading(false);
+      }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A new project's presets follow the chosen theme; an edit form, or no theme
+  // yet, has none. The presets state is reset while rendering (an effect that
+  // sets state straight away is what react-hooks/set-state-in-effect refuses),
+  // so it is right from the render the theme changes in; the form's own value,
+  // which lives outside React state, is set by the effect below.
+  const presetsKey = isNew && selectedTheme ? selectedTheme : null;
+  const [presetsFor, setPresetsFor] = useState(PRESETS_NOT_SET);
+  if (presetsFor !== presetsKey) {
+    setPresetsFor(presetsKey);
+    if (presetsKey) {
+      setPresetsLoading(true);
+    } else {
+      setPresets({ default: null, presets: [] });
+      setSelectedPreset(null);
+    }
+  }
 
   // Fetch presets when theme selection changes
   useEffect(() => {
     if (!isNew || !selectedTheme) {
-      setPresets({ default: null, presets: [] });
-      setSelectedPreset(null);
       setValue("preset", "");
       return;
     }
 
-    const fetchPresets = async () => {
-      setPresetsLoading(true);
+    (async () => {
       try {
         const data = await getThemePresets(selectedTheme);
         setPresets(data);
@@ -178,35 +219,9 @@ export default function ProjectForm({
       } finally {
         setPresetsLoading(false);
       }
-    };
-
-    fetchPresets();
+    })();
   }, [selectedTheme, isNew, setValue]);
 
-  const loadThemes = async () => {
-    try {
-      const response = await apiFetch("/api/themes");
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      const data = await response.json();
-      setThemes(data);
-
-      // Auto-select Default theme for new projects
-      if (isNew && !initialData.theme) {
-        const defaultTheme = data.find((theme) => theme.id === "default" || theme.name.toLowerCase() === "default");
-        if (defaultTheme) {
-          setValue("theme", defaultTheme.id);
-        }
-      }
-    } catch {
-      showToast(t("forms.project.loadThemesError"), "error");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const identityValues = watch("siteIdentity");
   const showBusinessTab =
     identityKind({ category: identityValues?.category }) === "localBusiness" ||
     identityErrors.some(isBusinessIdentityError);
@@ -431,14 +446,14 @@ export default function ProjectForm({
 
   const identityProps = {
     register,
-    watch,
+    identity: identityValues,
     setValue,
     identityErrors,
     project: initialData,
-    siteUrl: watch("siteUrl"),
-    siteTitle: watch("siteTitle"),
+    siteUrl,
+    siteTitle,
     onGoTo: goToReadinessItem,
-    logoFile: watch("logoFile"),
+    logoFile,
     onLogoFileChange: (file) => setValue("logoFile", file, { shouldDirty: true }),
   };
 
@@ -565,7 +580,8 @@ export default function ProjectForm({
                           <img
                             src={getPresetScreenshotUrl(selectedTheme, preset.id, preset.hasScreenshot)}
                             alt={preset.name}
-                            className="w-full aspect-square object-cover"
+                            className="w-full aspect-[4/5] object-cover object-top"
+                            loading="lazy"
                           />
                           {selectedPreset === preset.id ? (
                             <div className="absolute top-2 right-2 w-6 h-6 bg-pink-500 rounded-full flex items-center justify-center shadow">
@@ -644,7 +660,7 @@ export default function ProjectForm({
                   // Adding a language locks the default on the SERVER, which still
                   // holds the saved one: acting now would lock a value the form is
                   // not showing and make the next Save fail.
-                  blocked={watch("defaultLanguage") !== savedDefaultLanguage}
+                  blocked={defaultLanguage !== savedDefaultLanguage}
                   onBusyChange={setLanguageBusy}
                 />
               )}

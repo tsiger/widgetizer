@@ -155,18 +155,24 @@ describe("undo after a save the server corrected", () => {
     expect(liveTheme().colors[0].value).toBe("#0000ff");
   });
 
-  // Snapshots of an older theme structure must not come back through undo.
-  it("clears history when the saved theme has a different version", async () => {
+  // The user's older values come back through undo, on the theme's new structure.
+  it("moves history onto the new structure when the saved theme has a different version", async () => {
     useThemeStore.setState({ settings: themeWith({ version: "1.0.0" }), originalSettings: themeWith({ version: "1.0.0" }) });
     usePageStore.setState({ themeSettingsSnapshot: themeWith({ version: "1.0.0" }) });
     temporal().clear();
     editTheme("layout", "max_width", 1400);
     const saved = themeWith({ width: 1400, version: "1.1.0" });
+    saved.settings.global.layout.push({ id: "gap", type: "range", value: 8 });
     saveThemeSettingChanges.mockResolvedValue({ theme: saved, warnings: [] });
 
     await useAutoSave.getState().save(false);
 
-    expect(temporal().pastStates).toHaveLength(0);
     expect(usePageStore.getState().themeSettingsSnapshot).toEqual(saved);
+    undo();
+    expect(liveTheme().layout).toEqual([
+      { id: "max_width", type: "range", value: 1200 },
+      { id: "gap", type: "range", value: 8 },
+    ]);
+    expect(useThemeStore.getState().settings.version).toBe("1.1.0");
   });
 });

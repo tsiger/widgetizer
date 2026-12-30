@@ -4,23 +4,26 @@
  */
 
 import fs from "fs-extra";
-import path from "path";
-import { randomUUID } from "crypto";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { getProjectDir } from "../config.js";
 import { getProjectFolderName } from "../utils/projectHelpers.js";
 import * as projectRepo from "../db/repositories/projectRepository.js";
 import { getThemeSourceDir, readThemeSourceMetadata } from "../controllers/themeController.js";
 import { createKeyedSerializer } from "../utils/serializeByKey.js";
-import { isWithinDirectory } from "../utils/pathSecurity.js";
+import { isSafePathSegment, isWithinDirectory } from "../utils/pathSecurity.js";
+import { applyPresetSettings, readPresetSettings } from "../utils/presetSettings.js";
 import { refreshMediaUsageAfterStructuralChange } from "./mediaUsageService.js";
 import { noteSiteChange } from "./writeGate.js";
 import { withContentWriteLock } from "./contentCoordination.js";
 import { getUpdateStatus } from "../utils/updateStatus.js";
 import { processTemplatesRecursive } from "../utils/templateHelpers.js";
 import { enrichThemeUpdateAdditions } from "../utils/linkEnrichment.js";
+import { AREA_TEMPLATES_DIR, areaFromTemplate } from "@widgetizer/core/sharedAreas";
 import { findThemeSetting } from "@widgetizer/core/themeSettingChanges";
 import { projectLanguages } from "../utils/contentLanguage.js";
 import { loadableCollectionSchemas } from "./collectionService.js";
+import { forgetProjectRenderCaches } from "@widgetizer/render-engine";
 
 /**
  * Updatable paths - these are copied from theme to project during updates.
@@ -32,7 +35,9 @@ const UPDATABLE_PATHS = [
   "widgets",
   "snippets",
   "locales",
-  "screenshot.png",
+  "screenshot.webp",
+  // The theme's own guide to composing pages, read from the site's copy.
+  "insights.md",
   // collection-types are theme-owned: replaced wholesale
   // from the theme source on update. collections/ (user item data) is protected
   // and never appears here.
@@ -79,6 +84,8 @@ export async function checkForUpdates(projectId) {
  * Uses the new schema as source of truth for structure while preserving
  * user values for settings that exist in both versions.
  * Settings removed by theme author are dropped; new settings use defaults.
+ * Image sizes are the theme's design, not the owner's choice: the new theme's
+ * replace the old ones, to match the CSS the update brings.
  * @param {object} userThemeJson - User's current theme.json with customized values
  * @param {object} newThemeJson - New theme.json from the theme update
  * @returns {object} Merged theme.json with new structure and preserved user values
@@ -89,7 +96,9 @@ export function mergeThemeSettings(userThemeJson, newThemeJson) {
 
   // Merge settings values
   if (userThemeJson.settings && newThemeJson.settings) {
-    merged.settings = mergeSettingsObject(userThemeJson.settings, newThemeJson.settings);
+    const { imageSizes, ...newSettings } = newThemeJson.settings;
+    merged.settings = mergeSettingsObject(userThemeJson.settings, newSettings);
+    if (imageSizes !== undefined) merged.settings.imageSizes = imageSizes;
     carryMovedSettingValues(merged, userThemeJson);
   }
 
@@ -204,6 +213,17 @@ const BACKUP_DIR = ".theme-update-backup";
 // from one killed just after finishing.
 const PLAN_FILE = ".in-progress";
 
+/**
+ * Whether the project holds an update that was interrupted partway through:
+ * the next applyThemeUpdateToDir run first undoes it, which changes files. An
+ * embedding app checks this to report that before a run.
+ * @param {string} projectDir  the project's working directory
+ * @returns {Promise<boolean>}
+ */
+export function hasInterruptedThemeUpdate(projectDir) {
+  return fs.pathExists(path.join(projectDir, BACKUP_DIR, PLAN_FILE));
+}
+
 /** Move a path, creating the destination's parent first. */
 async function movePath(from, to) {
   await fs.ensureDir(path.dirname(to));
@@ -285,7 +305,7 @@ async function recoverInterruptedUpdate(projectDir) {
     // No claim about what the project now holds: this branch is exactly the one
     // where that is not known. And nothing for the reader to go and inspect —
     // the details are in the log, and the person seeing this is not reading it.
-    throw new Error("The theme update could not be completed. Please try again.");
+    throw new Error("The theme update could not be completed. Please try again.", { cause: error });
   }
 
   const restored = await undoSwap({ projectDir, backupDir, plan });
@@ -342,6 +362,22 @@ async function findLanguageFolderCollection(themeDir, languages) {
 }
 
 /**
+ * The preset's settings, read from the theme being applied as project creation
+ * reads them. A preset that theme does not ship gives none, as it would to a
+ * new project. The name comes from the project's row, which a backup import can
+ * carry, so one that is not a plain folder name is not read at all.
+ * @param {string} themeSourceDir - The theme source the update applies
+ * @param {string|null} preset - The preset the project was created from
+ * @returns {Promise<object|null>} Setting values keyed by setting id
+ */
+async function readUpdatePresetSettings(themeSourceDir, preset) {
+  if (!preset || !isSafePathSegment(preset)) return null;
+  const presetDir = path.join(themeSourceDir, "presets", preset);
+  if (!(await fs.pathExists(presetDir))) return null;
+  return readPresetSettings(presetDir, preset);
+}
+
+/**
  * Apply a theme update to a project directory — the file-level core of an update.
  *
  * All of it, or none of it. The update is built off to the side first, and only
@@ -363,10 +399,23 @@ async function findLanguageFolderCollection(themeDir, languages) {
  * @param {string} params.projectDir - The project's content directory
  * @param {string[]} [params.languages] - The project's additional language codes; an update whose
  *   collections would publish into one of their folders is refused before the swap
+ * @param {string|null} [params.preset] - The preset the project was created from. Its settings
+ *   are applied again from the theme source; without it a preset project loses the preset's look
  * @returns {Promise<{newVersion: string|null}>} The version from the theme source's theme.json, or null if unreadable
  * @throws {Error} When the update could not be applied; the project is unchanged
  */
-export async function applyThemeUpdateToDir({ themeSourceDir, projectDir, languages = [] }) {
+export async function applyThemeUpdateToDir(params) {
+  try {
+    return await swapInThemeUpdate(params);
+  } finally {
+    // Whatever the outcome, the theme files may have changed while a render
+    // read them: the swap, a rollback and the recovery of an earlier run all
+    // move them. Rendering must not keep what it parsed in the meantime.
+    forgetProjectRenderCaches(params.projectDir);
+  }
+}
+
+async function swapInThemeUpdate({ themeSourceDir, projectDir, languages = [], preset = null }) {
   const stageDir = path.join(projectDir, STAGE_DIR);
   const backupDir = path.join(projectDir, BACKUP_DIR);
 
@@ -376,8 +425,8 @@ export async function applyThemeUpdateToDir({ themeSourceDir, projectDir, langua
   // failure here has touched nothing the project uses. ----
   const staged = [];
   const additions = [];
-  let mergedThemeJson = null;
-  let clash = null;
+  let mergedThemeJson;
+  let clash;
   const newThemeJsonPath = path.join(themeSourceDir, "theme.json");
 
   try {
@@ -414,7 +463,20 @@ export async function applyThemeUpdateToDir({ themeSourceDir, projectDir, langua
     await processTemplatesRecursive(
       path.join(themeSourceDir, "templates"),
       path.join(projectDir, "pages"),
-      async (template, slug, targetPath) => {
+      async (template, slug, targetPath, { relativeDir }) => {
+        if (relativeDir === AREA_TEMPLATES_DIR) {
+          // A shared area gets the theme's starting content in each language the
+          // site has (as a new language does) where that language has none yet.
+          // An area a language already has, emptied or not, is the owner's.
+          const area = areaFromTemplate(template);
+          const name = path.basename(targetPath);
+          for (const language of ["", ...languages]) {
+            const rel = path.join("pages", language, "global", "areas", name);
+            if (await fs.pathExists(path.join(projectDir, rel))) continue;
+            additions.push({ rel, content: structuredClone(area) });
+          }
+          return;
+        }
         if (await fs.pathExists(targetPath)) return; // the author's page
         const now = new Date().toISOString();
         // A page gets its uuid here, as in a new project, so links to it can be
@@ -437,6 +499,7 @@ export async function applyThemeUpdateToDir({ themeSourceDir, projectDir, langua
     // Enriched before the merge, so only values the theme supplies are touched:
     // an owner's value carried over by the merge keeps whatever it holds.
     const newThemeJson = await fs.readJson(newThemeJsonPath);
+    applyPresetSettings(newThemeJson, await readUpdatePresetSettings(themeSourceDir, preset));
     await enrichThemeUpdateAdditions({ pagesDir: path.join(projectDir, "pages"), additions, themeJson: newThemeJson });
 
     mergedThemeJson = mergeThemeSettings(await fs.readJson(path.join(projectDir, "theme.json")), newThemeJson);
@@ -449,7 +512,7 @@ export async function applyThemeUpdateToDir({ themeSourceDir, projectDir, langua
   } catch (error) {
     await fs.remove(stageDir).catch(() => {});
     console.error(`[applyThemeUpdate] Could not prepare the update: ${error.message}`);
-    throw new Error("The update could not be prepared, so nothing in the project was changed.");
+    throw new Error("The update could not be prepared, so nothing in the project was changed.", { cause: error });
   }
 
   if (clash) {
@@ -471,7 +534,7 @@ export async function applyThemeUpdateToDir({ themeSourceDir, projectDir, langua
     if (!(await fs.pathExists(path.join(projectDir, itemPath)))) plan.placedWhereAbsent.push(itemPath);
   }
 
-  let swapped = false;
+  let swapped;
   try {
     await fs.ensureDir(backupDir);
     // Written aside and renamed into place: a plan truncated by a crash would
@@ -506,10 +569,10 @@ export async function applyThemeUpdateToDir({ themeSourceDir, projectDir, langua
     if (!restored) {
       // The backup and its plan stay on disk: they are the only copy of what is
       // now missing, and the next attempt starts by trying the undo again.
-      throw new Error("The theme update could not be completed. Please try again.");
+      throw new Error("The theme update could not be completed. Please try again.", { cause: error });
     }
     await fs.remove(backupDir).catch(() => {});
-    throw new Error("The update could not be applied, so the project was left as it was.");
+    throw new Error("The update could not be applied, so the project was left as it was.", { cause: error });
   }
 
   if (swapped) {
@@ -600,7 +663,12 @@ async function applyThemeUpdateExclusively(projectId) {
   // mean holding the backup across a database write, which is more machinery
   // than the outcome warrants.
   await noteSiteChange(projectId, "theme");
-  await applyThemeUpdateToDir({ themeSourceDir, projectDir, languages: projectLanguages(project).languages });
+  await applyThemeUpdateToDir({
+    themeSourceDir,
+    projectDir,
+    languages: projectLanguages(project).languages,
+    preset: project.preset,
+  });
 
   // 4. Update project metadata
   projectRepo.updateProject(projectId, {

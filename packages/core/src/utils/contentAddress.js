@@ -18,6 +18,17 @@ export function isHomeSlug(slug) {
 }
 
 /**
+ * The page at this address is its language's not-found page: exported as
+ * `404.html` (`el/404.html`), the name static hosts serve for a missing
+ * address. Pages only; a collection item slugged `404` is an ordinary item.
+ */
+export const NOT_FOUND_SLUG = "404";
+
+export function isNotFoundSlug(slug) {
+  return slug === NOT_FOUND_SLUG;
+}
+
+/**
  * The translation group a page or item belongs to: the id it joined, else its
  * own uuid. Content that has never been translated is not rewritten to record a
  * group, so the fallback is what makes it findable as a member of its own.
@@ -71,6 +82,15 @@ export function globalKey(type, lang) {
   return `${globalsDir(lang)}/${type}.json`;
 }
 
+/** A shared area's content lives beside the header and footer: one file per area, per language. */
+export function areasDir(lang) {
+  return `${globalsDir(lang)}/areas`;
+}
+
+export function areaKey(id, lang) {
+  return `${areasDir(lang)}/${id}.json`;
+}
+
 export function menusDir(lang) {
   return join("menus", languageFolder(lang));
 }
@@ -88,6 +108,7 @@ export function itemKey(type, slug, lang) {
 }
 
 const KEY_SHAPES = [
+  ["area", /^pages\/(?:(?<lang>[^/]+)\/)?global\/areas\/(?<id>[^/]+)\.json$/],
   ["global", /^pages\/(?:(?<lang>[^/]+)\/)?global\/(?<type>[^/]+)\.json$/],
   ["page", /^pages\/(?:(?<lang>[^/]+)\/)?(?<slug>[^/]+)\.json$/],
   ["menu", /^menus\/(?:(?<lang>[^/]+)\/)?(?<id>[^/]+)\.json$/],
@@ -164,6 +185,7 @@ export const usageId = {
   page: (uuid) => `page:${uuid}`,
   item: (uuid) => `collection:${uuid}`,
   global: (type, lang) => `global:${languageFolder(lang) || "root"}:${type}`,
+  area: (id, lang) => `area:${languageFolder(lang) || "root"}:${id}`,
 };
 
 // Always namespaced and always a resolved language: `/preview/el/contact` could be a language or a collection prefix.

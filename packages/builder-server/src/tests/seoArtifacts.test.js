@@ -29,6 +29,12 @@ describe("buildSitemap", () => {
     assert.ok(xml.includes("about.html"), "includes about page");
   });
 
+  it("keeps a long address on one line", async () => {
+    const slug = "whole-home-renovation-with-a-long-descriptive-name-for-search-engines";
+    const xml = await buildSitemap([{ id: slug, slug, updated: "2026-01-01T00:00:00.000Z" }], SITE_URL);
+    assert.ok(xml.includes(`\n    <loc>${SITE_URL}/${slug}.html</loc>\n`), xml);
+  });
+
   it("excludes noindex pages", async () => {
     const xml = await buildSitemap(PAGES, SITE_URL);
     assert.ok(!xml.includes("hidden.html"), "noindex page excluded");

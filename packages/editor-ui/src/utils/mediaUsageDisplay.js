@@ -110,6 +110,32 @@ export function resolveUsageTitle(usageEntry, usageTitleMap = {}) {
     return language ? `${name} (Global, ${nativeLanguageName(language)})` : `${name} (Global)`;
   }
 
+  if (usageEntry.startsWith("area:")) {
+    // `area:root:before_footer` or `area:el:before_footer`, named from the area's id.
+    const [folder, id = ""] = usageEntry.slice("area:".length).split(":");
+    const words = id.replace(/_/g, " ");
+    const name = words.charAt(0).toUpperCase() + words.slice(1);
+    return folder && folder !== "root"
+      ? `${name} (Shared area, ${nativeLanguageName(folder)})`
+      : `${name} (Shared area)`;
+  }
+
   // Unresolved page / collection / unknown source — fall back to the raw string.
   return usageEntry;
+}
+
+/**
+ * The notice for a save whose image-usage records could not be updated, worded
+ * by what carried the warning (`saveStore`'s `mediaUsageStale`): the page (its
+ * header, footer and areas included), the site settings, or both.
+ *
+ * @param {{ page?: boolean, theme?: boolean }} stale
+ * @param {(key: string) => string} t
+ * @returns {string}
+ */
+export function mediaUsageStaleMessage(stale, t) {
+  const messages = [];
+  if (stale.page || !stale.theme) messages.push(t("pageEditor.mediaUsage.stale"));
+  if (stale.theme) messages.push(t("themeSettings.toasts.mediaUsageStale"));
+  return messages.join(" ");
 }

@@ -348,7 +348,14 @@ export function createJobManager({
     return current;
   }
 
-  async function stop({ jobId = null, reason, switchTo = null } = {}) {
+  /** `session` is given when an assistant asks: it may stop only the job it started. */
+  async function stop({ jobId = null, reason, switchTo = null, session = null } = {}) {
+    if (session) {
+      const running = store.open();
+      if (running?.id === jobId && running.sessionId !== session.id) {
+        throw toolError("JOB_NOT_YOURS", "This job was started by another assistant connection.");
+      }
+    }
     if (siteHandoff && !jobId) {
       siteHandoff.cancelled = true;
       siteHandoff.cohort?.cancel();
@@ -449,7 +456,7 @@ export function createJobManager({
         reasons.push(`change ${entry.label}, more than ${MAX_TARGETS} pages or parts of the site in one job`);
       }
       const original = seen.original ?? [];
-      const kept = new Set(entry.after ?? []);
+      const kept = new Set((typeof entry.after === "function" ? entry.after(original) : entry.after) ?? []);
       const removed = entry.after ? [...new Set([...seen.removed, ...original.filter((id) => !kept.has(id))])] : seen.removed;
       const approved = new Set(seen.approvedRemoved ?? []);
       if (original.length && removed.length > original.length / 2 && removed.some((id) => !approved.has(id))) {
@@ -527,6 +534,18 @@ export function createJobManager({
     return { result, receipt: store.get(jobId).receipt?.targets ?? {} };
   }
 
+  // A window may be showing the very page or item the job deleted, so with nowhere better to go it moves to that list.
+  function listAfterRemoval(targets) {
+    for (const [key, target] of Object.entries(targets ?? {})) {
+      if (!target.removed?.length) continue;
+      if (key.startsWith("language:")) return { path: "/pages" };
+      const language = `?language=${encodeURIComponent(key.split(":").at(-1))}`;
+      if (key.startsWith("page:") && target.removed.includes("page")) return { path: `/pages${language}` };
+      if (key.startsWith("items:")) return { path: `/collections/${key.split(":")[1]}${language}` };
+    }
+    return null;
+  }
+
   // Widgetizer's own account of a finished job, from what was actually saved: what changed, where to look,
   // and next steps it can verify (demo photos still in the sections the job changed).
   async function completionOf(job) {
@@ -588,7 +607,9 @@ export function createJobManager({
     return {
       changes,
       nextSteps,
-      navigate: first ? { page: first.link.page, language: first.link.language, ...(section ? { section } : {}) } : null,
+      navigate: first
+        ? { page: first.link.page, language: first.link.language, ...(section ? { section } : {}) }
+        : listAfterRemoval(job.receipt?.targets),
     };
   }
 

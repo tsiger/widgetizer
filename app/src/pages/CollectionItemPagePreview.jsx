@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useParams, useOutletContext } from "react-router-dom";
 
 import useCollections from "@widgetizer/editor-ui/hooks/useCollections";
@@ -26,18 +26,25 @@ export default function CollectionItemPagePreview() {
     [schemas, prefix],
   );
 
+  // The item on show. The collections are read again after a theme update: the item
+  // is then rendered again, and stays on show until that answers, or if it fails.
+  const shown = useRef(null);
+  const showing = `${lang ?? ""}/${prefix}/${slug}`;
+
   useEffect(() => {
     if (schemasLoading) {
+      shown.current = null;
       setPreview({ src: null, loading: true, notFound: false });
       return undefined;
     }
     if (!schema) {
+      shown.current = null;
       setPreview({ src: null, loading: false, notFound: true });
       return undefined;
     }
 
     let cancelled = false;
-    setPreview({ src: null, loading: true, notFound: false });
+    if (shown.current !== showing) setPreview({ src: null, loading: true, notFound: false });
     (async () => {
       try {
         const item = await getCollectionItem(schema.type, slug, lang);
@@ -49,15 +56,17 @@ export default function CollectionItemPagePreview() {
           // page is wrapped in, and where its own links point.
           ...(item.language ? { language: item.language } : {}),
         });
-        if (!cancelled) setPreview({ src: buildPreviewUrl(token), loading: false, notFound: false });
+        if (cancelled) return;
+        shown.current = showing;
+        setPreview({ src: buildPreviewUrl(token), loading: false, notFound: false });
       } catch {
-        if (!cancelled) setPreview({ src: null, loading: false, notFound: true });
+        if (!cancelled && shown.current !== showing) setPreview({ src: null, loading: false, notFound: true });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [schema, schemasLoading, slug, lang, setPreview]);
+  }, [schema, schemasLoading, slug, lang, showing, setPreview]);
 
   return null;
 }

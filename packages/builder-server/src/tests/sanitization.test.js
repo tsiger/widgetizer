@@ -20,12 +20,31 @@ import {
   sanitizeWidgetData,
   sanitizeCollectionItemData,
   stripHtmlToText,
-  sanitizeCssValue,
-  sanitizeThemeSettings,
+  sanitizeThemeSettingValue,
   sanitizeImagePath,
   sanitizeImageSettingValue,
   sanitizeVideoPath,
 } from "../services/sanitizationService.js";
+import { cssVariableValue, hasCssValueBreaker, isCssVariableName } from "@widgetizer/core/cssVariables";
+
+// The per-setting check applied to every setting of a theme that has a value,
+// as a save applies it to each setting it changes and a preview to each value
+// the editor sends. The input is not changed.
+function sanitizeThemeSettings(themeData) {
+  if (!themeData?.settings?.global) return { data: themeData, warnings: [] };
+  const data = JSON.parse(JSON.stringify(themeData));
+  const warnings = [];
+  for (const items of Object.values(data.settings.global)) {
+    if (!Array.isArray(items)) continue;
+    for (const item of items) {
+      if (!item.id || !item.type || item.type === "header" || item.value === undefined) continue;
+      const result = sanitizeThemeSettingValue(item.value, item);
+      if (result.corrected) warnings.push(`"${item.label || item.id}" contained an invalid value and was reset.`);
+      item.value = result.value;
+    }
+  }
+  return { data, warnings };
+}
 
 // ============================================================================
 // sanitizeRichText
@@ -1420,46 +1439,148 @@ describe("plain-text sanitizing — one helper on both layers", () => {
 });
 
 // ============================================================================
-// sanitizeCssValue
+// What a CSS variable may hold (@widgetizer/core/cssVariables)
 // ============================================================================
 
-describe("sanitizeCssValue", () => {
-  it("strips < from string", () => {
-    assert.equal(sanitizeCssValue("</style>"), "/style");
+describe("cssVariableValue", () => {
+  it("strips what could close the <style> tag or the rule", () => {
+    assert.equal(cssVariableValue("</style><script>alert(1)</script>"), "/stylescriptalert(1)/script");
+    assert.equal(cssVariableValue("} .evil { display: none"), " .evil  display: none");
   });
 
-  it("strips > from string", () => {
-    assert.equal(sanitizeCssValue("<script>"), "script");
+  it("strips the semicolon that would start another declaration", () => {
+    assert.equal(
+      cssVariableValue("Inter; background:url(https://example.com/seen.png)"),
+      "Inter background:url(https://example.com/seen.png)",
+    );
   });
 
-  it("strips { from string", () => {
-    assert.equal(sanitizeCssValue("red; } body {"), "red;  body ");
+  it("strips control characters, a newline included", () => {
+    assert.equal(cssVariableValue("red\n\u0000\tblue\u007f"), "redblue");
   });
 
-  it("strips } from string", () => {
-    assert.equal(sanitizeCssValue("} .evil { display: none"), " .evil  display: none");
+  it("leaves real values as they are", () => {
+    assert.equal(cssVariableValue("#DE1877"), "#DE1877");
+    assert.equal(cssVariableValue('"Inter", sans-serif'), '"Inter", sans-serif');
+    assert.equal(cssVariableValue("16px"), "16px");
+    assert.equal(cssVariableValue(600), "600");
   });
 
-  it("strips all dangerous chars from style tag breakout", () => {
-    assert.equal(sanitizeCssValue('</style><script>alert(1)</script>'), "/stylescriptalert(1)/script");
+  // CSS reads on past the `;` while one of these is open, so the value would
+  // take the declarations written after it.
+  it("is undefined for a value that leaves a comment, string or bracket open", () => {
+    for (const value of ["hello /*", 'it"s', "it's", "calc(1px", "[x", "a ) b", "a ] b", "(a]", "hello\\", 'a "b\\"']) {
+      assert.equal(cssVariableValue(value), undefined, JSON.stringify(value));
+    }
   });
 
-  it("leaves hex colors intact", () => {
-    assert.equal(sanitizeCssValue("#DE1877"), "#DE1877");
+  it("judges what is left once the breaking characters are stripped", () => {
+    assert.equal(cssVariableValue("calc(1px;)"), "calc(1px)");
+    assert.equal(cssVariableValue("a { b"), "a  b");
+    assert.equal(cssVariableValue("calc(1px {"), undefined);
   });
 
-  it("leaves font stacks intact", () => {
-    assert.equal(sanitizeCssValue('"Inter", sans-serif'), '"Inter", sans-serif');
+  // Up to its `)`, an unquoted `url(` is one address to CSS: a quote or `/*` in it
+  // opens nothing, and one holding a quote, a `(`, a space or a backslash is broken
+  // and reads on to the next `)` wherever it is.
+  it("reads an unquoted url( the way CSS does", () => {
+    for (const value of ["url(/img/a.png)", "url(/img/*/a.png)", "url(  /a.png  )", "url()", 'url("a(b.png")', "url( 'a.png' )"]) {
+      assert.equal(cssVariableValue(value), value, JSON.stringify(value));
+    }
+    for (const value of ["url(x') ')", "URL(x') ')", "url( x\"y) \")", "url(x/*) ' */)", "url(x/*) (( */)", 'url(a" ) /* ")', "url(a b)", "url(a(b)", "url(x\\)", "url(/a.png"]) {
+      assert.equal(cssVariableValue(value), undefined, JSON.stringify(value));
+    }
   });
 
-  it("leaves pixel values intact", () => {
-    assert.equal(sanitizeCssValue("16px"), "16px");
+  it("tells url( from a longer name that ends in url", () => {
+    assert.equal(cssVariableValue("xurl(x') ')"), "xurl(x') ')");
+    assert.equal(cssVariableValue("-url(a)"), "-url(a)");
   });
 
-  it("returns non-strings unchanged", () => {
-    assert.equal(sanitizeCssValue(42), 42);
-    assert.equal(sanitizeCssValue(null), null);
-    assert.equal(sanitizeCssValue(true), true);
+  // `#url` and `@url` are names of their own, so the `(` after them is a bracket
+  // and a `/*` inside it opens a comment.
+  it("reads the ( after #url or @url as a bracket", () => {
+    for (const value of ["#url(/*)", "@url(/*)", "1url(/*)"]) {
+      assert.equal(cssVariableValue(value), undefined, JSON.stringify(value));
+    }
+    assert.equal(cssVariableValue("#url(/a.png)"), "#url(/a.png)");
+  });
+
+  // Browsers disagree on whether a non-ASCII character continues a name, so
+  // `url(` straight after one is the function to some and a bracket to others.
+  it("is undefined for url( straight after a non-ASCII character", () => {
+    for (const value of ["\u00a0url(x') ')", "\u00e9url(/a.png)"]) {
+      assert.equal(cssVariableValue(value), undefined, JSON.stringify(value));
+    }
+    assert.equal(cssVariableValue("caf\u00e9 url(/a.png)"), "caf\u00e9 url(/a.png)");
+    assert.equal(cssVariableValue('"Noto Sans \u00e9", sans-serif'), '"Noto Sans \u00e9", sans-serif');
+  });
+
+  // A no-break space is an ordinary character to CSS, though JavaScript's `\s` takes it.
+  it("takes only the space as whitespace in a url(", () => {
+    assert.equal(cssVariableValue('url(\u00a0"x) /*")'), undefined);
+    assert.equal(cssVariableValue("url(/images/a\u00a0b.png)"), "url(/images/a\u00a0b.png)");
+    assert.equal(cssVariableValue("URL(/a.png)"), "URL(/a.png)");
+    assert.equal(cssVariableValue("a url("), undefined);
+  });
+
+  // An escape there could spell `url(` another way (`u\72l(`), or hide a bracket.
+  it("is undefined for a backslash outside a quoted string, and keeps one inside", () => {
+    for (const value of ["u\\72l(x') ')", "a\\(b", "\\31 px"]) {
+      assert.equal(cssVariableValue(value), undefined, JSON.stringify(value));
+    }
+    assert.equal(cssVariableValue('"a\\"b"'), '"a\\"b"');
+    assert.equal(cssVariableValue('"x\\\\"'), '"x\\\\"');
+  });
+
+  it("keeps a value that closes everything it opens", () => {
+    for (const value of [
+      "calc(100% - (2rem + 1px))",
+      'url("a(b.png")',
+      "'single' \"double\"",
+      '"a /* not a comment"',
+      "/* a ( note ' */ 12px",
+      '"a\\"b"',
+      "[x] (y)",
+      "a */ b",
+    ]) {
+      assert.equal(cssVariableValue(value), value, JSON.stringify(value));
+    }
+  });
+});
+
+describe("hasCssValueBreaker", () => {
+  it("finds each character that could end a declaration, every time it is asked", () => {
+    for (const text of ["a;b", "a{b", "a}b", "a<b", "a>b", "a\nb", "a\u0000b"]) {
+      assert.equal(hasCssValueBreaker(text), true, JSON.stringify(text));
+      assert.equal(hasCssValueBreaker(text), true, `${JSON.stringify(text)} asked again`);
+    }
+  });
+
+  it("finds a value that leaves a comment, string or bracket open, or ends in a backslash", () => {
+    for (const text of ["hello /*", 'it"s', "it's", "calc(1px", "[x", "a ) b", "a ] b", "hello\\", "url(x') ')", "a\\(b"]) {
+      assert.equal(hasCssValueBreaker(text), true, JSON.stringify(text));
+    }
+  });
+
+  it("passes real values and non-strings", () => {
+    for (const value of ["#DE1877", '"Inter", sans-serif', "16px", "calc(100% - 2rem)", 42, null]) {
+      assert.equal(hasCssValueBreaker(value), false, JSON.stringify(value));
+    }
+  });
+});
+
+describe("isCssVariableName", () => {
+  it("takes a group and an id made of letters, digits, _ and -", () => {
+    assert.equal(isCssVariableName("typography", "heading_font"), true);
+    assert.equal(isCssVariableName("colors", "accent-2"), true);
+  });
+
+  it("refuses anything that could leave the name", () => {
+    assert.equal(isCssVariableName("colors", "x: red; background"), false);
+    assert.equal(isCssVariableName("colors}", "x"), false);
+    assert.equal(isCssVariableName("colors", ""), false);
+    assert.equal(isCssVariableName("colors", undefined), false);
   });
 });
 
@@ -1654,17 +1775,40 @@ describe("sanitizeThemeSettings", () => {
       });
     });
 
-    it("strips <> from font stack", () => {
-      const theme = makeTheme("typography", [
-        {
-          type: "font_picker",
-          id: "heading_font",
-          default: { stack: '"Inter", sans-serif', weight: 400 },
-          value: { stack: '</style><script>alert(1)</script>', weight: 400 },
-        },
-      ]);
-      const result = sanitizeThemeSettings(theme);
-      assert.doesNotMatch(result.data.settings.global.typography[0].value.stack, /[<>]/);
+    // A font setting holds a font from the list, with a weight that font has.
+    // Anything else is not cleaned up into one: it falls back to the default.
+    const fontDefault = { stack: '"Inter", sans-serif', weight: 400 };
+    const fontValue = (value) =>
+      sanitizeThemeSettings(
+        makeTheme("typography", [{ type: "font_picker", id: "heading_font", label: "Heading font", default: fontDefault, value }]),
+      );
+
+    it("resets a stack that carries extra CSS after a real font", () => {
+      const result = fontValue({ stack: "Inter; background:url(https://example.com/seen.png)", weight: 600 });
+      assert.deepEqual(result.data.settings.global.typography[0].value, fontDefault);
+      assert.equal(result.warnings.length, 1);
+    });
+
+    it("resets a stack that is not in the font list, markup included", () => {
+      for (const stack of ['</style><script>alert(1)</script>', '"My Own Font", serif', '"Inter",sans-serif']) {
+        const result = fontValue({ stack, weight: 400 });
+        assert.deepEqual(result.data.settings.global.typography[0].value, fontDefault, stack);
+      }
+    });
+
+    it("resets a weight the font does not offer", () => {
+      const result = fontValue({ stack: '"Abel", sans-serif', weight: 700 });
+      assert.deepEqual(result.data.settings.global.typography[0].value, fontDefault);
+    });
+
+    it("keeps every font in the list at each of its weights", async () => {
+      const fonts = JSON.parse(readFileSync(new URL("../../../core/src/config/fonts.json", import.meta.url), "utf8"));
+      for (const font of [...fonts.system, ...fonts.google]) {
+        for (const weight of font.availableWeights) {
+          const value = { stack: font.stack, weight };
+          assert.deepEqual(fontValue(value).data.settings.global.typography[0].value, value, font.name);
+        }
+      }
     });
 
     it("rejects missing stack — falls back to default", () => {
@@ -1711,33 +1855,23 @@ describe("sanitizeThemeSettings", () => {
       assert.equal(result.data.settings.global.custom[0].value, "16px");
     });
 
-    it("strips style tag breakout from CSS var text", () => {
-      const theme = makeTheme("custom", [
-        {
-          type: "text",
-          id: "val",
-          default: "",
-          outputAsCssVar: true,
-          value: '</style><script>alert(1)</script>',
-        },
-      ]);
-      const result = sanitizeThemeSettings(theme);
-      assert.doesNotMatch(result.data.settings.global.custom[0].value, /[<>]/);
-    });
-
-    it("strips CSS injection braces from CSS var text", () => {
-      const theme = makeTheme("custom", [
-        {
-          type: "text",
-          id: "val",
-          default: "",
-          outputAsCssVar: true,
-          value: "red; } body { display: none; } :root {",
-        },
-      ]);
-      const result = sanitizeThemeSettings(theme);
-      assert.doesNotMatch(result.data.settings.global.custom[0].value, /[{}]/);
-    });
+    // As a CSS variable the text is one declaration's value. Text that could end
+    // the declaration is refused whole, not trimmed into something else.
+    for (const [what, value] of [
+      ["a semicolon", "16px; background: url(https://example.com/seen.png)"],
+      ["a style tag breakout", "</style><script>alert(1)</script>"],
+      ["braces", "red } body { display: none"],
+      ["a newline", "16px\ncolor: red"],
+    ]) {
+      it(`resets CSS variable text holding ${what} to the default`, () => {
+        for (const type of ["text", "textarea"]) {
+          const theme = makeTheme("custom", [{ type, id: "val", label: "Val", default: "12px", outputAsCssVar: true, value }]);
+          const result = sanitizeThemeSettings(theme);
+          assert.equal(result.data.settings.global.custom[0].value, "12px", type);
+          assert.equal(result.warnings.length, 1, type);
+        }
+      });
+    }
 
     it("text without outputAsCssVar is left as-is", () => {
       const theme = makeTheme("custom", [

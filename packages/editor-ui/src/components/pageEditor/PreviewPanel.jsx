@@ -1,16 +1,45 @@
-import { useState, useEffect, useRef, forwardRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, forwardRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useThemeLocale } from "../../hooks/useThemeLocale";
-import { fetchPreviewToken, scrollElementIntoView, updatePreview } from "../../queries/previewManager";
+import {
+  applyRuntimeThemeSettings,
+  fetchPreviewToken,
+  invalidatePreviewUpdates,
+  scrollElementIntoView,
+  setPreviewThemeReads,
+  updatePreview,
+  updateThemeSettings,
+} from "../../queries/previewManager";
 import usePageStore from "../../stores/pageStore";
 import useProjectStore from "../../stores/projectStore";
 import useWidgetStore from "../../stores/widgetStore";
 import { buildPreviewUrl, getPreviewTargetOrigin } from "../../lib/previewBase";
+import { readPreviewMessage } from "../../lib/previewMessages";
+import { createPreviewReloadCoordinator } from "../../lib/previewReload";
+import { pageOpensTransparent } from "../../lib/transparentHeader";
 import SelectionOverlay from "./SelectionOverlay";
+import { STANDALONE_SANDBOX } from "../preview/PreviewStage";
+
+// The editor's own preview frame runs the site's scripts beside the editor, so it
+// may neither navigate the editor's tab nor open windows (an unsandboxed pop-up
+// could navigate its opener). Downloads, new-tab links and modals are left out
+// too: the editor-mode runtime cancels every link click, and nothing built in
+// uses a modal. Fullscreen comes from the `allow` attribute, not the sandbox.
+// The sandbox binds only while the preview is on another origin; a same-origin
+// frame can reach the editor's document and remove it.
+const EDITOR_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-presentation";
+
+// What the error panel says about a failed preview load. A host that caps open
+// previews answers `code: "preview_capacity"`; anything else shows its own message.
+function previewErrorText(error, t) {
+  if (error?.code === "preview_capacity") return t("pageEditor.preview.tooManyPreviews");
+  return error?.message || "Failed to load preview";
+}
 
 /**
  * Detect if changes are structural (requiring full reload) or content-only (can be morphed)
- * Structural: widgets added, removed, or reordered
+ * Structural: widgets added, removed, or reordered, or a theme update, which can
+ * change the templates themselves
  * Content: widget settings or block settings changed
  */
 function detectChangeType(newState, oldState) {
@@ -27,8 +56,17 @@ function detectChangeType(newState, oldState) {
   const removedWidgets = [...oldWidgetIds].filter((id) => !newWidgetIds.has(id));
   // Check for reordering
   const orderChanged = JSON.stringify(newState.page?.widgetsOrder) !== JSON.stringify(oldState.page?.widgetsOrder);
+  // A shared area's widgets render in its own order, so reordering one is structural too.
+  const areaOrders = (state) =>
+    Object.fromEntries(Object.entries(state.sharedAreas || {}).map(([id, area]) => [id, area?.widgetsOrder || []]));
+  const areaOrderChanged = JSON.stringify(areaOrders(newState)) !== JSON.stringify(areaOrders(oldState));
 
-  const isStructural = addedWidgets.length > 0 || removedWidgets.length > 0 || orderChanged;
+  const isStructural =
+    addedWidgets.length > 0 ||
+    removedWidgets.length > 0 ||
+    orderChanged ||
+    areaOrderChanged ||
+    newState.themeRevision !== oldState.themeRevision;
 
   // Find widgets with content changes (settings, blocks)
   const changedWidgetIds = [];
@@ -140,7 +178,7 @@ const PreviewPanel = forwardRef(function PreviewPanel(
     selectedWidgetId,
     selectedBlockId,
     selectedGlobalWidgetId,
-    widgets,
+    widgets: pageWidgets,
     themeSettings,
     previewMode = "desktop",
     runtimeMode = "editor",
@@ -164,57 +202,149 @@ const PreviewPanel = forwardRef(function PreviewPanel(
   const previousStateRef = useRef(null);
 
   // Track structural reload state to prevent SelectionOverlay from scrolling prematurely.
-  // The ref is set synchronously during render so child effects can read it immediately.
+  // A layout effect sets it after each commit, before any passive effect, so child
+  // effects read it up to date.
   const structuralReloadRef = useRef(false);
 
   // Store pending scroll info for after PREVIEW_READY
   const pendingScrollRef = useRef(null);
 
-  const { globalWidgets } = usePageStore();
+  // Where the preview document is scrolled, as its runtime last reported it: the
+  // frame may be on another origin, where the editor can't read it.
+  const lastScrollYRef = useRef(0);
+
+  // Mints and shows every new preview document, and keeps the frame's preview
+  // session alive when the host gives its documents one (OSS does not): widget
+  // re-renders echo that session, and the next mint names it as the one it
+  // replaces, so one frame holds one session however often it reloads.
+  const reloadCoordinatorRef = useRef(null);
+
+  // The site settings the preview shows right now (applied at once, ahead of the
+  // debounced update), and a counter so a slower, older update never lands last.
+  const appliedThemeRef = useRef(null);
+  const updateSeqRef = useRef(0);
+
+  // What the document being loaded was rendered from, and whether one is loading.
+  // Edits made while it loads went to the outgoing document, so when it is ready
+  // the editor compares against this snapshot and applies what is missing.
+  const renderedStateRef = useRef(null);
+  const navigatingRef = useRef(false);
+  const [reconcileKey, setReconcileKey] = useState(0);
+
+  const { globalWidgets, sharedAreas, themeRevision } = usePageStore();
+  // The page's widgets and its shared areas' widgets together: ids never clash, and
+  // both are on the previewed page, so selection, labels and live settings updates
+  // treat them alike. Which list a widget is in only matters to the full render,
+  // which is sent the areas themselves.
+  const widgets = useMemo(() => {
+    const merged = { ...(pageWidgets || {}) };
+    for (const area of Object.values(sharedAreas || {})) Object.assign(merged, area?.widgets || {});
+    return merged;
+  }, [pageWidgets, sharedAreas]);
   const loadedProjectId = usePageStore((state) => state.loadedProjectId);
   const activeProject = useProjectStore((state) => state.activeProject);
   const schemas = useWidgetStore((state) => state.schemas);
 
+  // What a reload renders: the editor's state as of the last commit. The
+  // coordinator's callbacks outlive renders, so they read it from here; a layout
+  // effect updates it before any effect below can start a load.
+  const latestStateRef = useRef(null);
+  useLayoutEffect(() => {
+    latestStateRef.current = {
+      page,
+      widgets,
+      globalWidgets,
+      sharedAreas,
+      themeSettings,
+      themeRevision,
+      selectedWidgetId,
+      selectedBlockId,
+      selectedGlobalWidgetId,
+      runtimeMode,
+    };
+  });
+
   useEffect(() => {
+    const coordinator = createPreviewReloadCoordinator({
+      mint: async ({ replaces }) => {
+        const { runtimeMode: mode, ...rendered } = latestStateRef.current;
+        const enhancedPageData = { ...rendered.page, globalWidgets: rendered.globalWidgets, sharedAreas: rendered.sharedAreas };
+        const answer = await fetchPreviewToken(enhancedPageData, rendered.themeSettings, mode, 1, { replaces });
+        return { ...answer, rendered };
+      },
+      show: ({ token, rendered }) => {
+        renderedStateRef.current = rendered;
+        navigatingRef.current = true;
+        setPreviewSrc(buildPreviewUrl(token));
+        appliedThemeRef.current = rendered.themeSettings;
+        // A document is on show: whatever failed before no longer stands.
+        setError(null);
+      },
+      // The session ended: reload the way a structural change does, view and selection kept.
+      beginReload: () => {
+        const seq = ++updateSeqRef.current;
+        const { selectedWidgetId: widgetId, selectedBlockId: blockId } = latestStateRef.current;
+        pendingScrollRef.current = { scrollY: lastScrollYRef.current, widgetId, blockId };
+        structuralReloadRef.current = true;
+        return () => updateSeqRef.current === seq;
+      },
+      // Shown in the error panel, never retried: its button loads the preview again.
+      onReloadError: (err) => {
+        console.error("Preview reload error:", err);
+        structuralReloadRef.current = false;
+        pendingScrollRef.current = null;
+        setError(err);
+      },
+    });
+    reloadCoordinatorRef.current = coordinator;
+    return () => coordinator.dispose();
+  }, []);
+
+  useEffect(() => {
+    reloadCoordinatorRef.current?.release();
     previousStateRef.current = null;
     pendingScrollRef.current = null;
+    lastScrollYRef.current = 0;
     structuralReloadRef.current = false;
+    appliedThemeRef.current = null;
+    updateSeqRef.current += 1;
+    renderedStateRef.current = null;
+    navigatingRef.current = false;
+    // Another page or project: start the frame over.
     setPreviewSrc(null);
     setError(null);
     setInitialLoadComplete(false);
     setLoading(Boolean(page?.id));
   }, [activeProject?.id, page?.id, runtimeMode]);
 
-  // Detect structural changes during render (before child effects fire).
-  // This sets the ref synchronously so SelectionOverlay can check it in its effects.
-  if (initialLoadComplete && previousStateRef.current) {
+  // Detect structural changes after each commit, before any passive effect runs:
+  // SelectionOverlay's effects read structuralReloadRef to hold back scrolling
+  // while a structural reload is on its way, so it must already be set by then.
+  useLayoutEffect(() => {
+    if (!initialLoadComplete || !previousStateRef.current) return;
     const prev = previousStateRef.current;
     const contentChanged =
       JSON.stringify(page) !== JSON.stringify(prev?.page) ||
       JSON.stringify(widgets) !== JSON.stringify(prev?.widgets) ||
       JSON.stringify(globalWidgets) !== JSON.stringify(prev?.globalWidgets) ||
-      JSON.stringify(themeSettings) !== JSON.stringify(prev?.themeSettings);
+      JSON.stringify(sharedAreas) !== JSON.stringify(prev?.sharedAreas) ||
+      JSON.stringify(themeSettings) !== JSON.stringify(prev?.themeSettings) ||
+      themeRevision !== prev?.themeRevision;
 
     if (contentChanged) {
-      const newState = { page, widgets, globalWidgets, themeSettings };
+      const newState = { page, widgets, globalWidgets, sharedAreas, themeSettings, themeRevision };
       const { isStructural } = detectChangeType(newState, prev);
       if (isStructural && !structuralReloadRef.current) {
         structuralReloadRef.current = true;
         // Capture scrollY now while the old iframe content is still present
-        let scrollY = 0;
-        try {
-          scrollY = iframeRef.current?.contentWindow?.scrollY || 0;
-        } catch {
-          scrollY = 0;
-        }
         pendingScrollRef.current = {
-          scrollY,
+          scrollY: lastScrollYRef.current,
           widgetId: selectedWidgetId,
           blockId: selectedBlockId,
         };
       }
     }
-  }
+  });
 
   // Expose the iframe ref to the parent component
   useEffect(() => {
@@ -223,11 +353,25 @@ const PreviewPanel = forwardRef(function PreviewPanel(
     }
   }, [ref]);
 
-  // Listen for PREVIEW_READY from the iframe to handle post-reload scroll restoration
+  // Listen for PREVIEW_READY from the iframe to handle post-reload scroll restoration,
+  // and for the scroll position the runtime reports.
   useEffect(() => {
     const handleMessage = (event) => {
-      const { type } = event.data || {};
-      if (type !== "PREVIEW_READY") return;
+      // Only this panel's own preview document, and only a well-formed message.
+      const message = readPreviewMessage(event, iframeRef.current);
+      if (message?.type === "SCROLL_POSITION") {
+        lastScrollYRef.current = message.payload.scrollY;
+        return;
+      }
+      if (message?.type !== "PREVIEW_READY") return;
+      setPreviewThemeReads(iframeRef.current, message.payload.themeReads);
+      navigatingRef.current = false;
+      const rendered = renderedStateRef.current;
+      if (rendered) {
+        previousStateRef.current = rendered;
+        appliedThemeRef.current = rendered.themeSettings;
+        setReconcileKey((key) => key + 1);
+      }
 
       const pending = pendingScrollRef.current;
       if (pending) {
@@ -263,14 +407,14 @@ const PreviewPanel = forwardRef(function PreviewPanel(
   useEffect(() => {
     if (!iframeRef.current?.contentWindow || !initialLoadComplete) return;
 
-    const metadata = buildWidgetMetadata(page, globalWidgets, schemas, tTheme);
+    const metadata = buildWidgetMetadata({ ...page, widgets }, globalWidgets, schemas, tTheme);
     const widgetOrder = page?.widgetsOrder || [];
 
     iframeRef.current.contentWindow.postMessage(
       { type: "SET_WIDGET_METADATA", payload: { metadata, widgetOrder } },
       getPreviewTargetOrigin(),
     );
-  }, [page, globalWidgets, schemas, tTheme, initialLoadComplete, previewReadyKey]);
+  }, [page, widgets, globalWidgets, schemas, tTheme, initialLoadComplete, previewReadyKey]);
 
   // Initial page load effect
   useEffect(() => {
@@ -279,31 +423,26 @@ const PreviewPanel = forwardRef(function PreviewPanel(
     if (activeProject?.id && loadedProjectId && activeProject.id !== loadedProjectId) return;
 
     async function loadInitialPreview() {
+      const coordinator = reloadCoordinatorRef.current;
+      // Opening another page or project bumps the sequence: this load is then stale.
+      const seq = updateSeqRef.current;
       try {
         setLoading(true);
         setError(null);
 
-        const enhancedPageData = { ...page, globalWidgets };
-        const { token } = await fetchPreviewToken(enhancedPageData, themeSettings, runtimeMode);
-        setPreviewSrc(buildPreviewUrl(token));
+        // Not shown when a later load superseded this one, the editor moved to
+        // another page meanwhile, or the coordinator was replaced (the effects
+        // re-ran): the load that is current owns the frame and the flags below.
+        if (!(await coordinator.load(() => updateSeqRef.current === seq))) return;
 
         // Store the initial state for future diffing
-        previousStateRef.current = {
-          page,
-          widgets,
-          globalWidgets,
-          themeSettings,
-          selectedWidgetId,
-          selectedBlockId,
-          selectedGlobalWidgetId,
-        };
+        previousStateRef.current = renderedStateRef.current;
       } catch (err) {
         console.error("Preview error:", err);
-        setError(err.message || "Failed to load preview");
-      } finally {
-        setLoading(false);
-        setInitialLoadComplete(true);
+        setError(err);
       }
+      setLoading(false);
+      setInitialLoadComplete(true);
     }
 
     loadInitialPreview();
@@ -313,7 +452,9 @@ const PreviewPanel = forwardRef(function PreviewPanel(
     activeProject?.id,
     loadedProjectId,
     globalWidgets,
+    sharedAreas,
     themeSettings,
+    themeRevision,
     widgets,
     selectedWidgetId,
     selectedBlockId,
@@ -321,9 +462,10 @@ const PreviewPanel = forwardRef(function PreviewPanel(
     runtimeMode,
   ]);
 
-  // Handle updates after initial load
+  // Handle updates after initial load. While the error panel shows a failed load,
+  // nothing updates (or mints) until its button loads the preview again.
   useEffect(() => {
-    if (!initialLoadComplete || !iframeRef.current) return;
+    if (!initialLoadComplete || !iframeRef.current || error) return;
 
     const previousState = previousStateRef.current;
 
@@ -332,14 +474,31 @@ const PreviewPanel = forwardRef(function PreviewPanel(
       JSON.stringify(page) !== JSON.stringify(previousState?.page) ||
       JSON.stringify(widgets) !== JSON.stringify(previousState?.widgets) ||
       JSON.stringify(globalWidgets) !== JSON.stringify(previousState?.globalWidgets) ||
-      JSON.stringify(themeSettings) !== JSON.stringify(previousState?.themeSettings);
+      JSON.stringify(sharedAreas) !== JSON.stringify(previousState?.sharedAreas) ||
+      JSON.stringify(themeSettings) !== JSON.stringify(previousState?.themeSettings) ||
+      themeRevision !== previousState?.themeRevision;
 
     if (!contentChanged) {
+      // Back at the baseline: an update still in flight is for an edit that was
+      // undone, and the preview may still show undone site settings.
+      invalidatePreviewUpdates(iframeRef.current);
+      updateSeqRef.current += 1;
+      if (appliedThemeRef.current && JSON.stringify(appliedThemeRef.current) !== JSON.stringify(themeSettings)) {
+        updateThemeSettings(iframeRef.current, themeSettings);
+        appliedThemeRef.current = themeSettings;
+      }
+      // A reload that was cancelled before it navigated will send no PREVIEW_READY.
+      if (!navigatingRef.current) {
+        structuralReloadRef.current = false;
+        pendingScrollRef.current = null;
+      }
       previousStateRef.current = {
         page,
         widgets,
         globalWidgets,
+        sharedAreas,
         themeSettings,
+        themeRevision,
         selectedWidgetId,
         selectedBlockId,
         selectedGlobalWidgetId,
@@ -347,8 +506,15 @@ const PreviewPanel = forwardRef(function PreviewPanel(
       return;
     }
 
-    const newState = { page, widgets, globalWidgets, themeSettings };
+    const newState = { page, widgets, globalWidgets, sharedAreas, themeSettings, themeRevision };
     const { isStructural } = detectChangeType(newState, previousState);
+
+    // Site settings the runtime applies itself (CSS variables, fonts, style classes)
+    // show at once, without waiting for the debounce or any widget render.
+    if (!isStructural && JSON.stringify(themeSettings) !== JSON.stringify(appliedThemeRef.current)) {
+      applyRuntimeThemeSettings(iframeRef.current, themeSettings);
+      appliedThemeRef.current = themeSettings;
+    }
 
     // Immediate visual feedback for simple setting changes (text/images)
     if (!isStructural && iframeRef.current?.contentWindow && previousState?.widgets) {
@@ -455,15 +621,7 @@ const PreviewPanel = forwardRef(function PreviewPanel(
       const oldTransparent = previousState.globalWidgets?.header?.settings?.transparent_on_hero;
       const newTransparent = globalWidgets?.header?.settings?.transparent_on_hero;
       if (oldTransparent !== newTransparent) {
-        let shouldBeTransparent = false;
-        if (newTransparent) {
-          const widgetOrder = page?.widgetsOrder || Object.keys(widgets || {});
-          const firstWidgetId = widgetOrder[0];
-          const firstWidget = firstWidgetId && widgets?.[firstWidgetId];
-          if (firstWidget) {
-            shouldBeTransparent = schemas[firstWidget.type]?.supportsTransparentHeader === true;
-          }
-        }
+        const shouldBeTransparent = !!newTransparent && pageOpensTransparent(page, schemas);
         iframeRef.current.contentWindow.postMessage(
           { type: "UPDATE_BODY_CLASS", payload: { className: "transparent-header", enabled: shouldBeTransparent } },
           getPreviewTargetOrigin(),
@@ -473,63 +631,81 @@ const PreviewPanel = forwardRef(function PreviewPanel(
 
     // Debounced update - either full reload or morph depending on change type
     const timeoutId = setTimeout(async () => {
+      const seq = ++updateSeqRef.current;
+      const isCurrent = () => updateSeqRef.current === seq;
+      const reload = () => reloadCoordinatorRef.current.load(isCurrent);
       try {
         if (isStructural) {
           // STRUCTURAL CHANGE: Full page reload
           console.log("[Preview] FULL PAGE RELOAD (structural change)");
 
-          const enhancedPageData = { ...page, globalWidgets };
-          const { token } = await fetchPreviewToken(enhancedPageData, themeSettings, runtimeMode);
-          setPreviewSrc(buildPreviewUrl(token));
+          await reload();
           // PREVIEW_READY handler will restore scroll + ungate SelectionOverlay
         } else {
           // CONTENT CHANGE: Morph individual widgets
           console.log("[Preview] PARTIAL UPDATE (content change only)");
 
           // Capture scrollY before morph
-          let morphScrollY = 0;
-          try {
-            morphScrollY = iframeRef.current?.contentWindow?.scrollY || 0;
-          } catch {
-            morphScrollY = 0;
-          }
+          const morphScrollY = lastScrollYRef.current;
 
           const updateState = {
             widgets,
             globalWidgets,
+            sharedAreas,
             themeSettings,
             selectedWidgetId,
             selectedGlobalWidgetId,
             page,
           };
 
-          await updatePreview(iframeRef.current, updateState, previousState || {});
-
-          // Restore scroll position after morph
+          let result;
           try {
-            iframeRef.current?.contentWindow?.scrollTo(0, morphScrollY);
-          } catch {
-            // skip scroll restore on error
+            result = await updatePreview(iframeRef.current, updateState, previousState || {}, {
+              session: reloadCoordinatorRef.current.session,
+            });
+          } catch (err) {
+            // A failed re-render falls back to one full reload.
+            console.error("Preview update error:", err);
+            result = { needsReload: true };
           }
-          setPreviewReadyKey((prev) => prev + 1);
+
+          // A newer update is under way and compares against the same baseline,
+          // so it covers this change too.
+          if (result?.stale || !isCurrent()) return;
+
+          if (result?.needsReload) {
+            // The page layout reads a changed site setting, or the document's session
+            // ended: only a full render shows it.
+            pendingScrollRef.current = { scrollY: morphScrollY, widgetId: selectedWidgetId, blockId: selectedBlockId };
+            structuralReloadRef.current = true;
+            await reload();
+          } else {
+            // Restore scroll position after morph. The runtime already keeps the view
+            // still across each swap; this lands after the morphs it was sent.
+            iframeRef.current?.contentWindow?.postMessage(
+              { type: "RESTORE_SCROLL", payload: { scrollY: morphScrollY } },
+              getPreviewTargetOrigin(),
+            );
+            setPreviewReadyKey((prev) => prev + 1);
+          }
         }
       } catch (err) {
-        console.error("Preview update error:", err);
-        // Fallback to full reload on any error
-        try {
-          const enhancedPageData = { ...page, globalWidgets };
-          const { token } = await fetchPreviewToken(enhancedPageData, themeSettings, runtimeMode);
-          setPreviewSrc(buildPreviewUrl(token));
-        } catch (fallbackErr) {
-          console.error("Preview fallback reload error:", fallbackErr);
-        }
+        // The reload's mint failed: shown in the error panel, not retried.
+        console.error("Preview reload error:", err);
+        structuralReloadRef.current = false;
+        pendingScrollRef.current = null;
+        setError(err);
+        return;
       }
 
+      if (!isCurrent()) return;
       previousStateRef.current = {
         page,
         widgets,
         globalWidgets,
+        sharedAreas,
         themeSettings,
+        themeRevision,
         selectedWidgetId,
         selectedBlockId,
         selectedGlobalWidgetId,
@@ -539,10 +715,14 @@ const PreviewPanel = forwardRef(function PreviewPanel(
     return () => clearTimeout(timeoutId);
   }, [
     initialLoadComplete,
+    error,
+    reconcileKey,
     page,
     widgets,
     globalWidgets,
+    sharedAreas,
     themeSettings,
+    themeRevision,
     schemas,
     selectedWidgetId,
     selectedBlockId,
@@ -579,7 +759,7 @@ const PreviewPanel = forwardRef(function PreviewPanel(
       {error && (
         <div className="absolute inset-0 bg-red-50 p-4 text-red-700 z-20">
           <p className="font-bold">{t("pageEditor.preview.error")}</p>
-          <p className="text-sm">{error}</p>
+          <p className="text-sm">{previewErrorText(error, t)}</p>
           <button
             onClick={() => setInitialLoadComplete(false)}
             className="mt-2 px-2 py-1 bg-red-200 text-red-800 rounded text-xs hover:bg-red-300"
@@ -593,12 +773,7 @@ const PreviewPanel = forwardRef(function PreviewPanel(
           ref={iframeRef}
           src={previewSrc}
           title={t("pageEditor.preview.title")}
-          {...(runtimeMode === "standalone"
-            ? {
-                sandbox:
-                  "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms allow-presentation allow-top-navigation-by-user-activation",
-              }
-            : {})}
+          sandbox={runtimeMode === "standalone" ? STANDALONE_SANDBOX : EDITOR_SANDBOX}
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
           allowFullScreen
           className={`w-full h-full border-0 transition-all duration-300 ease-in-out mx-auto ${

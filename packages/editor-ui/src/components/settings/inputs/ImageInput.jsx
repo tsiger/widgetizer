@@ -1,11 +1,11 @@
 import { useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { uploadProjectMedia, getProjectMedia, invalidateMediaCache } from "../../../queries/mediaManager";
+import { uploadProjectMedia, getProjectMedia, saveMediaMetadata } from "../../../queries/mediaManager";
 import { API_URL } from "../../../lib/config";
-import { apiFetch } from "../../../lib/apiFetch";
 import useProjectStore from "../../../stores/projectStore";
 import useToastStore from "../../../stores/toastStore";
-import useAppSettings from "../../../hooks/useAppSettings";
+import useProjectLimits from "../../../hooks/useProjectLimits";
+import { useUploadRefusalFormatter } from "../../../extension/PluginProvider";
 import { X, Edit, UploadCloud } from "lucide-react";
 import MediaDrawer from "../../../components/media/MediaDrawer";
 import MediaSelectorDrawer from "../../../components/media/MediaSelectorDrawer";
@@ -27,7 +27,8 @@ export default function ImageInput({ id, value = "", onChange, size = "full", la
   const fileInputRef = useRef(null);
   const activeProject = useProjectStore((state) => state.activeProject);
   const showToast = useToastStore((state) => state.showToast);
-  const { settings } = useAppSettings();
+  const { maxSizeMB } = useProjectLimits();
+  const formatRefusals = useUploadRefusalFormatter();
 
   // State for the media drawers
   const [metadataDrawerVisible, setMetadataDrawerVisible] = useState(false);
@@ -38,34 +39,42 @@ export default function ImageInput({ id, value = "", onChange, size = "full", la
   const isNarrow = size === "narrow";
   const isRow = layout === "row";
 
-  // Get the current image metadata when value changes
+  // With no image stored there is nothing to describe. Cleared here, before
+  // the preview and the metadata drawer read it, so a lookup for a removed
+  // image that answers late is dropped too.
+  if ((!value || !activeProject) && currentImageFile) {
+    setCurrentImageFile(null);
+  }
+
+  // Get the current image metadata when value changes. The library record is
+  // the one at exactly the stored path: another image's name can end with this
+  // one's (superhero.jpg, hero.jpg). Only the newest lookup may answer, since
+  // an earlier one can finish last.
   useEffect(() => {
-    if (value && activeProject) {
-      const filename = value.split("/").pop();
-      const fetchImageData = async () => {
-        try {
-          const mediaData = await getProjectMedia(activeProject.id);
-          const imageFile = mediaData.files.find((file) => file.path.includes(filename));
-          setCurrentImageFile(imageFile || null);
-        } catch (error) {
-          console.error("Error fetching image metadata:", error);
-          setCurrentImageFile(null);
-        }
-      };
-      fetchImageData();
-    } else {
-      setCurrentImageFile(null);
-    }
+    if (!value || !activeProject) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const mediaData = await getProjectMedia(activeProject.id);
+        if (!cancelled) setCurrentImageFile(mediaData.files.find((file) => file.path === value) || null);
+      } catch (error) {
+        if (cancelled) return;
+        console.error("Error fetching image metadata:", error);
+        setCurrentImageFile(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [value, activeProject]);
 
   const handleFileChange = async (event) => {
     const file = event.target.files[0];
     if (!file || !activeProject) return;
 
-    const limitMB = settings?.media?.maxFileSizeMB ?? 50;
-    const { valid, rejected } = validateFileSizes([file], { maxSizeMB: limitMB });
+    const { valid, rejected } = validateFileSizes([file], { maxSizeMB });
     if (rejected.length > 0) {
-      showRejectedFiles(showToast, rejected);
+      showRejectedFiles(showToast, formatRefusals(rejected));
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
@@ -86,7 +95,7 @@ export default function ImageInput({ id, value = "", onChange, size = "full", la
         showToast,
         {
           processedFiles,
-          rejectedFiles,
+          rejectedFiles: formatRefusals(rejectedFiles ?? []),
           error,
         },
         {
@@ -110,24 +119,12 @@ export default function ImageInput({ id, value = "", onChange, size = "full", la
   const handleSaveMetadata = async (fileId, metadata, language) => {
     setIsSavingMetadata(true);
     try {
-      const query = language ? `?language=${encodeURIComponent(language)}` : "";
-      const response = await apiFetch(`/api/media/projects/${activeProject.id}/media/${fileId}/metadata${query}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(metadata),
-      });
-
-      if (!response.ok) throw new Error("Failed to update metadata");
-
-      const updatedFileData = await response.json();
+      const updatedFileData = await saveMediaMetadata(activeProject.id, fileId, metadata, language);
       setCurrentImageFile((prev) => ({
         ...prev,
         metadata: updatedFileData.file.metadata,
         translations: updatedFileData.file.translations,
       }));
-      // Drop the shared 30s media cache so the Media page (and other image inputs)
-      // re-fetch fresh metadata on their next load instead of serving stale data.
-      invalidateMediaCache(activeProject.id);
       setMetadataDrawerVisible(false);
       showToast("Metadata updated.", "success");
     } catch (err) {

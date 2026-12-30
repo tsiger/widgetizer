@@ -14,9 +14,11 @@ import NotFound from "./pages/NotFound";
 import RouteError from "./pages/RouteError";
 import AdminMenu from "./components/layout/AdminMenu";
 import UpdateBanner from "./components/layout/UpdateBanner";
+import SessionExpiredBanner from "./components/layout/SessionExpiredBanner";
 import DebugStatePanel from "./components/dev/DebugStatePanel";
 import ToastContainer from "@widgetizer/editor-ui/components/ui/ToastContainer.jsx";
 import { ConfirmProvider } from "@widgetizer/editor-ui/components/ui/ConfirmProvider.jsx";
+import DesktopCloseGuard from "./components/layout/DesktopCloseGuard";
 import ErrorBoundary from "@widgetizer/editor-ui/components/ui/ErrorBoundary.jsx";
 import StaleProjectCurtain, {
   StaleLanguageBanner,
@@ -29,8 +31,10 @@ import useAutoSave from "@widgetizer/editor-ui/stores/saveStore";
 import usePageStore from "@widgetizer/editor-ui/stores/pageStore";
 import { registerProjectStore } from "@widgetizer/editor-ui/lib/activeProjectId";
 import { useStaleActiveProjectDetection } from "@widgetizer/editor-ui/hooks/useStaleActiveProjectDetection";
+import { useThemeUpdateSync } from "@widgetizer/editor-ui/hooks/useThemeUpdateSync";
 import { handleActiveProjectChange } from "./lib/projectSwitchCoordinator";
 import { AssistantCoordinator } from "@widgetizer/assistant/editor";
+import { initLoginSession } from "./lib/loginSession";
 import "./i18n";
 
 // Register project store for apiFetch X-Project-Id header injection.
@@ -119,12 +123,14 @@ const router = createBrowserRouter([
 function AppWithToast() {
   return (
     <>
-      <UpdateBanner />
-      <AssistantCoordinator>
-        <ConfirmProvider>
+      <ConfirmProvider>
+        <UpdateBanner />
+        <SessionExpiredBanner />
+        <AssistantCoordinator>
           <RouterProvider router={router} />
-        </ConfirmProvider>
-      </AssistantCoordinator>
+        </AssistantCoordinator>
+        <DesktopCloseGuard />
+      </ConfirmProvider>
       <LanguageInitializer />
       <ToastContainer />
     </>
@@ -134,10 +140,14 @@ function AppWithToast() {
 function App() {
   const activeProjectId = useProjectStore((state) => state.activeProject?.id);
   const prevProjectIdRef = useRef(activeProjectId);
+  useThemeUpdateSync();
 
-  // Bootstrap stores on mount
+  // Bootstrap stores on mount. The login watch goes first so it sees the
+  // very first reply too.
   useEffect(() => {
+    const stopLoginSession = initLoginSession();
     useProjectStore.getState().fetchActiveProject();
+    return stopLoginSession;
   }, []);
 
   useEffect(() => {

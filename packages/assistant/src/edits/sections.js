@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { buildDefaultWidget, buildDefaultBlock } from "@widgetizer/core/widgetDefaults";
 import { settingValueProblems } from "@widgetizer/core/settingValues";
+import { renderedWidgetOrder } from "@widgetizer/core/widgetOrder";
 import { listingSettingsFor } from "@widgetizer/core/listingSettings";
 import { canonicalJson } from "../snapshots/siteState.js";
 import { toolError } from "../errors.js";
@@ -188,7 +189,7 @@ export function applySectionOperations({ doc, kind, operations, schemas, context
 /** The ids "removing a lot" is measured against: a page's sections, or a header/footer's blocks. */
 export function measuredIds(doc, kind) {
   if (kind === "global") return Array.isArray(doc.blocksOrder) ? doc.blocksOrder : Object.keys(doc.blocks ?? {});
-  return Array.isArray(doc.widgetsOrder) ? doc.widgetsOrder : Object.keys(doc.widgets ?? {});
+  return renderedWidgetOrder(doc.widgets, doc.widgetsOrder);
 }
 
 const keysOf = (settings) => Object.keys(settings ?? {}).map((key) => `"${key}"`).join(", ");

@@ -13,11 +13,12 @@
  * Run with: node --test server/tests/media.test.js
  */
 
-import { describe, it, before, after, beforeEach } from "node:test";
+import { describe, it, before, after, afterEach, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 
 // ============================================================================
@@ -44,6 +45,7 @@ const {
   getProjectDir,
   getProjectPagesDir,
   getProjectImagesDir,
+  getThemeDir,
 } = await import("../config.js");
 
 const projectRepo = await import("../db/repositories/projectRepository.js");
@@ -65,12 +67,13 @@ const {
 } = await import("../controllers/mediaController.js");
 const { closeDb } = await import("../db/index.js");
 const { metadataValidators } = await import("../routes/media.js");
-const { LocalAssetStorageAdapter } = await import("@widgetizer/adapters-local");
+const { LocalAssetStorageAdapter, LocalStorageAdapter } = await import("@widgetizer/adapters-local");
 
 // Real local asset adapter, rooted at the test data dir — so the byte-I/O the
 // controllers now do through req.adapters.assetStorage lands at the same on-disk
 // location the suite asserts against (DATA_DIR/projects/<folder>/uploads/...).
 const testAssetStorage = new LocalAssetStorageAdapter({ dataRoot: TEST_DATA_DIR });
+const testStorage = new LocalStorageAdapter({ dataRoot: TEST_DATA_DIR });
 
 // ============================================================================
 // Test constants
@@ -111,12 +114,10 @@ function mockReq({ params = {}, body = {}, files = null, file = null, scope, que
     // asset adapter needs to resolve the on-disk uploads dir.
     scope: scope ?? { projectId: params.projectId, folderName: PROJECT_FOLDER },
     // setupBuilderServer attaches req.adapters per-router in real routes; inject the
-    // real local asset adapter here so byte-I/O hits the test data dir, plus a storage
-    // stub exposing getProjectBase (the refreshMediaUsage handler resolves the working
-    // dir through it; mirrors LocalStorageAdapter).
+    // real local adapters here so byte-I/O hits the test data dir.
     adapters: {
       assetStorage: testAssetStorage,
-      storage: { getProjectBase: (s) => getProjectDir(s.folderName) },
+      storage: testStorage,
     },
     app: { locals: {} },
     [Symbol.for("express-validator#contexts")]: [],
@@ -466,6 +467,18 @@ describe("getProjectMedia", () => {
 // uploadProjectMedia — real image processing with sharp
 // ============================================================================
 
+// Uploads arrive as temp files outside the project (the route's parser writes
+// them under the OS temp dir); stage each test's source the same way, so the
+// stored copy is never the file it is read from.
+const STAGING_DIR = path.join(TEST_ROOT, "staging");
+async function stage(name, content) {
+  await fs.ensureDir(STAGING_DIR);
+  const dir = await fs.mkdtemp(path.join(STAGING_DIR, "src-"));
+  const filePath = path.join(dir, name);
+  await fs.writeFile(filePath, content);
+  return filePath;
+}
+
 describe("uploadProjectMedia", () => {
   beforeEach(async () => {
     // Reset media data
@@ -479,7 +492,7 @@ describe("uploadProjectMedia", () => {
     const jpegBuffer = await createTestJpeg(600, 400);
     const imgDir = getProjectImagesDir(PROJECT_FOLDER);
     const filePath = path.join(imgDir, "test-photo.jpg");
-    await fs.writeFile(filePath, jpegBuffer);
+    const srcPath = await stage(path.basename(filePath), jpegBuffer);
 
     const res = await callController(uploadProjectMedia, {
       params: { projectId: PROJECT_ID },
@@ -489,7 +502,7 @@ describe("uploadProjectMedia", () => {
           filename: "test-photo.jpg",
           mimetype: "image/jpeg",
           size: jpegBuffer.length,
-          path: filePath,
+          path: srcPath,
         },
       ],
     });
@@ -523,7 +536,7 @@ describe("uploadProjectMedia", () => {
           originalname: "PHOTO.JPG",
           mimetype: "image/jpeg",
           size: uploadBuffer.length,
-          buffer: uploadBuffer,
+          path: await stage("PHOTO.JPG", uploadBuffer),
         },
       ],
     });
@@ -538,7 +551,7 @@ describe("uploadProjectMedia", () => {
     const largeBuffer = await createTestJpeg(2000, 1500);
     const imgDir = getProjectImagesDir(PROJECT_FOLDER);
     const filePath = path.join(imgDir, "large-image.jpg");
-    await fs.writeFile(filePath, largeBuffer);
+    const srcPath = await stage(path.basename(filePath), largeBuffer);
 
     const res = await callController(uploadProjectMedia, {
       params: { projectId: PROJECT_ID },
@@ -548,7 +561,7 @@ describe("uploadProjectMedia", () => {
           filename: "large-image.jpg",
           mimetype: "image/jpeg",
           size: largeBuffer.length,
-          path: filePath,
+          path: srcPath,
         },
       ],
     });
@@ -578,7 +591,7 @@ describe("uploadProjectMedia", () => {
     const tinyBuffer = await createTestJpeg(100, 80);
     const imgDir = getProjectImagesDir(PROJECT_FOLDER);
     const filePath = path.join(imgDir, "tiny.jpg");
-    await fs.writeFile(filePath, tinyBuffer);
+    const srcPath = await stage(path.basename(filePath), tinyBuffer);
 
     const res = await callController(uploadProjectMedia, {
       params: { projectId: PROJECT_ID },
@@ -588,7 +601,7 @@ describe("uploadProjectMedia", () => {
           filename: "tiny.jpg",
           mimetype: "image/jpeg",
           size: tinyBuffer.length,
-          path: filePath,
+          path: srcPath,
         },
       ],
     });
@@ -603,7 +616,7 @@ describe("uploadProjectMedia", () => {
     const pngBuffer = await createTestPng(300, 250);
     const imgDir = getProjectImagesDir(PROJECT_FOLDER);
     const filePath = path.join(imgDir, "icon.png");
-    await fs.writeFile(filePath, pngBuffer);
+    const srcPath = await stage(path.basename(filePath), pngBuffer);
 
     const res = await callController(uploadProjectMedia, {
       params: { projectId: PROJECT_ID },
@@ -613,7 +626,7 @@ describe("uploadProjectMedia", () => {
           filename: "icon.png",
           mimetype: "image/png",
           size: pngBuffer.length,
-          path: filePath,
+          path: srcPath,
         },
       ],
     });
@@ -629,7 +642,7 @@ describe("uploadProjectMedia", () => {
     const webpBuffer = await createTestWebp(300, 250);
     const imgDir = getProjectImagesDir(PROJECT_FOLDER);
     const filePath = path.join(imgDir, "test.webp");
-    await fs.writeFile(filePath, webpBuffer);
+    const srcPath = await stage(path.basename(filePath), webpBuffer);
 
     const res = await callController(uploadProjectMedia, {
       params: { projectId: PROJECT_ID },
@@ -639,7 +652,7 @@ describe("uploadProjectMedia", () => {
           filename: "test.webp",
           mimetype: "image/webp",
           size: webpBuffer.length,
-          path: filePath,
+          path: srcPath,
         },
       ],
     });
@@ -661,7 +674,7 @@ describe("uploadProjectMedia", () => {
     const gifBuffer = createTestGif();
     const imgDir = getProjectImagesDir(PROJECT_FOLDER);
     const filePath = path.join(imgDir, "test.gif");
-    await fs.writeFile(filePath, gifBuffer);
+    const srcPath = await stage(path.basename(filePath), gifBuffer);
 
     const uploadRes = await withMockedPlatform("win32", async () => callController(uploadProjectMedia, {
       params: { projectId: PROJECT_ID },
@@ -671,7 +684,7 @@ describe("uploadProjectMedia", () => {
           filename: "test.gif",
           mimetype: "image/gif",
           size: gifBuffer.length,
-          path: filePath,
+          path: srcPath,
         },
       ],
     }));
@@ -693,7 +706,7 @@ describe("uploadProjectMedia", () => {
     const imgDir = getProjectImagesDir(PROJECT_FOLDER);
     const filePath = path.join(imgDir, "huge.jpg");
     // Create a small file but claim it's 100MB in the mock
-    await fs.writeFile(filePath, "tiny-content");
+    const srcPath = await stage(path.basename(filePath), "tiny-content");
 
     const res = await callController(uploadProjectMedia, {
       params: { projectId: PROJECT_ID },
@@ -702,8 +715,8 @@ describe("uploadProjectMedia", () => {
           originalname: "huge.jpg",
           filename: "huge.jpg",
           mimetype: "image/jpeg",
-          size: 100 * 1024 * 1024, // 100MB — exceeds default 50MB limit
-          path: filePath,
+          size: 100 * 1024 * 1024, // 100MB — over the 10 MB default (no limits adapter here)
+          path: srcPath,
         },
       ],
     });
@@ -721,16 +734,12 @@ describe("uploadProjectMedia", () => {
   });
 
   it("handles mixed success and rejection", async () => {
-    const imgDir = getProjectImagesDir(PROJECT_FOLDER);
-
     // Good file
     const goodBuffer = await createTestJpeg(200, 150);
-    const goodPath = path.join(imgDir, "good.jpg");
-    await fs.writeFile(goodPath, goodBuffer);
+    const goodSrc = await stage("good.jpg", goodBuffer);
 
     // Oversized file
-    const badPath = path.join(imgDir, "bad.jpg");
-    await fs.writeFile(badPath, "tiny");
+    const badSrc = await stage("bad.jpg", "tiny");
 
     const res = await callController(uploadProjectMedia, {
       params: { projectId: PROJECT_ID },
@@ -740,14 +749,14 @@ describe("uploadProjectMedia", () => {
           filename: "good.jpg",
           mimetype: "image/jpeg",
           size: goodBuffer.length,
-          path: goodPath,
+          path: goodSrc,
         },
         {
           originalname: "bad.jpg",
           filename: "bad.jpg",
           mimetype: "image/jpeg",
           size: 50 * 1024 * 1024, // Over limit
-          path: badPath,
+          path: badSrc,
         },
       ],
     });
@@ -780,7 +789,7 @@ describe("uploadProjectMedia", () => {
 
     const imgDir = getProjectImagesDir(PROJECT_FOLDER);
     const filePath = path.join(imgDir, "compress-test.jpg");
-    await fs.writeFile(filePath, uncompressedBuffer);
+    const srcPath = await stage(path.basename(filePath), uncompressedBuffer);
     const originalSize = uncompressedBuffer.length;
 
     const res = await callController(uploadProjectMedia, {
@@ -791,7 +800,7 @@ describe("uploadProjectMedia", () => {
           filename: "compress-test.jpg",
           mimetype: "image/jpeg",
           size: originalSize,
-          path: filePath,
+          path: srcPath,
         },
       ],
     });
@@ -821,7 +830,7 @@ describe("uploadProjectMedia", () => {
     const largeBuffer = await createTestJpeg(2000, 1500);
     const imgDir = getProjectImagesDir(PROJECT_FOLDER);
     const filePath = path.join(imgDir, "no-compress.jpg");
-    await fs.writeFile(filePath, largeBuffer);
+    const srcPath = await stage(path.basename(filePath), largeBuffer);
     const originalSize = largeBuffer.length;
 
     const res = await callController(uploadProjectMedia, {
@@ -832,7 +841,7 @@ describe("uploadProjectMedia", () => {
           filename: "no-compress.jpg",
           mimetype: "image/jpeg",
           size: originalSize,
-          path: filePath,
+          path: srcPath,
         },
       ],
     });
@@ -848,7 +857,7 @@ describe("uploadProjectMedia", () => {
     const jpegBuffer = await createTestJpeg(200, 150);
     const imgDir = getProjectImagesDir(PROJECT_FOLDER);
     const filePath = path.join(imgDir, "persisted.jpg");
-    await fs.writeFile(filePath, jpegBuffer);
+    const srcPath = await stage(path.basename(filePath), jpegBuffer);
 
     await callController(uploadProjectMedia, {
       params: { projectId: PROJECT_ID },
@@ -858,7 +867,7 @@ describe("uploadProjectMedia", () => {
           filename: "persisted.jpg",
           mimetype: "image/jpeg",
           size: jpegBuffer.length,
-          path: filePath,
+          path: srcPath,
         },
       ],
     });
@@ -875,7 +884,7 @@ describe("uploadProjectMedia", () => {
     const filePath = path.join(imgDir, "icon.svg");
     // SVG with an onload XSS attack vector
     const maliciousSvg = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><circle r="10"/></svg>';
-    await fs.writeFile(filePath, maliciousSvg);
+    const srcPath = await stage(path.basename(filePath), maliciousSvg);
 
     const res = await callController(uploadProjectMedia, {
       params: { projectId: PROJECT_ID },
@@ -885,7 +894,7 @@ describe("uploadProjectMedia", () => {
           filename: "icon.svg",
           mimetype: "image/svg+xml",
           size: maliciousSvg.length,
-          path: filePath,
+          path: srcPath,
         },
       ],
     });
@@ -897,11 +906,312 @@ describe("uploadProjectMedia", () => {
     assert.ok(!sanitized.includes("onload"), "onload handler should be stripped");
     assert.ok(sanitized.includes("<circle"), "Valid SVG content should remain");
   });
+
+  // An upload sent with the browser's name, as the route sends it (no `filename`).
+  async function jpegUpload(originalname, width, height) {
+    const buffer = await createTestJpeg(width, height);
+    return { originalname, mimetype: "image/jpeg", size: buffer.length, path: await stage(originalname, buffer) };
+  }
+  const upload = (file) => callController(uploadProjectMedia, { params: { projectId: PROJECT_ID }, files: [file] });
+  const storedWidth = async (name) =>
+    (await sharp(path.join(getProjectImagesDir(PROJECT_FOLDER), name)).metadata()).width;
+
+  // Hold the nth call of an asset storage method until release(). `reached`
+  // resolves when the call arrives. With `stale`, the call runs before it is
+  // held, so it returns what was true then.
+  function holdCall(method, { nth = 1, stale = false } = {}) {
+    const real = testAssetStorage[method].bind(testAssetStorage);
+    const reached = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    let calls = 0;
+    mock.method(testAssetStorage, method, async (...args) => {
+      if (++calls !== nth) return real(...args);
+      const early = stale ? await real(...args) : undefined;
+      reached.resolve();
+      await gate.promise;
+      return stale ? early : real(...args);
+    });
+    return { reached: reached.promise, release: gate.resolve };
+  }
+
+  it("refuses the upload when the folder can't be listed, and leaves the file with that name alone", async () => {
+    const existingPath = path.join(getProjectImagesDir(PROJECT_FOLDER), "photo.jpg");
+    const existing = await createTestJpeg(120, 90);
+    await fs.writeFile(existingPath, existing);
+
+    mock.method(testAssetStorage, "list", async () => {
+      throw new Error("EACCES: permission denied, scandir '/srv/data/uploads/images'");
+    });
+    let res;
+    try {
+      res = await upload(await jpegUpload("photo.jpg", 300, 200));
+    } finally {
+      mock.restoreAll();
+    }
+
+    assert.equal(res._status, 500);
+    assert.equal(
+      res._json.error,
+      "Couldn't check the media folder, so nothing was uploaded.",
+      "the person uploading isn't shown the system error or its path",
+    );
+    assert.deepEqual(await fs.readFile(existingPath), existing, "the existing file must be untouched");
+    assert.equal((await readMediaFile(PROJECT_ID)).files.length, 0, "nothing was recorded");
+
+    // The failed request holds no name and no lock: the next upload goes through.
+    const next = await upload(await jpegUpload("photo.jpg", 300, 200));
+    assert.equal(next._status, 201);
+    assert.equal(next._json.processedFiles[0].path, "/uploads/images/photo-1.jpg");
+  });
+
+  it("holds no name when a batch's second folder can't be listed", async () => {
+    const realList = testAssetStorage.list.bind(testAssetStorage);
+    mock.method(testAssetStorage, "list", async (scope, prefix) => {
+      if (prefix === "files/") throw new Error("listing unavailable");
+      return realList(scope, prefix);
+    });
+    const pdf = Buffer.from("%PDF-1.4 test");
+    let res;
+    try {
+      res = await callController(uploadProjectMedia, {
+        params: { projectId: PROJECT_ID },
+        files: [
+          await jpegUpload("mixed.jpg", 100, 80),
+          { originalname: "mixed.pdf", mimetype: "application/pdf", size: pdf.length, path: await stage("mixed.pdf", pdf) },
+        ],
+      });
+    } finally {
+      mock.restoreAll();
+    }
+    assert.equal(res._status, 500);
+
+    // The image was given its name before the files listing failed.
+    const next = await upload(await jpegUpload("mixed.jpg", 100, 80));
+    assert.equal(next._json.processedFiles[0].path, "/uploads/images/mixed.jpg");
+  });
+
+  it("gives two overlapping uploads of one name different names", async () => {
+    // Hold the first upload at its write, so the second lists the folder while
+    // the first's file is not in it yet.
+    const firstWrite = holdCall("upload");
+    let first, second;
+    try {
+      const firstPending = upload(await jpegUpload("photo.jpg", 100, 80));
+      await firstWrite.reached;
+      second = await upload(await jpegUpload("photo.jpg", 160, 120));
+      firstWrite.release();
+      first = await firstPending;
+    } finally {
+      firstWrite.release();
+      mock.restoreAll();
+    }
+
+    assert.equal(first._status, 201, JSON.stringify(first._json));
+    assert.equal(second._status, 201, JSON.stringify(second._json));
+    assert.equal(first._json.processedFiles[0].path, "/uploads/images/photo.jpg");
+    assert.equal(second._json.processedFiles[0].path, "/uploads/images/photo-1.jpg");
+    assert.equal(await storedWidth("photo.jpg"), 100, "the first upload's file is its own");
+    assert.equal(await storedWidth("photo-1.jpg"), 160, "the second upload's file is its own");
+    const records = (await readMediaFile(PROJECT_ID)).files.map((file) => file.path).sort();
+    assert.deepEqual(records, ["/uploads/images/photo-1.jpg", "/uploads/images/photo.jpg"]);
+  });
+
+  it("keeps a name taken while another upload is choosing from an older listing", async () => {
+    // The second upload lists the folder before the first one's file is in it,
+    // and chooses its name only after that file is stored.
+    const firstWrite = holdCall("upload");
+    const secondListing = holdCall("list", { nth: 2, stale: true });
+    let first, second;
+    try {
+      const firstPending = upload(await jpegUpload("photo.jpg", 100, 80));
+      await firstWrite.reached;
+      const secondPending = upload(await jpegUpload("photo.jpg", 160, 120));
+      await secondListing.reached;
+      firstWrite.release();
+      // Give the first upload every chance to finish and free its name.
+      for (let i = 0; i < 200 && (await readMediaFile(PROJECT_ID)).files.length === 0; i++) await delay(10);
+      await Promise.race([firstPending, delay(100)]);
+      secondListing.release();
+      [first, second] = await Promise.all([firstPending, secondPending]);
+    } finally {
+      firstWrite.release();
+      secondListing.release();
+      mock.restoreAll();
+    }
+
+    assert.equal(first._json.processedFiles[0].path, "/uploads/images/photo.jpg");
+    assert.equal(second._json.processedFiles[0].path, "/uploads/images/photo-1.jpg");
+    assert.equal(await storedWidth("photo.jpg"), 100, "the first upload's file is its own");
+    assert.equal(await storedWidth("photo-1.jpg"), 160, "the second upload's file is its own");
+  });
+
+  it("refuses an upload whose listing never finishes, and lets the project's other uploads go on", async () => {
+    const firstWrite = holdCall("upload");
+    const secondListing = holdCall("list", { nth: 2 });
+    mock.timers.enable({ apis: ["setTimeout"] });
+    let first, second, third;
+    try {
+      // One upload is being stored when the second's listing gets stuck; a third comes after it.
+      const firstPending = upload(await jpegUpload("first.jpg", 100, 80));
+      await firstWrite.reached;
+      const secondPending = upload(await jpegUpload("second.jpg", 100, 80));
+      await secondListing.reached;
+      const thirdPending = upload(await jpegUpload("third.jpg", 100, 80));
+      firstWrite.release();
+
+      let refused = false;
+      secondPending.then(() => (refused = true));
+      mock.timers.tick(59_999);
+      await new Promise(setImmediate);
+      assert.equal(refused, false, "a slow listing gets 60 seconds");
+
+      mock.timers.tick(1);
+      [first, second, third] = await Promise.all([firstPending, secondPending, thirdPending]);
+    } finally {
+      firstWrite.release();
+      secondListing.release();
+      mock.timers.reset();
+      mock.restoreAll();
+    }
+
+    assert.equal(second._status, 500);
+    assert.equal(second._json.error, "Couldn't check the media folder, so nothing was uploaded.");
+    assert.equal(first._status, 201);
+    assert.equal(third._status, 201);
+    const records = (await readMediaFile(PROJECT_ID)).files.map((file) => file.path).sort();
+    assert.deepEqual(records, ["/uploads/images/first.jpg", "/uploads/images/third.jpg"]);
+  });
+
+  it("keeps the names of an image's size copies taken while it is being stored", async () => {
+    // Wide enough for a thumb copy, photo-thumb.jpg, written after the original.
+    const firstWrite = holdCall("upload");
+    let first, second;
+    try {
+      const firstPending = upload(await jpegUpload("photo.jpg", 300, 200));
+      await firstWrite.reached;
+      second = await upload(await jpegUpload("photo-thumb.jpg", 120, 90));
+      firstWrite.release();
+      first = await firstPending;
+    } finally {
+      firstWrite.release();
+      mock.restoreAll();
+    }
+
+    assert.equal(first._json.processedFiles[0].sizes.thumb.path, "/uploads/images/photo-thumb.jpg");
+    assert.equal(second._json.processedFiles[0].path, "/uploads/images/photo-thumb-1.jpg");
+    assert.equal(await storedWidth("photo-thumb.jpg"), 150, "the first image's copy is its own");
+    assert.equal(await storedWidth("photo-thumb-1.jpg"), 120, "the second upload's file is its own");
+  });
+
+  it("frees a name when its upload is done, so it can be used again after a delete", async () => {
+    const first = await upload(await jpegUpload("photo.jpg", 100, 80));
+    assert.equal(first._json.processedFiles[0].path, "/uploads/images/photo.jpg");
+
+    const deleted = await callController(deleteProjectMedia, {
+      params: { projectId: PROJECT_ID, fileId: first._json.processedFiles[0].id },
+    });
+    assert.equal(deleted._status, 200, JSON.stringify(deleted._json));
+
+    const again = await upload(await jpegUpload("photo.jpg", 160, 120));
+    assert.equal(again._json.processedFiles[0].path, "/uploads/images/photo.jpg");
+  });
+
+  it("frees the names of an upload that was refused or failed", async () => {
+    mock.method(testAssetStorage, "upload", async () => {
+      throw new Error("disk full");
+    });
+    let failed;
+    try {
+      failed = await upload(await jpegUpload("photo.jpg", 100, 80));
+    } finally {
+      mock.restoreAll();
+    }
+    assert.equal(failed._status, 400);
+    assert.match(failed._json.rejectedFiles[0].reason, /disk full/);
+
+    const next = await upload(await jpegUpload("photo.jpg", 100, 80));
+    assert.equal(next._json.processedFiles[0].path, "/uploads/images/photo.jpg");
+  });
 });
 
 // ============================================================================
 // updateMediaMetadata
 // ============================================================================
+
+describe("the image sizes an upload makes", () => {
+  const INSTALLED_THEME_JSON = path.join(getThemeDir("__media_test_theme__"), "theme.json");
+  const PROJECT_THEME_JSON = path.join(getProjectDir(PROJECT_FOLDER), "theme.json");
+
+  afterEach(async () => {
+    await fs.remove(path.dirname(INSTALLED_THEME_JSON));
+    await fs.remove(PROJECT_THEME_JSON);
+  });
+
+  /** Uploads a 1200px JPEG under the given project theme; name -> width of the copies made. */
+  async function uploadedSizes(projectTheme) {
+    if (projectTheme !== undefined) {
+      await fs.outputFile(
+        PROJECT_THEME_JSON,
+        typeof projectTheme === "string" ? projectTheme : JSON.stringify({ settings: { imageSizes: projectTheme } }),
+      );
+    }
+    await writeMediaFile(PROJECT_ID, { files: [] });
+    await fs.emptyDir(getProjectImagesDir(PROJECT_FOLDER));
+    const buffer = await createTestJpeg(1200, 800);
+    const res = await callController(uploadProjectMedia, {
+      params: { projectId: PROJECT_ID },
+      files: [
+        {
+          originalname: "sized.jpg",
+          filename: "sized.jpg",
+          mimetype: "image/jpeg",
+          size: buffer.length,
+          path: await stage("sized.jpg", buffer),
+        },
+      ],
+    });
+    assert.equal(res._status, 201, JSON.stringify(res._json));
+    assert.deepEqual(res._json.rejectedFiles, []);
+    const { sizes } = res._json.processedFiles[0];
+    return Object.fromEntries(Object.entries(sizes).map(([name, size]) => [name, size.width]));
+  }
+
+  const APP_SIZES = { thumb: 150, small: 480, medium: 1024 };
+
+  it("come from the project's own theme, not the installed one", async () => {
+    await fs.outputJson(INSTALLED_THEME_JSON, { settings: { imageSizes: { card: { width: 1000 } } } });
+    assert.deepEqual(await uploadedSizes({ card: { width: 500 } }), { thumb: 150, card: 500 });
+  });
+
+  it("come from the project's own theme when that theme isn't installed", async () => {
+    assert.deepEqual(await uploadedSizes({ card: { width: 500 } }), { thumb: 150, card: 500 });
+  });
+
+  it("are the app's when the project's theme has none, whatever the installed one has", async () => {
+    await fs.outputJson(INSTALLED_THEME_JSON, { settings: { imageSizes: { card: { width: 1000 } } } });
+    assert.deepEqual(await uploadedSizes('{ "settings": {} }'), APP_SIZES);
+  });
+
+  it("leave out only the sizes the app can't use", async () => {
+    const sizes = {
+      nothing: null,
+      "../../escape": { width: 300 },
+      wide: { width: 20000 },
+      off: { enabled: false },
+      card: { width: 500, quality: 400 },
+    };
+    assert.deepEqual(await uploadedSizes(sizes), { thumb: 150, card: 500 });
+  });
+
+  it("are the app's when none of the theme's can be used, or its file can't be read", async () => {
+    assert.deepEqual(await uploadedSizes({ wide: { width: 20000 } }), APP_SIZES);
+    assert.deepEqual(await uploadedSizes("{ not json"), APP_SIZES);
+  });
+
+  it("always include a thumbnail", async () => {
+    assert.deepEqual(await uploadedSizes({ thumb: { width: 200, enabled: false } }), { thumb: 200 });
+  });
+});
 
 describe("updateMediaMetadata", () => {
   before(async () => {

@@ -1,5 +1,5 @@
 /**
- * Export viewer path resolution (routes/export.js#resolveExportFile): the
+ * Export viewer path resolution (utils/exportFiles.js#resolveExportFile): the
  * extensionless fallbacks a Clean-URLs export needs, and containment to the
  * selected export directory. Pure function over a tmp publish dir.
  *
@@ -8,15 +8,15 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 
 const TEST_ROOT = path.join(os.tmpdir(), `widgetizer-exportview-test-${Date.now()}`);
 process.env.DATA_ROOT = path.join(TEST_ROOT, "data");
 process.env.THEMES_ROOT = path.join(TEST_ROOT, "themes");
 process.env.NODE_ENV = "test";
 
-const { resolveExportFile } = await import("../routes/export.js");
+const { resolveExportFile } = await import("../utils/exportFiles.js");
 
 const PUBLISH = path.join(TEST_ROOT, "publish");
 const DIR = "site-v1";

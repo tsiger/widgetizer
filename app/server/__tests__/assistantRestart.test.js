@@ -34,7 +34,7 @@ afterAll(async () => {
 });
 
 async function boot() {
-  started = await startOssServer({ defaultPort: 0 });
+  started = await startOssServer({ defaultPort: 0, assistant: true });
   return `http://127.0.0.1:${started.server.address().port}`;
 }
 

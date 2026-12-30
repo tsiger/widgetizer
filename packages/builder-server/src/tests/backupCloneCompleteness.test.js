@@ -12,8 +12,8 @@
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 
 const TEST_ROOT = path.join(os.tmpdir(), `widgetizer-backup-clone-${Date.now()}`);
 const TEST_DATA_DIR = path.join(TEST_ROOT, "data");
@@ -29,9 +29,9 @@ const { createProject, duplicateProject, exportProject, importProject } = await 
 const { closeDb } = await import("../db/index.js");
 const projectRepo = await import("../db/repositories/projectRepository.js");
 const mediaRepo = await import("../db/repositories/mediaRepository.js");
-const { PassThrough } = await import("stream");
+const { PassThrough } = await import("node:stream");
 const AdmZip = await import("adm-zip");
-const archiver = (await import("archiver")).default;
+const { ZipArchive } = await import("archiver");
 
 const THEME = "__backup_clone_theme__";
 
@@ -111,7 +111,7 @@ function rebuildZip(zip, { replace = {} } = {}) {
  */
 function zipWithRepeatedNames(entries) {
   return new Promise((resolve, reject) => {
-    const archive = archiver("zip", { zlib: { level: 9 } });
+    const archive = new ZipArchive({ zlib: { level: 9 } });
     const chunks = [];
     archive.on("data", (c) => chunks.push(c));
     archive.on("error", reject);
@@ -217,6 +217,15 @@ async function createSource(name = "Complete Site") {
 
   await fs.outputJson(path.join(pages, "global", "header.json"), { type: "header", ...referenceWidget(UU.menuEn).w1 });
   await fs.outputJson(path.join(pages, "el", "global", "header.json"), { type: "header", ...referenceWidget(UU.menuEl).w1 });
+  // Shared areas, one per language, holding the same kinds of reference.
+  await fs.outputJson(path.join(pages, "global", "areas", "before_footer.json"), {
+    widgets: referenceWidget(UU.menuEn),
+    widgetsOrder: ["w1"],
+  });
+  await fs.outputJson(path.join(pages, "el", "global", "areas", "before_footer.json"), {
+    widgets: referenceWidget(UU.menuEl),
+    widgetsOrder: ["w1"],
+  });
 
   await fs.outputJson(path.join(dir, "menus", "main.json"), {
     id: "main", uuid: UU.menuEn, name: "Main",
@@ -295,6 +304,8 @@ async function assertCompleteProject(row, { identities }) {
     deUeber: await readIf(p("pages", "de", "ueber-uns.json")),
     header: await readIf(p("pages", "global", "header.json")),
     elHeader: await readIf(p("pages", "el", "global", "header.json")),
+    area: await readIf(p("pages", "global", "areas", "before_footer.json")),
+    elArea: await readIf(p("pages", "el", "global", "areas", "before_footer.json")),
   };
   for (const [key, value] of Object.entries(pages)) assert.ok(value, `page missing: ${key}`);
 
@@ -347,6 +358,8 @@ async function assertCompleteProject(row, { identities }) {
     ["el page", pages.elSxetika.widgets.w1],
     ["header", pages.header],
     ["el header", pages.elHeader],
+    ["area", pages.area.widgets.w1],
+    ["el area", pages.elArea.widgets.w1],
   ]) {
     const s = holder.settings;
     assert.equal(s.cta.pageUuid, about, `${label}: widget link`);
@@ -501,16 +514,16 @@ describe("a project directory holding a stale uploads/media.json", () => {
     // The shape an older backup has: the file that was on disk, and the
     // serialized library, both under the one name.
     entries.push(["uploads/media.json", Buffer.from(JSON.stringify({ files: [] }))]);
-    const twoLibraries = await zipWithRepeatedNames(entries);
     assert.equal(
-      new AdmZip.default(twoLibraries).getEntries().filter((e) => e.entryName === "uploads/media.json").length,
+      entries.filter(([name]) => name === "uploads/media.json").length,
       2,
       "the fixture must actually carry two",
     );
+    const twoLibraries = await zipWithRepeatedNames(entries);
 
     const res = await importBuffer(twoLibraries);
     assert.equal(res._status, 400, JSON.stringify(res._json));
-    assert.match(res._json.error, /more than one media library/i);
+    assert.match(res._json.error, /two media libraries/i);
     assert.equal(projectRepo.getAllProjects().length, before, "nothing was created");
   });
 

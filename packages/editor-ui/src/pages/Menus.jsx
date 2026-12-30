@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { serverErrorMessage } from "../lib/apiFetch";
 import { Link, useNavigate, useLocation, useNavigationType } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ListTree, Trash2, Pencil, CirclePlus, Copy, MoreVertical } from "lucide-react";
@@ -12,6 +13,8 @@ import useFormatDate from "../hooks/useFormatDate";
 import { hasIncompleteReferenceCleanup } from "../lib/referenceCleanupWarning";
 
 import { getAllMenus, deleteMenu, duplicateMenu } from "../queries/menuManager";
+import { createLoadOrder } from "../lib/loadOrder";
+import useOnThemeUpdate from "../hooks/useOnThemeUpdate";
 import { sortItemsByCopyName } from "../utils/copyNameSort";
 
 import useToastStore from "../stores/toastStore";
@@ -37,6 +40,22 @@ export default function Menus() {
   const defaultLanguage = useDefaultLanguage();
   const [activeLanguage, setActiveLanguage] = useListLanguage();
 
+  const [loads] = useState(createLoadOrder);
+  const loadMenus = async () => {
+    const isNewest = loads.start();
+    try {
+      const menuData = await getAllMenus();
+      if (!isNewest()) return;
+      setMenus(menuData);
+    } catch (error) {
+      if (isNewest.superseded()) return;
+      console.error("Failed to load menus:", error);
+      showToast(t("menus.toasts.loadError"), "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Reload menus when navigating to this page or when active project changes.
   // Choosing a language tab replaces the URL in place, which is not a new visit.
   const navigationType = useNavigationType();
@@ -47,6 +66,20 @@ export default function Menus() {
     loadMenus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.key, activeProject?.id]);
+
+  // A theme update can add menus. The list stays as it is if this read fails.
+  useOnThemeUpdate(async () => {
+    const isNewest = loads.start();
+    try {
+      const menuData = await getAllMenus();
+      if (!isNewest()) return;
+      setMenus(menuData);
+      setLoading(false);
+    } catch (error) {
+      console.error("Failed to load menus after a theme update:", error);
+      return false;
+    }
+  });
 
   useEffect(() => {
     function handleClickOutside(event) {
@@ -69,18 +102,6 @@ export default function Menus() {
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, []);
-
-  const loadMenus = async () => {
-    try {
-      const menuData = await getAllMenus();
-      setMenus(menuData);
-    } catch (error) {
-      console.error("Failed to load menus:", error);
-      showToast(t("menus.toasts.loadError"), "error");
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleNewMenu = () => {
     // A new menu belongs to the language being looked at.
@@ -110,7 +131,7 @@ export default function Menus() {
       showToast(t("menus.toasts.duplicateSuccess"), "success");
     } catch (error) {
       console.error("Failed to duplicate menu:", error);
-      showToast(t("menus.toasts.duplicateError"), "error");
+      showToast(serverErrorMessage(error) || t("menus.toasts.duplicateError"), "error");
     }
   };
 

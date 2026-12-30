@@ -46,7 +46,7 @@
     },
     {
       "name": "Abril Fatface",
-      "stack": "\"Abril Fatface\", display",
+      "stack": "\"Abril Fatface\", serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -153,7 +153,7 @@
     },
     {
       "name": "Alfa Slab One",
-      "stack": "\"Alfa Slab One\", display",
+      "stack": "\"Alfa Slab One\", serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -207,7 +207,7 @@
     },
     {
       "name": "Amatic SC",
-      "stack": "\"Amatic SC\", handwriting",
+      "stack": "\"Amatic SC\", cursive",
       "isGoogleFont": true,
       "availableWeights": [
         400,
@@ -362,8 +362,27 @@
       ]
     },
     {
+      "name": "Atkinson Hyperlegible Next",
+      "stack": "\"Atkinson Hyperlegible Next\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
       "name": "Baloo 2",
-      "stack": "\"Baloo 2\", display",
+      "stack": "\"Baloo 2\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400,
@@ -382,7 +401,7 @@
     },
     {
       "name": "Balsamiq Sans",
-      "stack": "\"Balsamiq Sans\", display",
+      "stack": "\"Balsamiq Sans\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400,
@@ -398,7 +417,7 @@
     },
     {
       "name": "Bangers",
-      "stack": "\"Bangers\", display",
+      "stack": "\"Bangers\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -549,6 +568,65 @@
       ]
     },
     {
+      "name": "Bona Nova",
+      "stack": "\"Bona Nova\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        400,
+        700
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "hebrew",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Bricolage Grotesque",
+      "stack": "\"Bricolage Grotesque\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Brygada 1918",
+      "stack": "\"Brygada 1918\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        400,
+        500,
+        600,
+        700
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
       "name": "Cabin",
       "stack": "\"Cabin\", sans-serif",
       "isGoogleFont": true,
@@ -584,7 +662,7 @@
     },
     {
       "name": "Cabin Sketch",
-      "stack": "\"Cabin Sketch\", display",
+      "stack": "\"Cabin Sketch\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400,
@@ -664,7 +742,7 @@
     },
     {
       "name": "Carter One",
-      "stack": "\"Carter One\", display",
+      "stack": "\"Carter One\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -698,7 +776,7 @@
     },
     {
       "name": "Caveat",
-      "stack": "\"Caveat\", handwriting",
+      "stack": "\"Caveat\", cursive",
       "isGoogleFont": true,
       "availableWeights": [
         400,
@@ -715,8 +793,27 @@
       ]
     },
     {
+      "name": "Chakra Petch",
+      "stack": "\"Chakra Petch\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        300,
+        400,
+        500,
+        600,
+        700
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "latin",
+        "latin-ext",
+        "thai",
+        "vietnamese"
+      ]
+    },
+    {
       "name": "Chewy",
-      "stack": "\"Chewy\", display",
+      "stack": "\"Chewy\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -768,7 +865,7 @@
     },
     {
       "name": "Cinzel Decorative",
-      "stack": "\"Cinzel Decorative\", display",
+      "stack": "\"Cinzel Decorative\", serif",
       "isGoogleFont": true,
       "availableWeights": [
         400,
@@ -783,7 +880,7 @@
     },
     {
       "name": "Comfortaa",
-      "stack": "\"Comfortaa\", display",
+      "stack": "\"Comfortaa\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         300,
@@ -791,6 +888,31 @@
         500,
         600,
         700
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Commissioner",
+      "stack": "\"Commissioner\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
       ],
       "defaultWeight": 400,
       "subsets": [
@@ -874,7 +996,7 @@
     },
     {
       "name": "Dancing Script",
-      "stack": "\"Dancing Script\", handwriting",
+      "stack": "\"Dancing Script\", cursive",
       "isGoogleFont": true,
       "availableWeights": [
         400,
@@ -1135,7 +1257,7 @@
     },
     {
       "name": "Forum",
-      "stack": "\"Forum\", display",
+      "stack": "\"Forum\", serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -1223,6 +1345,50 @@
       ]
     },
     {
+      "name": "Gentium Book Plus",
+      "stack": "\"Gentium Book Plus\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        400,
+        700
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "greek-ext",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Geologica",
+      "stack": "\"Geologica\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
       "name": "Glegoo",
       "stack": "\"Glegoo\", serif",
       "isGoogleFont": true,
@@ -1233,6 +1399,20 @@
       "defaultWeight": 400,
       "subsets": [
         "devanagari",
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
+      "name": "Gloock",
+      "stack": "\"Gloock\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        400
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic-ext",
         "latin",
         "latin-ext"
       ]
@@ -1255,6 +1435,47 @@
         "cyrillic-ext",
         "latin",
         "latin-ext"
+      ]
+    },
+    {
+      "name": "Google Sans",
+      "stack": "\"Google Sans\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        400,
+        500,
+        600,
+        700
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "arabic",
+        "armenian",
+        "bengali",
+        "canadian-aboriginal",
+        "cyrillic",
+        "cyrillic-ext",
+        "devanagari",
+        "ethiopic",
+        "georgian",
+        "greek",
+        "greek-ext",
+        "gujarati",
+        "gurmukhi",
+        "hebrew",
+        "kannada",
+        "khmer",
+        "lao",
+        "latin",
+        "latin-ext",
+        "malayalam",
+        "oriya",
+        "sinhala",
+        "symbols",
+        "tamil",
+        "telugu",
+        "thai",
+        "vietnamese"
       ]
     },
     {
@@ -1286,7 +1507,7 @@
     },
     {
       "name": "Great Vibes",
-      "stack": "\"Great Vibes\", handwriting",
+      "stack": "\"Great Vibes\", cursive",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -1317,7 +1538,7 @@
     },
     {
       "name": "Handlee",
-      "stack": "\"Handlee\", handwriting",
+      "stack": "\"Handlee\", cursive",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -1492,7 +1713,7 @@
     },
     {
       "name": "Indie Flower",
-      "stack": "\"Indie Flower\", handwriting",
+      "stack": "\"Indie Flower\", cursive",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -1678,7 +1899,7 @@
     },
     {
       "name": "Kalam",
-      "stack": "\"Kalam\", handwriting",
+      "stack": "\"Kalam\", cursive",
       "isGoogleFont": true,
       "availableWeights": [
         300,
@@ -1861,6 +2082,33 @@
       ]
     },
     {
+      "name": "Libre Caslon Display",
+      "stack": "\"Libre Caslon Display\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        400
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
+      "name": "Libre Caslon Text",
+      "stack": "\"Libre Caslon Text\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        400,
+        700
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
       "name": "Libre Franklin",
       "stack": "\"Libre Franklin\", sans-serif",
       "isGoogleFont": true,
@@ -1932,7 +2180,7 @@
     },
     {
       "name": "Lobster",
-      "stack": "\"Lobster\", display",
+      "stack": "\"Lobster\", serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -1948,7 +2196,7 @@
     },
     {
       "name": "Lobster Two",
-      "stack": "\"Lobster Two\", display",
+      "stack": "\"Lobster Two\", serif",
       "isGoogleFont": true,
       "availableWeights": [
         400,
@@ -2020,7 +2268,7 @@
     },
     {
       "name": "Macondo",
-      "stack": "\"Macondo\", display",
+      "stack": "\"Macondo\", serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -2157,7 +2405,7 @@
     },
     {
       "name": "Monoton",
-      "stack": "\"Monoton\", display",
+      "stack": "\"Monoton\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -2302,6 +2550,122 @@
       ]
     },
     {
+      "name": "Noto Sans Armenian",
+      "stack": "\"Noto Sans Armenian\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "armenian",
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
+      "name": "Noto Sans Ethiopic",
+      "stack": "\"Noto Sans Ethiopic\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "ethiopic",
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
+      "name": "Noto Sans Georgian",
+      "stack": "\"Noto Sans Georgian\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic-ext",
+        "georgian",
+        "greek-ext",
+        "latin",
+        "latin-ext",
+        "math",
+        "symbols"
+      ]
+    },
+    {
+      "name": "Noto Sans Gujarati",
+      "stack": "\"Noto Sans Gujarati\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "gujarati",
+        "latin",
+        "latin-ext",
+        "math",
+        "symbols"
+      ]
+    },
+    {
+      "name": "Noto Sans Gurmukhi",
+      "stack": "\"Noto Sans Gurmukhi\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "gurmukhi",
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
       "name": "Noto Sans Hebrew",
       "stack": "\"Noto Sans Hebrew\", sans-serif",
       "isGoogleFont": true,
@@ -2350,6 +2714,28 @@
       ]
     },
     {
+      "name": "Noto Sans Khmer",
+      "stack": "\"Noto Sans Khmer\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "khmer",
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
       "name": "Noto Sans KR",
       "stack": "\"Noto Sans KR\", sans-serif",
       "isGoogleFont": true,
@@ -2371,6 +2757,50 @@
         "latin",
         "latin-ext",
         "vietnamese"
+      ]
+    },
+    {
+      "name": "Noto Sans Lao",
+      "stack": "\"Noto Sans Lao\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "lao",
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
+      "name": "Noto Sans Myanmar",
+      "stack": "\"Noto Sans Myanmar\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "latin",
+        "latin-ext",
+        "myanmar"
       ]
     },
     {
@@ -2398,6 +2828,28 @@
       ]
     },
     {
+      "name": "Noto Sans Sinhala",
+      "stack": "\"Noto Sans Sinhala\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "latin",
+        "latin-ext",
+        "sinhala"
+      ]
+    },
+    {
       "name": "Noto Sans TC",
       "stack": "\"Noto Sans TC\", sans-serif",
       "isGoogleFont": true,
@@ -2419,6 +2871,28 @@
         "latin",
         "latin-ext",
         "vietnamese"
+      ]
+    },
+    {
+      "name": "Noto Sans Telugu",
+      "stack": "\"Noto Sans Telugu\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "latin",
+        "latin-ext",
+        "telugu"
       ]
     },
     {
@@ -2445,6 +2919,124 @@
         "latin",
         "latin-ext",
         "math",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Noto Serif Display",
+      "stack": "\"Noto Serif Display\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "greek-ext",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Noto Serif JP",
+      "stack": "\"Noto Serif JP\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "japanese",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Noto Serif KR",
+      "stack": "\"Noto Serif KR\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "korean",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Noto Serif SC",
+      "stack": "\"Noto Serif SC\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "chinese-simplified",
+        "cyrillic",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Noto Serif TC",
+      "stack": "\"Noto Serif TC\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "chinese-traditional",
+        "cyrillic",
+        "latin",
+        "latin-ext",
         "vietnamese"
       ]
     },
@@ -2496,7 +3088,7 @@
     },
     {
       "name": "Oleo Script",
-      "stack": "\"Oleo Script\", display",
+      "stack": "\"Oleo Script\", serif",
       "isGoogleFont": true,
       "availableWeights": [
         400,
@@ -2651,7 +3243,7 @@
     },
     {
       "name": "Pacifico",
-      "stack": "\"Pacifico\", handwriting",
+      "stack": "\"Pacifico\", cursive",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -2680,7 +3272,7 @@
     },
     {
       "name": "Patrick Hand",
-      "stack": "\"Patrick Hand\", handwriting",
+      "stack": "\"Patrick Hand\", cursive",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -2694,7 +3286,7 @@
     },
     {
       "name": "Patua One",
-      "stack": "\"Patua One\", display",
+      "stack": "\"Patua One\", serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -2733,6 +3325,45 @@
         "latin",
         "latin-ext",
         "vietnamese"
+      ]
+    },
+    {
+      "name": "Piazzolla",
+      "stack": "\"Piazzolla\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "greek-ext",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Pirata One",
+      "stack": "\"Pirata One\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        400
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "latin",
+        "latin-ext"
       ]
     },
     {
@@ -2862,7 +3493,7 @@
     },
     {
       "name": "Press Start 2P",
-      "stack": "\"Press Start 2P\", display",
+      "stack": "\"Press Start 2P\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -3077,7 +3708,7 @@
     },
     {
       "name": "Righteous",
-      "stack": "\"Righteous\", display",
+      "stack": "\"Righteous\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -3112,6 +3743,31 @@
       ]
     },
     {
+      "name": "Roboto Flex",
+      "stack": "\"Roboto Flex\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
       "name": "Roboto Mono",
       "stack": "\"Roboto Mono\", monospace",
       "isGoogleFont": true,
@@ -3129,6 +3785,32 @@
         "cyrillic",
         "cyrillic-ext",
         "greek",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Roboto Slab",
+      "stack": "\"Roboto Slab\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "greek-ext",
         "latin",
         "latin-ext",
         "vietnamese"
@@ -3201,7 +3883,7 @@
     },
     {
       "name": "Sacramento",
-      "stack": "\"Sacramento\", handwriting",
+      "stack": "\"Sacramento\", cursive",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -3214,7 +3896,7 @@
     },
     {
       "name": "Salsa",
-      "stack": "\"Salsa\", display",
+      "stack": "\"Salsa\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -3248,7 +3930,7 @@
     },
     {
       "name": "Satisfy",
-      "stack": "\"Satisfy\", handwriting",
+      "stack": "\"Satisfy\", cursive",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -3333,7 +4015,7 @@
     },
     {
       "name": "Shrikhand",
-      "stack": "\"Shrikhand\", display",
+      "stack": "\"Shrikhand\", serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -3365,7 +4047,7 @@
     },
     {
       "name": "Sniglet",
-      "stack": "\"Sniglet\", display",
+      "stack": "\"Sniglet\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400,
@@ -3373,6 +4055,78 @@
       ],
       "defaultWeight": 400,
       "subsets": [
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
+      "name": "Sofia Sans",
+      "stack": "\"Sofia Sans\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
+      "name": "Sofia Sans Condensed",
+      "stack": "\"Sofia Sans Condensed\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
+      "name": "Sofia Sans Extra Condensed",
+      "stack": "\"Sofia Sans Extra Condensed\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
         "latin",
         "latin-ext"
       ]
@@ -3519,7 +4273,7 @@
     },
     {
       "name": "Staatliches",
-      "stack": "\"Staatliches\", display",
+      "stack": "\"Staatliches\", sans-serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -3710,6 +4464,29 @@
       ]
     },
     {
+      "name": "Unbounded",
+      "stack": "\"Unbounded\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "latin",
+        "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
       "name": "Varela Round",
       "stack": "\"Varela Round\", sans-serif",
       "isGoogleFont": true,
@@ -3850,7 +4627,7 @@
     },
     {
       "name": "Yeseva One",
-      "stack": "\"Yeseva One\", display",
+      "stack": "\"Yeseva One\", serif",
       "isGoogleFont": true,
       "availableWeights": [
         400
@@ -3861,6 +4638,46 @@
         "cyrillic-ext",
         "latin",
         "latin-ext",
+        "vietnamese"
+      ]
+    },
+    {
+      "name": "Young Serif",
+      "stack": "\"Young Serif\", serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        400
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "latin",
+        "latin-ext"
+      ]
+    },
+    {
+      "name": "Ysabeau",
+      "stack": "\"Ysabeau\", sans-serif",
+      "isGoogleFont": true,
+      "availableWeights": [
+        100,
+        200,
+        300,
+        400,
+        500,
+        600,
+        700,
+        800,
+        900
+      ],
+      "defaultWeight": 400,
+      "subsets": [
+        "cyrillic",
+        "cyrillic-ext",
+        "greek",
+        "latin",
+        "latin-ext",
+        "math",
+        "symbols",
         "vietnamese"
       ]
     },

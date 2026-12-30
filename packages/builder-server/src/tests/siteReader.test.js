@@ -8,8 +8,8 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs-extra";
-import path from "path";
-import os from "os";
+import path from "node:path";
+import os from "node:os";
 
 const TEST_ROOT = path.join(os.tmpdir(), `widgetizer-sitereader-test-${Date.now()}`);
 process.env.DATA_ROOT = path.join(TEST_ROOT, "data");
