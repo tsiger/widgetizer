@@ -29,7 +29,7 @@ describe("RangeInput", () => {
     expect(screen.getByText("px")).toBeInTheDocument();
   });
 
-  it("stores a typed number at once, kept within min and max, and an empty box as min", () => {
+  it("stores a typed number at once, kept within min and max, and lets the user clear before typing", () => {
     const { onChange } = renderRange(40, { min: 10, max: 90 });
     fireEvent.change(numberBox(), { target: { value: "55" } });
     expect(onChange).toHaveBeenLastCalledWith(55);
@@ -40,17 +40,24 @@ describe("RangeInput", () => {
     expect(onChange).toHaveBeenLastCalledWith(90);
     expect(numberBox()).toHaveValue(90);
 
+    // Clearing the input lets the user type a replacement without immediately snapping to min.
+    onChange.mockClear();
     fireEvent.change(numberBox(), { target: { value: "" } });
+    expect(numberBox()).toHaveValue(null);
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Blurring an empty box falls back to min.
+    fireEvent.blur(numberBox());
     expect(onChange).toHaveBeenLastCalledWith(10);
     expect(numberBox()).toHaveValue(10);
   });
 
-  it("stores the shown value again when the number box loses focus", () => {
-    const { onChange } = renderRange(40);
-    fireEvent.change(numberBox(), { target: { value: "60" } });
-    onChange.mockClear();
+  it("does not emit onChange on blur when the value is unchanged", () => {
+    const { onChange } = renderRange(1, { min: 1, max: 2 });
+    fireEvent.change(numberBox(), { target: { value: "" } });
     fireEvent.blur(numberBox());
-    expect(onChange).toHaveBeenCalledWith(60);
+    expect(numberBox()).toHaveValue(1);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("follows the stored value when it changes from outside", () => {
