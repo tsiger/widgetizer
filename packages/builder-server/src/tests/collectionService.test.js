@@ -469,20 +469,20 @@ describe("normalize + render helpers (pure)", () => {
     assert.equal(normalized.title, "T");
   });
 
-  it("prepareCollectionItemForRender resolves a dead page link to empty", () => {
+  it("prepareCollectionItemForRender resolves a dead page link to empty", async () => {
     const item = { slug: "p", settings: { title: "T", cta: { href: "old.html", pageUuid: "missing" } } };
-    const out = svc.prepareCollectionItemForRender(item, NEWS_SCHEMA, new Map(), "");
+    const out = await svc.prepareCollectionItemForRender(item, NEWS_SCHEMA, new Map(), "");
     assert.equal(out.settings.cta.href, ""); // deleted page → cleared
   });
 
-  it("prepareCollectionItemForRender depth-prefixes a resolved page link", () => {
+  it("prepareCollectionItemForRender depth-prefixes a resolved page link", async () => {
     const pages = new Map([["pg", { slug: "about" }]]);
     const item = { slug: "p", settings: { title: "T", cta: { href: "", pageUuid: "pg" } } };
-    const out = svc.prepareCollectionItemForRender(item, NEWS_SCHEMA, pages, "../");
+    const out = await svc.prepareCollectionItemForRender(item, NEWS_SCHEMA, pages, "../");
     assert.equal(out.settings.cta.href, "../about.html");
   });
 
-  it("prepareCollectionItemForRender emits extensionless page and item links when menuDeps.cleanUrls is on", () => {
+  it("prepareCollectionItemForRender emits extensionless page and item links when menuDeps.cleanUrls is on", async () => {
     const pages = new Map([["p1", { slug: "about" }], ["ph", { slug: "index" }]]);
     const itemsByUuid = new Map([["i1", { slugPrefix: "news", slug: "beta" }]]);
     const item = {
@@ -500,7 +500,7 @@ describe("normalize + render helpers (pure)", () => {
       ...NEWS_SCHEMA,
       settings: [...NEWS_SCHEMA.settings, { type: "link", id: "home" }, { type: "link", id: "other" }, { type: "link", id: "typed" }],
     };
-    const out = svc.prepareCollectionItemForRender(item, schema, pages, "../", {
+    const out = await svc.prepareCollectionItemForRender(item, schema, pages, "../", {
       menuMaps: null,
       collectionItemsByUuid: itemsByUuid,
       cleanUrls: true,
@@ -511,10 +511,10 @@ describe("normalize + render helpers (pure)", () => {
     assert.equal(out.settings.typed.href, "../contact.html");
   });
 
-  it("prepareCollectionItemForRender keeps .html when menuDeps.cleanUrls is absent", () => {
+  it("prepareCollectionItemForRender keeps .html when menuDeps.cleanUrls is absent", async () => {
     const pages = new Map([["p1", { slug: "about" }]]);
     const item = { id: "a", slug: "a", settings: { title: "A", cta: { pageUuid: "p1", href: "x.html", text: "A", target: "_self" } } };
-    const out = svc.prepareCollectionItemForRender(item, NEWS_SCHEMA, pages, "", {
+    const out = await svc.prepareCollectionItemForRender(item, NEWS_SCHEMA, pages, "", {
       menuMaps: null,
       collectionItemsByUuid: new Map(),
     });

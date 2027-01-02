@@ -60,7 +60,14 @@ export function registerCollectionFilter(engine) {
       options.limit = slice.limit;
     }
 
-    // Returning a Promise makes this an async filter; LiquidJS awaits it.
-    return loader(collectionType, options);
+    // Returning a Promise makes this an async filter; LiquidJS awaits it. The
+    // render limit is told when the wait ends, so that filters after this one in
+    // the same step count as work, not as part of the wait.
+    const items = loader(collectionType, options);
+    if (typeof items?.then !== "function") return items;
+    return items.then((loaded) => {
+      this.context.renderLimit.check(performance.now());
+      return loaded;
+    });
   });
 }

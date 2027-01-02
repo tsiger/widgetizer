@@ -205,6 +205,32 @@ describe("cleanupRichtextLinkRefs (delete → unwrap)", () => {
     const html = '<a href="x.html" data-page-uuid="p1">keep</a>';
     expect(cleanupRichtextLinkRefs(html, { pageUuids: new Set(["other"]) })).toBe(html);
   });
+  it("unwraps only the deleted targets' anchors among several, of both kinds", () => {
+    const html =
+      '<p><a data-page-uuid="p1">one</a> <a data-page-uuid="p2">two</a> <a href="https://x.y">three</a> ' +
+      '<a data-collection-item-uuid="i1"><strong>four</strong></a></p>';
+    expect(cleanupRichtextLinkRefs(html, { pageUuids: new Set(["p1"]), itemUuids: new Set(["i1"]) })).toBe(
+      '<p>one <a data-page-uuid="p2">two</a> <a href="https://x.y">three</a> <strong>four</strong></p>',
+    );
+  });
+  it("takes a ref only from the attribute itself, not from text inside another one", () => {
+    const html = `<a title='data-page-uuid="p1"' href="x.html">keep</a>`;
+    expect(cleanupRichtextLinkRefs(html, { pageUuids: new Set(["p1"]) })).toBe(html);
+  });
+  it("unwraps an anchor whose title holds a >", () => {
+    const html = '<a title="a > b" data-page-uuid="p1">t</a>';
+    expect(cleanupRichtextLinkRefs(html, { pageUuids: new Set(["p1"]) })).toBe("t");
+  });
+  it("keeps the closing tag of a link that follows an unclosed one", () => {
+    const html = '<a data-page-uuid="p1">one <a data-page-uuid="p2">two</a>';
+    expect(cleanupRichtextLinkRefs(html, { pageUuids: new Set(["p1"]) })).toBe('one <a data-page-uuid="p2">two</a>');
+  });
+  it("stays fast on a very long run of unfinished links", () => {
+    const start = performance.now();
+    cleanupRichtextLinkRefs("<a ".repeat(65_000), { pageUuids: new Set(["p1"]) });
+    cleanupRichtextLinkRefs('<a data-page-uuid="p1">'.repeat(8_000), { pageUuids: new Set(["p1"]) });
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
 });
 
 describe("remapRichtextLinkRefs (duplication / seed)", () => {

@@ -122,7 +122,7 @@ See [multilingual domain rules](domain/multilingual.md), [theme strings](domain/
 | `config.js` | Roots + path helpers (`DATA_DIR`, `APP_ROOT`, theme/locale/core-widget dirs, static dist) |
 | `utils/mimeTypes.js` | Thin wrapper over `@widgetizer/core/mimeTypes` (`ALLOWED_MIME_TYPES`, `getContentType()`, `getMediaCategory()`) |
 | `utils/pathSecurity.js` | Thin wrapper over `@widgetizer/core/pathSecurity` (`isWithinDirectory()`), plus `isSafePathSegment()` for request/file-sourced folder names (slugs, theme and preset names) |
-| `utils/zipSafety.js` | Bounded ZIP reading/extraction (`openZip`, `extractZipSafely`, `readZipEntry`, `UnsafeZipError`): refuses ZIP bombs by compression ratio and unpack budget |
+| `utils/zipSafety.js` | Bounded ZIP reading/extraction (`openZip`, `extractZipSafely`, `readZipEntry`, `UnsafeZipError`): refuses ZIP bombs by compression ratio and unpack budget, too many files or folders, and JSON files too large to read |
 | `utils/backupContentChecks.js` | Validates restored content JSON, media paths and collection item slugs (`mediaLibraryProblem`, `contentFilesProblem`) |
 | `utils/uploadFileName.js` | `normalizeUploadName()` — keeps the words of an uploaded file name, capped at `MAX_UPLOAD_NAME_LENGTH` |
 | `utils/contentLanguage.js` | `requestLanguage(req, res)` (`?language=` / `body.language`), `projectLanguages()`, `projectLanguageContexts()`, `languageFoldersIn()` |
@@ -130,7 +130,7 @@ See [multilingual domain rules](domain/multilingual.md), [theme strings](domain/
 | `utils/slugHelpers.js` | `sanitizeSlug()`, `generateUniqueSlug()` |
 | `utils/linkEnrichment.js` | Stable-reference enrichment, remapping on duplicate/clone, and cleanup of links to deleted pages/items/menus |
 | `utils/themeSeedRoots.js` | Resolves bundled seed theme folders (`resolveSeedThemeDir`, `listSeedThemeIds`) |
-| `services/contentCoordination.js` | `withContentWriteLock()` — the per-project section content writes, media deletion and language removal share; re-checks language (`assertLanguageStillEnabled`) and referenced media (`assertIntroducedMediaExists`, `verifyFileUnused`) inside it |
+| `services/contentCoordination.js` | `withContentWriteLock()` — the per-project section content writes, media deletion, language removal and project deletion share; refuses a write to a project from the moment its deletion starts (`withProjectDeletion`, 404), and re-checks language (`assertLanguageStillEnabled`) and referenced media (`assertIntroducedMediaExists`, `verifyFileUnused`) inside it |
 | `services/themeSettingChanges.js` | `readThemeSettingChanges()` / `mergeThemeSettingChanges()` — change-only theme-settings saves |
 | `services/siteStringsService.js` | `loadSiteStrings()` — core + theme visitor dictionaries per language |
 | `utils/semver.js` | `parseVersion()`, `compareVersions()`, `isNewerVersion()`, `sortVersions()`, `getLatestVersion()` |

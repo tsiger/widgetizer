@@ -42,7 +42,7 @@ The schema tells Widgetizer what settings to show in the editor and what block t
 - `settings`: Array of widget-level settings (background color, layout options, etc.)
 - `blocks`: Array of block type definitions (for repeatable content)
 - `defaultBlocks`: Array of block instances to pre-populate when the widget is added
-- `maxBlocks`: Maximum number of blocks allowed (integer). When omitted or `0`, blocks are unlimited
+- `maxBlocks`: Maximum number of blocks allowed (integer). When omitted or `0`, the limit is the 500 blocks any widget can have
 - `aliases`: Array of alternative names for AI/search ("quote", "review", "feedback")
 - `collection`: For a widget that lists collection items, which collection it lists and, optionally, which setting holds items per page — `{ "type": "news", "perPageSetting": "limit" }`. See below
 

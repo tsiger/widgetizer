@@ -3,7 +3,7 @@ import { body } from "express-validator";
 import * as pageController from "../controllers/pageController.js";
 import { stripHtmlToText } from "../services/sanitizationService.js";
 import { resolveActiveProject } from "../middleware/resolveActiveProject.js";
-import { segmentParam, segmentBody } from "../middleware/slugValidators.js";
+import { segmentParam, segmentBody, segmentsToDelete } from "../middleware/slugValidators.js";
 import { validateRequest } from "../middleware/validateRequest.js";
 
 import { standardJsonParser, editorJsonParser } from "../middleware/jsonParser.js";
@@ -56,8 +56,7 @@ router.delete("/:id", [segmentParam("id")], validateRequest, pageController.dele
 router.post(
   "/bulk-delete",
   standardJsonParser,
-  [body("pageIds").isArray({ min: 1 }).withMessage("At least one page ID is required."), segmentBody("pageIds.*")],
-  validateRequest,
+  segmentsToDelete("pageIds"),
   pageController.bulkDeletePages,
 );
 

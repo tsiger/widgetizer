@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { getProjectDir, getPublishDir, APP_ROOT, DATA_DIR, STATIC_CORE_ASSETS_DIR } from "../config.js";
 import { isWithinDirectory } from "../utils/pathSecurity.js";
-import { withoutServerPaths } from "../utils/serverPaths.js";
+import { withoutServerPaths } from "@widgetizer/render-engine";
 import { createKeyedSerializer } from "../utils/serializeByKey.js";
 import { getProjectFolderName } from "../utils/projectHelpers.js";
 import { handleProjectResolutionError } from "../utils/projectErrors.js";

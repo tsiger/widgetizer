@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Hash, TokenKind, toValueSync } from "liquidjs";
+import { effectiveMaxBlocks } from "@widgetizer/core/blockLimits";
 import { createLiquidEngine } from "@widgetizer/render-engine";
 import { splitAssetRef } from "@widgetizer/core/assetUrl";
 import { isValidLanguageCode } from "@widgetizer/core/languages";
@@ -1375,7 +1376,7 @@ export function validateTheme(dir) {
     }
 
     if (schema.maxBlocks !== undefined && (typeof schema.maxBlocks !== "number" || schema.maxBlocks < 0)) {
-      error(file, "blocks-shape", '"maxBlocks" must be a number (0 or omitted means unlimited).');
+      error(file, "blocks-shape", '"maxBlocks" must be a number (0 or omitted means the 500 any widget can have).');
     }
     if (schema.defaultBlocks !== undefined) {
       if (!Array.isArray(schema.defaultBlocks))
@@ -1663,15 +1664,12 @@ export function validateTheme(dir) {
       checkSettingValues(file, block.settings, blockDefinitions, blockWhere);
       checkLinkTargets(file, blockWhere, blockDefinitions, block.settings, pageSlugs, menuIds);
     }
-    if (
-      typeof definitions.maxBlocks === "number" &&
-      definitions.maxBlocks > 0 &&
-      orderList.length > definitions.maxBlocks
-    ) {
+    const maxBlocks = effectiveMaxBlocks(definitions);
+    if (orderList.length > maxBlocks) {
       warn(
         file,
         "template-shape",
-        `${where} has ${orderList.length} blocks; the widget's maxBlocks is ${definitions.maxBlocks}.`,
+        `${where} has ${orderList.length} blocks; the most it can have is ${maxBlocks}.`,
       );
     }
   }

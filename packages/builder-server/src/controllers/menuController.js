@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { stripHtmlToText } from "../services/sanitizationService.js";
+import { pauseIfDue, stripHtmlToText } from "../services/sanitizationService.js";
 import { LIMIT_KEYS, MAX_MENU_ITEMS, MAX_MENU_DEPTH } from "@widgetizer/core/adapters";
 import { generateUniqueSlug } from "../utils/slugHelpers.js";
 import { generateCopyName } from "../utils/namingHelpers.js";
@@ -11,6 +11,8 @@ import {
   isLanguageStillEnabled,
 } from "../services/contentCoordination.js";
 import { cleanupDeletedMenuReferences, referenceCleanupWarnings } from "../utils/linkEnrichment.js";
+import { handleProjectResolutionError } from "../utils/projectErrors.js";
+import { contentJson } from "../utils/contentJson.js";
 
 async function listMenuIds(storage, scope, lang) {
   const files = await storage.list(scope, menusDir(lang));
@@ -19,7 +21,7 @@ async function listMenuIds(storage, scope, lang) {
 
 /** The bare write. Only the uuid backfill below uses it — see writeMenu. */
 const writeMenuRaw = (storage, scope, menu, lang) =>
-  storage.write(scope, menuKey(menu.id, lang), JSON.stringify(withoutLanguage(menu), null, 2));
+  storage.write(scope, menuKey(menu.id, lang), contentJson(withoutLanguage(menu)));
 
 /**
  * A menu lives in its language's folder, so removing that language deletes it. A
@@ -75,16 +77,19 @@ async function resolveMaxMenuItems(req) {
  * is depth/count-bounded by validateMenuTree before this runs, so the recursion
  * is safe (depth <= MAX_MENU_DEPTH).
  * @param {Array} items - Array of menu item objects
- * @returns {Array} Sanitized items
+ * @returns {Promise<Array>} Sanitized items
  */
-function sanitizeMenuItems(items) {
+async function sanitizeMenuItems(items) {
   if (!Array.isArray(items)) return [];
-  return items.map((item) => ({
-    ...item,
-    label: typeof item.label === "string" ? stripHtmlToText(item.label) : "",
-    link: typeof item.link === "string" ? stripHtmlToText(item.link) : "",
-    items: sanitizeMenuItems(item.items),
-  }));
+  const sanitized = [];
+  for (const item of items) {
+    const label = typeof item.label === "string" ? stripHtmlToText(item.label) : "";
+    await pauseIfDue();
+    const link = typeof item.link === "string" ? stripHtmlToText(item.link) : "";
+    await pauseIfDue();
+    sanitized.push({ ...item, label, link, items: await sanitizeMenuItems(item.items) });
+  }
+  return sanitized;
 }
 
 /**
@@ -145,6 +150,7 @@ export async function getAllMenus(req, res) {
 
     res.json(menus);
   } catch (error) {
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error reading menus:", error);
     res.status(500).json({ error: "Failed to get menus" });
   }
@@ -194,6 +200,7 @@ export async function createMenu(req, res) {
     if (error?.code === "LANGUAGE_REMOVED") {
       return res.status(error.statusCode).json({ error: "Language removed", message: error.message, code: error.code, language: error.language });
     }
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error creating menu:", error);
     res.status(500).json({ error: "Failed to create menu" });
   }
@@ -245,6 +252,7 @@ export async function deleteMenu(req, res) {
     const warnings = referenceCleanupWarnings(incomplete);
     res.json({ success: true, ...(warnings ? { warnings } : {}) });
   } catch (error) {
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error deleting menu:", error);
     res.status(500).json({ error: "Failed to delete menu" });
   }
@@ -328,7 +336,7 @@ export async function updateMenu(req, res) {
         return res.status(422).json({ error: msg });
       }
 
-      menuData.items = sanitizeMenuItems(menuData.items);
+      menuData.items = await sanitizeMenuItems(menuData.items);
 
       // Validate: every item must have a label
       if (!allItemsHaveLabels(menuData.items)) {
@@ -353,6 +361,7 @@ export async function updateMenu(req, res) {
     if (error?.code === "LANGUAGE_REMOVED") {
       return res.status(error.statusCode).json({ error: "Language removed", message: error.message, code: error.code, language: error.language });
     }
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error updating menu:", error);
     res.status(500).json({ error: "Failed to update menu" });
   }
@@ -443,6 +452,7 @@ export async function duplicateMenu(req, res) {
     if (error?.code === "LANGUAGE_REMOVED") {
       return res.status(error.statusCode).json({ error: "Language removed", message: error.message, code: error.code, language: error.language });
     }
+    if (handleProjectResolutionError(res, error)) return;
     console.error("Error duplicating menu:", error);
     res.status(500).json({ error: "Failed to duplicate menu" });
   }

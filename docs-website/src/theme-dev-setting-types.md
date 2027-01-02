@@ -61,7 +61,7 @@ For how settings map into templates and CSS variables, see [Theme Manifest & Set
 }
 ```
 
-**`richtext`:** Rich text editor with bold, italic, and link formatting. Outputs HTML.
+**`richtext`:** Rich text editor with bold, italic, and link formatting. Outputs HTML. One value can hold up to 200,000 characters, HTML tags included; a longer one is shown as plain text without its formatting.
 
 ```json
 {

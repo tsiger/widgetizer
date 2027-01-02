@@ -345,6 +345,26 @@ With focus on an item of a project's ⋮ menu, Escape closes the menu and focus 
 
 **Start:** [SplitButton.jsx](../packages/editor-ui/src/components/ui/SplitButton.jsx) as the model. **Source:** review of PR #258, 2026-12-08.
 
+#### R-UPLOADDELETE · An upload brings back an empty folder of a deleted project
+
+**Deferred · Low · Shared**
+
+Saves and a project's deletion take turns, but uploads don't take that section. Deleting a project while three images uploaded brought its folder back in 14 of 16 tries, every time with only an empty `uploads/images`; no page, setting or image was left. The app doesn't show the folder. Check that the project still exists just before an upload writes, and don't hold the content section while images are resized: that would make every save wait for the upload.
+
+**Done when:** Deleting a project during an upload leaves no folder, the upload says the project was deleted, and saves don't wait for uploads.
+
+**Start:** `uploadProjectMedia` in [mediaController.js](../packages/builder-server/src/controllers/mediaController.js), `withContentWriteLock` in [contentCoordination.js](../packages/builder-server/src/services/contentCoordination.js), [deletedProjectSaves.test.js](../packages/builder-server/src/tests/deletedProjectSaves.test.js). **Source:** deletion checks for #305, 2026-12-26.
+
+#### R-DUPBUSY · Duplicating a project shows no progress and hides the reason when it fails
+
+**Deferred · Low · OSS**
+
+`handleDuplicate` in `Projects.jsx` gives no sign that a copy is being made, so on a large project a user may open the ⋮ menu and choose Duplicate again, and gets two copies. Export on the same menu keeps `exportingProjectId` and disables its item. A failure shows only `projects.toasts.duplicateError`: the server's reason ("This project was deleted, so no copy was made.") is dropped, while Pages, Menus and Collections show theirs through `serverErrorMessage`.
+
+**Done when:** The copy's progress shows, Duplicate is disabled for that project meanwhile, and a failure shows the server's message, with tests.
+
+**Start:** [Projects.jsx](../app/src/pages/Projects.jsx). **Source:** project folder checks for #305, 2026-12-26.
+
 #### R-STALEREAD · A tab can read the data of another active project
 
 **Deferred · Low · OSS**

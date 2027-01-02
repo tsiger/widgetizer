@@ -503,3 +503,36 @@ describe("generateIssuesReport", () => {
     assert.ok(report.includes("contact.html"));
   });
 });
+
+// ============================================================================
+// Very large pages
+// ============================================================================
+
+describe("the report of a very large page", () => {
+  const document = (body) => `<!DOCTYPE html>\n<html lang="en">\n<head><title>T</title></head>\n<body>\n${body}\n</body>\n</html>`;
+  const image = '<img src="a.jpg" alt="">';
+  const reportOf = (issues) => generateIssuesReport([{ page: "p", filename: "p.html", issues }]);
+
+  it("shows the part of a long line the issue is in", async () => {
+    const { issues } = await validateHtml(document(`<p>${"a".repeat(5000)}</p>${image}<p>${"b".repeat(5000)}</p>`), "p");
+    const [issue] = issues.filter((entry) => entry.ruleId === "widgetizer/img-empty-alt");
+    const { code } = issue.sourceSnippet.find((line) => line.isError);
+    assert.ok(code.includes(image), code);
+    assert.ok(code.startsWith("…") && code.endsWith("…"));
+    assert.ok(code.length < 500);
+  });
+
+  it("stays small with many issues on one line, and says how many are left out", async () => {
+    const { issues } = await validateHtml(document(image.repeat(2000)), "p");
+    const report = reportOf(issues);
+    assert.ok(report.length < 5_000_000, `${report.length} characters`);
+    assert.match(report, new RegExp(`${issues.length} issues found`));
+    assert.match(report, new RegExp(`${(issues.length - 500).toLocaleString("en")} more issues on this page`));
+  });
+
+  it("gives each image its line and column", async () => {
+    const { issues } = await validateHtml(document(`${image}\n<p>x</p>\n<p>${image}${image}</p>`), "p");
+    const places = issues.filter((entry) => entry.ruleId === "widgetizer/img-empty-alt").map(({ line, column }) => [line, column]);
+    assert.deepEqual(places, [[5, 1], [7, 4], [7, 28]]);
+  });
+});

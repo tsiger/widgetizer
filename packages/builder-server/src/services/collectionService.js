@@ -47,6 +47,7 @@ import {
   sanitizeVideoPath,
   stripHtmlToText,
 } from "./sanitizationService.js";
+import { contentJson } from "../utils/contentJson.js";
 
 const SLUG_RE = /^[a-z0-9-]+$/;
 const ALLOWED_SORTS = ["manual", "created_desc", "created_asc", "title_asc", "title_desc", "date_desc", "date_asc"];
@@ -890,8 +891,8 @@ export function buildCollectionItemData(schema, input, existingItem = null) {
 }
 
 /**
- * Read `_order.json`, apply `transform(order)`, prune slugs whose item file no
- * longer exists, and write back (Section 15). Crash-safety is the adapter's job:
+ * Read `_order.json`, apply `transform(order)`, keep each slug whose item file
+ * exists once, and write back (Section 15). Crash-safety is the adapter's job:
  * LocalStorageAdapter.write is atomic (temp-file + rename), so this service stays
  * adapter-agnostic and never does the temp-file dance itself.
  */
@@ -902,10 +903,10 @@ async function rewriteOrder(storage, scope, collectionType, transform, lang) {
 
   const next = transform([...order]);
   const pruned = [];
-  for (const slug of next) {
+  for (const slug of new Set(next)) {
     if (await storage.exists(scope, itemKey(collectionType, slug, lang))) pruned.push(slug);
   }
-  await storage.write(scope, orderKey(collectionType, lang), JSON.stringify({ order: pruned }, null, 2));
+  await storage.write(scope, orderKey(collectionType, lang), contentJson({ order: pruned }));
 }
 
 /** Delete any sibling file sharing this item's uuid at a different slug — the
@@ -950,7 +951,7 @@ export async function writeCollectionItem(storage, scope, collectionType, item, 
 
   // storage.write creates parent directories as needed (no ensureDir).
   const { language: _language, ...persisted } = item;
-  await storage.write(scope, targetKey, JSON.stringify(persisted, null, 2));
+  await storage.write(scope, targetKey, contentJson(persisted));
 
   if (isRename) {
     await storage.delete(scope, itemKey(collectionType, previousSlug, lang));
@@ -1106,7 +1107,7 @@ export async function duplicateCollectionItem(storage, scope, collectionType, so
     settings,
   };
 
-  await storage.write(scope, itemKey(collectionType, newSlug, lang), JSON.stringify(item, null, 2));
+  await storage.write(scope, itemKey(collectionType, newSlug, lang), contentJson(item));
 
   await rewriteOrder(
     storage,
@@ -1172,7 +1173,7 @@ export async function createItemLanguageVersion(
     settings: { ...(source.settings || {}) },
   };
 
-  await storage.write(scope, itemKey(collectionType, newSlug, toLang), JSON.stringify(item, null, 2));
+  await storage.write(scope, itemKey(collectionType, newSlug, toLang), contentJson(item));
   await rewriteOrder(storage, scope, collectionType, (order) => [...order, newSlug], toLang);
 
   // The source is not rewritten to record the group: it already answers to its
@@ -1188,7 +1189,10 @@ export async function createItemLanguageVersion(
  */
 export async function reorderCollectionItems(storage, scope, collectionType, order, lang) {
   const desired = Array.isArray(order) ? order : [];
-  await rewriteOrder(storage, scope, collectionType, () => desired, lang);
+  // One listing drops the unknown slugs of a long list, instead of a lookup for each.
+  const files = new Set(await listItemFileNames(storage, scope, collectionType, lang));
+  const known = desired.filter((slug) => files.has(`${slug}.json`));
+  await rewriteOrder(storage, scope, collectionType, () => known, lang);
   return { order: desired };
 }
 
@@ -1292,9 +1296,9 @@ export function resolveCollectionItemLinks(
  *   `menu`-type settings into menu objects, and to pick the href shape of every
  *   uuid-resolved link. When omitted, menu settings pass through unresolved
  *   (back-compat) and links keep `.html`.
- * @returns {object} resolved + sanitized clone
+ * @returns {Promise<object>} resolved + sanitized clone
  */
-export function prepareCollectionItemForRender(
+export async function prepareCollectionItemForRender(
   item,
   schema,
   pagesByUuid,
@@ -1329,7 +1333,7 @@ export function prepareCollectionItemForRender(
       language: menuDeps.language || "",
     });
   }
-  sanitizeCollectionItemData(resolved, schema);
+  await sanitizeCollectionItemData(resolved, schema);
   // Resolve embedded media paths in richtext fields to the render mode's served base
   // (preview → live media URL, publish → assets/), so an inserted <img> loads without
   // the theme author wiring anything in the template. Runs after sanitize, on the clone.

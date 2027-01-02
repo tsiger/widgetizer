@@ -125,8 +125,10 @@ function makeCollectionItemsLoaderFactory({ storage, scope, reader, languageCont
       if (offset) valid = valid.slice(offset);
       if (limit != null) valid = valid.slice(0, limit);
 
-      const result = valid.map((item) => {
-        const resolved = prepareCollectionItemForRender(item, schema, pagesByUuid, outputPathPrefix, menuDeps, {
+      // One after another: preparing an item pauses when a lot of text has been cleaned.
+      const result = [];
+      for (const item of valid) {
+        const resolved = await prepareCollectionItemForRender(item, schema, pagesByUuid, outputPathPrefix, menuDeps, {
           imagePath: imageBasePath,
           filePath: fileBasePath,
           publishedImageName,
@@ -139,7 +141,7 @@ function makeCollectionItemsLoaderFactory({ storage, scope, reader, languageCont
               defaultLanguage,
             })
           : null;
-        return {
+        result.push({
           id: resolved.id,
           uuid: resolved.uuid,
           slug: resolved.slug,
@@ -147,8 +149,8 @@ function makeCollectionItemsLoaderFactory({ storage, scope, reader, languageCont
           created: resolved.created,
           updated: resolved.updated,
           settings: resolved.settings,
-        };
-      });
+        });
+      }
 
       if (globals.collectionCache) globals.collectionCache.set(cacheKey, result);
       return result;

@@ -77,7 +77,7 @@ Assess visible focus, semantic controls, accessible names, responsive overflow, 
 ## Known limits of the platform
 
 - Import checks do not validate widget schemas, screenshots, Liquid output, locale coverage, or item-template existence.
-- Widget settings and block data have no complete save-time schema validation. `maxBlocks` is an editor limit, not a server rule.
+- Widget settings and block data have no complete save-time schema validation. `maxBlocks` is an editor limit, not a server rule; the only server rule is 500 blocks for any widget. The app also stops a widget, layout or item template after 3 seconds, or when a range or filter makes a huge amount of data (a range over 2 million entries, for example), and refuses a template file longer than 200,000 characters.
 - An unknown filter is skipped without an error, and an unknown tag argument is ignored. The app will not tell you; the validator will.
 - Asset queues and exported widget file names can collide; asset origin inside an isolated snippet differs from a widget's top-level template.
 - The core menu snippet emits three nesting levels. The app accepting deeper data does not mean a theme renders it.

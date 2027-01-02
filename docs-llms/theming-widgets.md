@@ -871,10 +871,10 @@ Add `"supportsTransparentHeader": true` to a widget's `schema.json` to make it a
 
 ### Block Limits
 
-Use `maxBlocks` to limit how many blocks a widget can contain (works for page and global widgets).
+Use `maxBlocks` to limit how many blocks a widget can contain (works for page and global widgets). Without it, or above it, the limit is 500 blocks: the renderer shows a widget with more as an error, and an export is refused.
 
 - **Location**: top level of `schema.json`.
-- **Behavior**: omitted or `0` means unlimited (backward compatible).
+- **Behavior**: omitted or `0` means the 500 that any widget can have.
 - **UI effect**: when the limit is reached, "Add block" buttons and insertion zones hide, "Duplicate" is disabled, and a counter (e.g. "5/5") appears.
 - **Existing content**: if a widget already has more blocks than the limit, existing blocks are preserved but no new ones can be added.
 

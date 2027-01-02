@@ -20,16 +20,17 @@ import { getAllProjects, getProjectById } from "../db/repositories/projectReposi
 import { handleProjectResolutionError } from "../utils/projectErrors.js";
 import { sortVersions, getLatestVersion, isValidVersion, isNewerVersion } from "../utils/semver.js";
 import { hasAvailableUpdate } from "../utils/updateStatus.js";
-import { findThemeTextProblems } from "../utils/themeTextChecks.js";
+import { themeTextProblemsByFile } from "../utils/themeTextChecks.js";
 import { isSafePathSegment } from "../utils/pathSecurity.js";
 import { readPresetSettings } from "../utils/presetSettings.js";
-import { extractZipSafely, openZip, readZipEntry, UnsafeZipError } from "../utils/zipSafety.js";
+import { extractZipSafely, MAX_JSON_BYTES, openZip, readZipEntry, UnsafeZipError } from "../utils/zipSafety.js";
 import { ZIP_MIME_TYPES } from "../utils/mimeTypes.js";
 import { updateThemeSettingsMediaUsage, extractMediaPathsFromThemeSettings } from "../services/mediaUsageService.js";
 import { withContentWriteLock, assertIntroducedMediaExists } from "../services/contentCoordination.js";
 import { mergeThemeSettingChanges, readThemeSettingChanges } from "../services/themeSettingChanges.js";
 import { validateThemeCollectionSchemas } from "../services/collectionService.js";
 import { readAppSettingsFile } from "./appSettingsController.js";
+import { contentJson } from "../utils/contentJson.js";
 
 const CORE_WIDGET_LOCALES_DIR = path.join(CORE_WIDGETS_DIR, "locales");
 const THEME_SOURCE_CACHE_TTL_MS = 5000;
@@ -1294,13 +1295,16 @@ export async function handleThemeUpload(req, res, next) {
  * @param {string} themeDir - the unpacked theme
  * @param {string[]} versions - the update folders to check; "" is the theme itself
  */
-function themeTextRefusal(themeDir, versions) {
-  const errors = versions.flatMap((version) => {
+async function themeTextRefusal(themeDir, versions) {
+  const errors = [];
+  for (const version of versions) {
     const folder = version && `updates/${version}/`;
-    return findThemeTextProblems(path.join(themeDir, folder)).map(
-      ({ file, field, message }) => `${folder}${file}: "${field}" ${message}`,
-    );
-  });
+    for (const problems of themeTextProblemsByFile(path.join(themeDir, folder))) {
+      for (const { file, field, message } of problems) errors.push(`${folder}${file}: "${field}" ${message}`);
+      // Other requests are answered between files.
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
   if (errors.length === 0) return null;
   const more = errors.length > 2 ? [`and ${errors.length - 2} more`] : [];
   return { message: `Invalid theme: ${[...errors.slice(0, 2), ...more].join("; ")}.`, errors };
@@ -1617,7 +1621,7 @@ export async function uploadTheme(req, res) {
           // Ignore if doesn't exist
         }
 
-        const textRefusal = themeTextRefusal(extractedThemeDir, [
+        const textRefusal = await themeTextRefusal(extractedThemeDir, [
           "",
           ...updateVersionsInZip.filter((version) => isNewerVersion(uploadedVersion, version)),
         ]);
@@ -1679,7 +1683,7 @@ export async function uploadTheme(req, res) {
 
         // Only the updates being added are checked: they may be what puts an
         // installed theme's own names right.
-        const textRefusal = themeTextRefusal(
+        const textRefusal = await themeTextRefusal(
           extractedThemeDir,
           newUpdateVersions.filter((version) => isNewerVersion(installedBaseVersion, version)),
         );
@@ -1877,7 +1881,7 @@ export async function saveProjectThemeSettingChanges(req, res) {
       const current = JSON.parse(buf.toString("utf8"));
       if (changes.length === 0) return { theme: current, warnings: [] };
 
-      const { theme, warnings, conflicts } = mergeThemeSettingChanges(current, changes);
+      const { theme, warnings, conflicts } = await mergeThemeSettingChanges(current, changes);
       if (conflicts.length > 0) return { conflicts };
 
       // A favicon picked from the library just before it was deleted must not be
@@ -1888,7 +1892,11 @@ export async function saveProjectThemeSettingChanges(req, res) {
         previousPaths: extractMediaPathsFromThemeSettings(current),
         nextPaths: extractMediaPathsFromThemeSettings(theme),
       });
-      await storage.write(scope, "theme.json", JSON.stringify(theme, null, 2));
+      const content = contentJson(theme);
+      // Saves add up in this one file, and a backup with a larger one can't be restored.
+      const size = Buffer.byteLength(content);
+      if (size > MAX_JSON_BYTES && size > buf.length) return { tooLarge: true };
+      await storage.write(scope, "theme.json", content);
 
       // The settings ARE saved; this says only that the derived image-usage rows are behind.
       try {
@@ -1904,6 +1912,12 @@ export async function saveProjectThemeSettingChanges(req, res) {
       return res.status(404).json({
         message: `Theme settings file not found for project ${scope.projectId}.`,
         code: "THEME_SETTINGS_NOT_FOUND",
+      });
+    }
+    if (outcome.tooLarge) {
+      return res.status(400).json({
+        message: "These settings would take the theme's settings past 16 MB, the most a backup can restore. Shorten the longest text and save again.",
+        code: "THEME_SETTINGS_TOO_LARGE",
       });
     }
     if (outcome.conflicts) {

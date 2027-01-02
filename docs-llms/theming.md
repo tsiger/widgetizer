@@ -1113,7 +1113,7 @@ Beyond `type`, `displayName`, `settings`, `blocks`, and `defaultBlocks`, widget 
 | Property | Type | Description |
 |----------|------|-------------|
 | `aliases` | `string[]` | Alternative names/keywords for the widget selector search |
-| `maxBlocks` | `number` | Maximum number of blocks the widget can contain |
+| `maxBlocks` | `number` | Maximum number of blocks the widget can contain (never more than 500) |
 | `supportsTransparentHeader` | `boolean` | When `true`, the header becomes transparent when this widget is first on a page and the header's "Transparent on hero" setting is enabled |
 | `collection` | `object` | Declares which collection a listing widget shows, and optionally which setting holds items per page: `{ "type": "news", "perPageSetting": "limit" }` |
 

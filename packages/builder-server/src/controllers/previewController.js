@@ -1,6 +1,9 @@
 import fs from "fs-extra";
 import path from "node:path";
-import { getProjectDir, CORE_WIDGETS_DIR, LOCALES_DIR } from "../config.js";
+import os from "node:os";
+import { escapeHtml } from "@widgetizer/core/escapeHtml";
+import { withoutServerPaths } from "@widgetizer/render-engine";
+import { getProjectDir, APP_ROOT, CORE_WIDGETS_DIR, DATA_DIR, LOCALES_DIR } from "../config.js";
 import { getContentType } from "../utils/mimeTypes.js";
 import { isWithinDirectory } from "../utils/pathSecurity.js";
 import { getSetting } from "../db/repositories/settingsRepository.js";
@@ -43,6 +46,7 @@ import { LANGUAGE_CODE_RE, DEFAULT_LANGUAGE } from "@widgetizer/core/languages";
 import { AREA_ID_RE } from "@widgetizer/core/sharedAreas";
 import { isRenderedWidget, renderedWidgetOrder, uniqueBlockOrder, uniqueWidgetOrder } from "@widgetizer/core/widgetOrder";
 import { injectThemeReads } from "../utils/themeReads.js";
+import { contentJson } from "../utils/contentJson.js";
 
 // An output path as the content-address helpers build it (`el/news/page/2.html`):
 // lower-case segments, no `..`, safe inside an attribute.
@@ -116,7 +120,7 @@ async function themeSettingsForPreview(req) {
       code: "THEME_SETTINGS_UNREADABLE",
     });
   }
-  return previewThemeSettings(stored, req.body?.themeSettings);
+  return await previewThemeSettings(stored, req.body?.themeSettings);
 }
 
 async function itemPagePrefixes(collectionDeps) {
@@ -361,10 +365,15 @@ export async function generatePreview(req, res) {
   } catch (error) {
     console.error("Error generating preview:", error);
     if (error.status === 404 || isProjectResolutionError(error)) {
-      return res.status(404).send(`<html><body><h1>Preview Error</h1><pre>${error.message}</pre></body></html>`);
+      return res.status(404).send(previewErrorPage(error));
     }
-    res.status(500).send(`<html><body><h1>Preview Error</h1><pre>${error.message}\n${error.stack}</pre></body></html>`);
+    res.status(500).send(previewErrorPage(error));
   }
+}
+
+function previewErrorPage(error) {
+  const message = escapeHtml(withoutServerPaths(error.message, [DATA_DIR, APP_ROOT, os.tmpdir()]));
+  return `<html><body><h1>Preview Error</h1><pre>${message}</pre></body></html>`;
 }
 
 /**
@@ -791,7 +800,7 @@ export async function saveGlobalWidget(req, res) {
       });
 
       // Save the widget — storage.write creates parent directories as needed.
-      await storage.write(scope, globalKey(type, lang), JSON.stringify(withoutLanguage(widgetData), null, 2));
+      await storage.write(scope, globalKey(type, lang), contentJson(withoutLanguage(widgetData)));
 
       // Update media usage
       try {

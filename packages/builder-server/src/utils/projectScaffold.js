@@ -7,6 +7,7 @@ import { isSafePathSegment } from "./pathSecurity.js";
 import { enrichNewProjectReferences } from "./linkEnrichment.js";
 import { AREA_TEMPLATES_DIR, areaFromTemplate } from "@widgetizer/core/sharedAreas";
 import { applyPresetSettings } from "./presetSettings.js";
+import { contentJson } from "./contentJson.js";
 
 /**
  * Scaffold a new project's on-disk content into an explicit directory.
@@ -38,10 +39,15 @@ export async function scaffoldProjectContent({ projectDir, theme, preset }) {
   const pagesDir = path.join(projectDir, "pages");
   const menusDir = path.join(projectDir, "menus");
 
-  await fs.ensureDir(projectDir);
+  try {
+    await fs.ensureDir(projectDir);
 
-  // Ensure seed themes are provisioned (idempotent no-op if already done)
-  await themeController.ensureThemesDirectory();
+    // Ensure seed themes are provisioned (idempotent no-op if already done)
+    await themeController.ensureThemesDirectory();
+  } catch (error) {
+    await fs.remove(projectDir);
+    throw error;
+  }
 
   // Copy theme assets (excluding templates) and capture the installed version
   let themeVersion;
@@ -93,7 +99,7 @@ export async function scaffoldProjectContent({ projectDir, theme, preset }) {
     await processTemplatesRecursive(templatesDir, pagesDir, async (template, slug, targetPath, { relativeDir }) => {
       // A shared area's starting content is a widget list, not a page.
       if (relativeDir === AREA_TEMPLATES_DIR) {
-        await fs.outputFile(targetPath, JSON.stringify(areaFromTemplate(template), null, 2));
+        await fs.outputFile(targetPath, contentJson(areaFromTemplate(template)));
         return;
       }
       const initializedPage = {
@@ -108,7 +114,7 @@ export async function scaffoldProjectContent({ projectDir, theme, preset }) {
             }
           : {}),
       };
-      await fs.outputFile(targetPath, JSON.stringify(initializedPage, null, 2));
+      await fs.outputFile(targetPath, contentJson(initializedPage));
     });
     // Before enrichment, so a theme area's links are stamped like the rest.
     const themeTemplatesDir = path.join(await themeController.getThemeSourceDir(theme), "templates");
@@ -130,7 +136,7 @@ export async function scaffoldProjectContent({ projectDir, theme, preset }) {
       const projectThemeJsonPath = path.join(projectDir, "theme.json");
       const themeJson = JSON.parse(await fs.readFile(projectThemeJsonPath, "utf8"));
       applyPresetSettings(themeJson, settingsOverrides);
-      await fs.writeFile(projectThemeJsonPath, JSON.stringify(themeJson, null, 2));
+      await fs.writeFile(projectThemeJsonPath, contentJson(themeJson));
     } catch (error) {
       await fs.remove(projectDir);
       console.error(`[projectScaffold] Applying the preset's settings failed: ${error.message}`);

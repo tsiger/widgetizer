@@ -140,3 +140,43 @@ describe("Site URL base — subfolder and trailing-slash forms", () => {
     assert.equal(buildRobotsTxt(PAGES, "https://example.com/#top"), null);
   });
 });
+
+describe("the sitemap file", () => {
+  const updated = "2026-06-01T10:00:00.000Z";
+
+  it("is written indented, one tag a line", async () => {
+    const pages = [{ id: "index", slug: "index", updated }];
+    const translationsOf = () => [
+      { language: "en", hreflang: "en", seoUrl: "https://example.com/" },
+      { language: "el", hreflang: "el", seoUrl: "https://example.com/el/" },
+    ];
+    assert.equal(
+      await buildSitemap(pages, SITE_URL, [], false, new Map(), { defaultLanguage: "en", translationsOf }),
+      `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://example.com/</loc>
+    <lastmod>2026-06-01</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://example.com/" />
+    <xhtml:link rel="alternate" hreflang="el" href="https://example.com/el/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://example.com/" />
+  </url>
+</urlset>
+`,
+    );
+  });
+
+  it("is valid XML when an address holds an ampersand", async () => {
+    const xml = await buildSitemap([{ id: "about", slug: "about", updated }], "https://example.com/salt&pepper");
+    assert.match(xml, /<loc>https:\/\/example\.com\/salt&amp;pepper\/about\.html<\/loc>/);
+  });
+
+  it("is quick for 20,000 items", async () => {
+    const items = Array.from({ length: 20_000 }, (_, i) => ({ slug: `item-${i}`, updated }));
+    const started = performance.now();
+    const xml = await buildSitemap(PAGES, SITE_URL, [{ slugPrefix: "news", items }]);
+    const took = performance.now() - started;
+    assert.equal(xml.match(/<url>/g).length, 20_002);
+    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+  });
+});

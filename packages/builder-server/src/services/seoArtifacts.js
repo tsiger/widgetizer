@@ -6,6 +6,18 @@ import { isHomeSlug, siteUrlBase, absoluteSiteUrl, siteUrlPathname } from "@widg
 import { pageOutputPath, publicPath, itemOutputPath, languageFolder } from "@widgetizer/core/contentAddress";
 import { itemUrlAt } from "@widgetizer/core/publishedUrls";
 
+const XML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+const escapeXml = (value) => String(value).replace(/[&<>"]/g, (character) => XML_ESCAPES[character]);
+
+const alternateLink = (hreflang, url) => `
+    <xhtml:link rel="alternate" hreflang="${escapeXml(hreflang)}" href="${escapeXml(url)}" />`;
+
+const urlEntry = (loc, updated, links = "") => `
+  <url>
+    <loc>${escapeXml(loc)}</loc>
+    <lastmod>${escapeXml(updated.split("T")[0])}</lastmod>${links}
+  </url>`;
+
 // Pagination plans are keyed by the language-qualified path of page one, because
 // a slug is not unique across languages.
 const pagedSitePaths = (pageId, pageCounts, cleanUrls, lang) => {
@@ -36,12 +48,10 @@ const alternateLinks = (translations, defaultLanguage) => {
   if (!Array.isArray(translations) || translations.length < 2) return "";
   const links = translations
     .filter((entry) => !entry.fallback && !entry.noindex && entry.seoUrl)
-    .map((entry) => `
-    <xhtml:link rel="alternate" hreflang="${entry.hreflang}" href="${entry.seoUrl}"/>`);
+    .map((entry) => alternateLink(entry.hreflang, entry.seoUrl));
   const fallbackEntry = translations.find((entry) => entry.language === defaultLanguage);
   if (fallbackEntry?.seoUrl && !fallbackEntry.noindex) {
-    links.push(`
-    <xhtml:link rel="alternate" hreflang="x-default" href="${fallbackEntry.seoUrl}"/>`);
+    links.push(alternateLink("x-default", fallbackEntry.seoUrl));
   }
   return links.join("");
 };
@@ -83,17 +93,12 @@ export async function buildSitemap(
       const lastMod = page.updated || page.gcreated || new Date().toISOString();
       const alternates = alternateLinks(translationsOf(page, "page"), defaultLanguage);
       if (alternates) multilingual = true;
-      const entry = (loc, links = "") => `
-  <url>
-    <loc>${loc}</loc>
-    <lastmod>${lastMod.split("T")[0]}</lastmod>${links}
-  </url>`;
       // A paginated copy is its own URL but not its own translation: page 2 of
       // the Greek blog is not the alternate of page 2 of the English one.
       const copies = pagedSitePaths(page.id || page.slug, pageCounts, cleanUrls, lang).map((sitePath) =>
-        entry(absoluteSiteUrl(siteUrl, sitePath)),
+        urlEntry(absoluteSiteUrl(siteUrl, sitePath), lastMod),
       );
-      return [entry(addressOf(page.slug, siteUrl, cleanUrls, lang), alternates), ...copies];
+      return [urlEntry(addressOf(page.slug, siteUrl, cleanUrls, lang), lastMod, alternates), ...copies];
     });
 
   const collectionSitemapUrls = [];
@@ -104,17 +109,13 @@ export async function buildSitemap(
       const lastMod = item.updated || new Date().toISOString();
       const alternates = alternateLinks(translationsOf(item, "item", slugPrefix), defaultLanguage);
       if (alternates) multilingual = true;
-      collectionSitemapUrls.push(`
-  <url>
-    <loc>${loc}</loc>
-    <lastmod>${lastMod.split("T")[0]}</lastmod>${alternates}
-  </url>`);
+      collectionSitemapUrls.push(urlEntry(loc, lastMod, alternates));
     }
   }
 
-  // The xhtml namespace is declared only when something uses it, so a
-  // single-language sitemap is byte-identical to the one before languages.
+  // The xhtml namespace is declared only when something uses it.
   const xhtmlNs = multilingual ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : "";
+  // Indented here: formatting the finished file with Prettier takes seconds on a large site.
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"${xhtmlNs}>${sitemapUrls.join("")}${collectionSitemapUrls.join("")}
 </urlset>

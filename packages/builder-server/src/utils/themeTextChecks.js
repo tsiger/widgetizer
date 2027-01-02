@@ -21,11 +21,13 @@ function listNames(dir) {
 /**
  * Every name and label that isn't text in one folder laid out like a theme: the
  * theme itself, or one of its `updates/<version>/` folders, which hold only the
- * files they change. Synchronous, as `validate:theme` is.
+ * files they change. One file is read at each step, so a server can stop
+ * between them to answer other requests.
  * @param {string} dir
- * @returns {{ file: string, field: string, message: string }[]} `file` is relative to `dir`
+ * @returns {Generator<{ file: string, field: string, message: string }[]>} each
+ *   file's problems; `file` is relative to `dir`
  */
-export function findThemeTextProblems(dir) {
+export function* themeTextProblemsByFile(dir) {
   const schemas = (folder) => listNames(path.join(dir, folder)).map((name) => `${folder}/${name}/schema.json`);
   const files = [
     ["theme", "theme.json"],
@@ -33,7 +35,12 @@ export function findThemeTextProblems(dir) {
     ...schemas("collection-types").map((file) => ["collection", file]),
     ["presets", "presets/presets.json"],
   ];
-  return files.flatMap(([kind, file]) =>
-    themeTextProblems(kind, readJson(path.join(dir, file))).map((problem) => ({ file, ...problem })),
-  );
+  for (const [kind, file] of files) {
+    yield themeTextProblems(kind, readJson(path.join(dir, file))).map((problem) => ({ file, ...problem }));
+  }
+}
+
+/** All of them at once, for `validate:theme`. */
+export function findThemeTextProblems(dir) {
+  return [...themeTextProblemsByFile(dir)].flat();
 }

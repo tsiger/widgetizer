@@ -30,6 +30,7 @@ import {
 import { deleteMediaTranslationsForLanguage } from "../db/repositories/mediaRepository.js";
 import { clearDeletedReferencesInSection } from "../utils/linkEnrichment.js";
 import { readDeclaredAreas } from "./sharedAreaService.js";
+import { contentJson } from "../utils/contentJson.js";
 
 const GLOBAL_TYPES = ["header", "footer"];
 
@@ -174,7 +175,7 @@ async function seedMenus(storage, scope, lang, menuIds) {
       let uuid = existing.uuid;
       if (!uuid) {
         uuid = randomUUID();
-        await storage.write(scope, menuKey(id, lang), JSON.stringify({ ...existing, uuid }, null, 2));
+        await storage.write(scope, menuKey(id, lang), contentJson({ ...existing, uuid }));
       }
       if (source.uuid) menuRefs.set(source.uuid, uuid);
       menuRefs.set(id, uuid);
@@ -188,7 +189,7 @@ async function seedMenus(storage, scope, lang, menuIds) {
     await storage.write(
       scope,
       menuKey(id, lang),
-      JSON.stringify({ ...source, id, uuid, created: now, updated: now }, null, 2),
+      contentJson({ ...source, id, uuid, created: now, updated: now }),
     );
   }
 
@@ -251,7 +252,7 @@ async function seedGlobals(storage, scope, lang, menuRefs) {
     const schema = await readJson(storage, scope, `widgets/global/${widget.type || type}/schema.json`);
     // A stored header can carry repeated blocks (written by hand, restored from a backup).
     const copy = uniqueBlockOrder(withRemappedMenus(widget, schema, menuRefs));
-    await storage.write(scope, globalKey(type, lang), JSON.stringify(copy, null, 2));
+    await storage.write(scope, globalKey(type, lang), contentJson(copy));
     // The copy holds the same images as its source; without its own usage rows
     // clearing the source's would mark them unused while this one still shows them.
     await updateGlobalWidgetMediaUsage(scope.projectId, type, copy, lang);
@@ -289,7 +290,7 @@ async function seedAreas(storage, scope, lang, menuRefs, areaIds) {
     const widgets = Object.fromEntries(entries);
     // A stored area can carry repeats (written by hand, restored from a backup).
     const copy = { ...area, widgets: uniqueBlockOrders(widgets), widgetsOrder: uniqueWidgetOrder(area.widgetsOrder) };
-    await storage.write(scope, areaKey(id, lang), JSON.stringify(copy, null, 2));
+    await storage.write(scope, areaKey(id, lang), contentJson(copy));
     await updateAreaMediaUsage(scope.projectId, id, copy, lang);
   }
 }

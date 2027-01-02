@@ -41,7 +41,7 @@ The Image Sizes controls are always shown and editable, because they are app-wid
 ### Export Management Settings
 
 - **Max Export Versions to Keep** (`export.maxVersionsToKeep`, default **10**, range 1–50): export versions retained per project; older exports are pruned when exceeded.
-- **Max Project Import Size (MB)** (`export.maxImportSizeMB`, default **500**, range 1–2000): max upload size for project backup ZIPs and theme ZIPs, enforced on both client and server. Separately, the server refuses a ZIP that unpacks to more than 100 times its own size (see [Platform Security](core-security.md)).
+- **Max Project Import Size (MB)** (`export.maxImportSizeMB`, default **500**, range 1–2000): max upload size for project backup ZIPs and theme ZIPs, enforced on both client and server. Separately, the server refuses a ZIP that unpacks to more than 100 times its own size, or holds far more files or folders than a project or theme has (see [Platform Security](core-security.md)).
 
 Export versioning and import sizing are documented in [core-export.md](core-export.md).
 

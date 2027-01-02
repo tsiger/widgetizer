@@ -302,6 +302,21 @@ describe("per-file upload limit", () => {
     assert.equal(json.rejectedFiles[0].limitBytes, 5 * MB);
     assert.equal(json.rejectedFiles[0].sizeBytes, svg.length);
   });
+
+  it("refuses an SVG too complex to clean, says why, and stores the rest", async () => {
+    const complex = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${"<g>".repeat(700)}</svg>`);
+    const fine = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>');
+    const { json } = await upload([
+      ["complex.svg", complex, "image/svg+xml"],
+      ["fine.svg", fine, "image/svg+xml"],
+    ]);
+    assert.deepEqual(json.processedFiles.map((file) => file.originalName), ["fine.svg"]);
+    assert.equal(json.rejectedFiles.length, 1);
+    assert.equal(json.rejectedFiles[0].originalName, "complex.svg");
+    assert.equal(json.rejectedFiles[0].code, "SVG_TOO_COMPLEX");
+    assert.match(json.rejectedFiles[0].reason, /too complex/);
+    assert.deepEqual(await tempLeftovers(), []);
+  });
 });
 
 describe("storage reservation", () => {

@@ -40,6 +40,8 @@ You can upload multiple files at once. Widgetizer will process them in batches, 
 
 The maximum image upload size can be configured in [App Settings](settings.html). If a file exceeds the limit, it will be rejected with an error message.
 
+SVG files can be up to 5 MB. An SVG with too many shapes, or with groups nested too deeply, is also rejected: simplify it, or upload it as a PNG or WebP image.
+
 # Automatic Image Optimization
 
 When you upload an image, Widgetizer automatically creates multiple sizes for better website performance. This means your site loads faster because browsers can download the appropriate size for each screen.

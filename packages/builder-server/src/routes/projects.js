@@ -5,6 +5,7 @@ import { stripHtmlToText } from "../services/sanitizationService.js";
 import { validateRequest } from "../middleware/validateRequest.js";
 
 import { standardJsonParser } from "../middleware/jsonParser.js";
+import { oneZipAtATime } from "../utils/zipSafety.js";
 
 const router = express.Router();
 router.use(standardJsonParser);
@@ -84,7 +85,7 @@ router.post(
 );
 
 // POST /api/projects/import - Import project from ZIP
-router.post("/import", projectController.handleImportUpload, projectController.importProject);
+router.post("/import", projectController.handleImportUpload, oneZipAtATime(projectController.importProject));
 
 // ============================================================================
 // Theme Update Routes

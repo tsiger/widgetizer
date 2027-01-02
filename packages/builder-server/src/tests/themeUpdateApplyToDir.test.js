@@ -245,15 +245,15 @@ test("applyThemeUpdateToDir: a failed swap leaves no enriched additions behind",
   const original = await fs.readFile(themeJsonPath, "utf8");
   // Fail partway through writing the additions: the added menu is written first.
   const failing = path.join(proj, "pages", "careers.json");
-  const realOutputJson = fs.outputJson;
-  fs.outputJson = async (file, ...rest) => {
+  const realOutputFile = fs.outputFile;
+  fs.outputFile = async (file, ...rest) => {
     if (file === failing) throw new Error("disk full");
-    return realOutputJson(file, ...rest);
+    return realOutputFile(file, ...rest);
   };
   try {
     await assert.rejects(applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj }), /left as it was/);
   } finally {
-    fs.outputJson = realOutputJson;
+    fs.outputFile = realOutputFile;
   }
   assert.equal(await fs.pathExists(path.join(proj, "menus", "team.json")), false);
   assert.equal(await fs.pathExists(path.join(proj, "pages", "team.json")), false);
@@ -318,20 +318,20 @@ test("applyThemeUpdateToDir: a render during a swap that is rolled back leaves n
   // render then, so the engine and icon cache hold the update's copies, and
   // fail the write so the swap is undone.
   const failing = path.join(proj, "menus", "footer.json");
-  const realOutputJson = fs.outputJson;
+  const realOutputFile = fs.outputFile;
   await inProduction(async () => {
     let midSwap;
-    fs.outputJson = async (file, ...rest) => {
+    fs.outputFile = async (file, ...rest) => {
       if (file === failing) {
         midSwap = await publish();
         throw new Error("disk full");
       }
-      return realOutputJson(file, ...rest);
+      return realOutputFile(file, ...rest);
     };
     try {
       await assert.rejects(applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj }), /left as it was/);
     } finally {
-      fs.outputJson = realOutputJson;
+      fs.outputFile = realOutputFile;
     }
     assert.equal(midSwap, "note v2|star v2");
     assert.equal(await publish(), "note v1|star v1");
@@ -483,4 +483,66 @@ test("applyThemeUpdateToDir: an unreadable preset settings file refuses the upda
 
   assert.deepEqual(await fs.readJson(path.join(proj, "theme.json")), before);
   assert.equal(await fs.readFile(path.join(proj, "assets", "old.css"), "utf8"), "stale");
+});
+
+// A backup can restore a theme.json of up to 16 MB.
+const MB = 1024 * 1024;
+const themeWith = (version, ...sizes) => ({
+  version,
+  settings: { global: { texts: sizes.map((size, i) => ({ id: `t${i}`, type: "text", value: "x".repeat(size) })) } },
+});
+
+test("applyThemeUpdateToDir: refuses to take theme.json past what a backup can restore", async () => {
+  const { src, proj } = await makeFixture();
+  await fs.outputJson(path.join(proj, "theme.json"), themeWith("1.0.0", 15 * MB));
+  await fs.outputJson(path.join(src, "theme.json"), themeWith("1.3.0", 1, 2 * MB));
+
+  await assert.rejects(applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj }), (error) => {
+    assert.match(error.message, /past 16 MB, the most a backup can restore.*This update was not applied/s);
+    // The theme's own data counts too, and the owner can't shorten that.
+    assert.match(error.message, /ask the theme's author/);
+    assert.equal(error.statusCode, 409);
+    return true;
+  });
+  assert.equal(await fs.readFile(path.join(proj, "assets", "old.css"), "utf8"), "stale", "the project is untouched");
+  assert.equal((await fs.readJson(path.join(proj, "theme.json"))).version, "1.0.0");
+  assert.equal(await fs.pathExists(path.join(proj, ".theme-update-stage")), false, "the staged copy is removed");
+});
+
+// Some Windows editors put this mark at the start of a file they save.
+test("applyThemeUpdateToDir: reads a theme.json that starts with a byte order mark", async () => {
+  const { src, proj } = await makeFixture();
+  const file = path.join(proj, "theme.json");
+  await fs.writeFile(file, `\uFEFF${await fs.readFile(file, "utf8")}`);
+
+  const { newVersion } = await applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj });
+  assert.equal(newVersion, "1.3.0");
+  assert.equal((await fs.readJson(file)).settings.global.colors[0].value, "#123456", "the owner's value is kept");
+});
+
+test("applyThemeUpdateToDir: a theme.json already past the limit can still be updated without growing", async () => {
+  const { src, proj } = await makeFixture();
+  await fs.outputJson(path.join(proj, "theme.json"), themeWith("1.0.0", 17 * MB, 10));
+  await fs.outputJson(path.join(src, "theme.json"), themeWith("1.3.0", 1));
+
+  const { newVersion } = await applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj });
+  assert.equal(newVersion, "1.3.0");
+  assert.equal((await fs.readJson(path.join(proj, "theme.json"))).settings.global.texts[0].value.length, 17 * MB);
+});
+
+// Indentation would make each of these files many times its size.
+test("applyThemeUpdateToDir: deeply nested theme content stays small", async () => {
+  const { src, proj } = await makeFixture();
+  let nested = Array(2000).fill(1);
+  for (let i = 0; i < 500; i++) nested = [nested];
+  await fs.outputJson(path.join(src, "theme.json"), { version: "1.3.0", settings: { global: {} }, nested });
+  await fs.outputJson(path.join(src, "menus", "deep.json"), { name: "Deep", items: [], nested });
+  await fs.outputJson(path.join(src, "templates", "deep.json"), { name: "Deep", slug: "deep", widgets: {}, nested });
+
+  await applyThemeUpdateToDir({ themeSourceDir: src, projectDir: proj });
+  for (const file of ["theme.json", "menus/deep.json", "pages/deep.json"]) {
+    const { size } = await fs.stat(path.join(proj, file));
+    assert.ok(size < 100_000, `${file} takes ${size} bytes`);
+    assert.deepEqual((await fs.readJson(path.join(proj, file))).nested, nested);
+  }
 });

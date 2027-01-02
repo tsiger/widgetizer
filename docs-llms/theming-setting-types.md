@@ -151,7 +151,7 @@ A rich text editor (Tiptap/ProseMirror) with basic formatting (bold, italic, lin
 
 **Usage in Templates:**
 
-Output directly in Liquid templates with `| raw`. The value is stored as Tiptap HTML; widget/page and collection richtext are DOMPurify-sanitized at the server render boundary, while theme-setting richtext is sanitized when `theme.json` is saved:
+Output directly in Liquid templates with `| raw`. The value is stored as Tiptap HTML; widget/page and collection richtext are DOMPurify-sanitized at the server render boundary, while theme-setting richtext is sanitized when `theme.json` is saved. A value over 200,000 characters (tags included), or with markup too complex to clean, is output as unformatted text (see [Security](core-security.md) §5):
 
 ```liquid
 <div class="content">

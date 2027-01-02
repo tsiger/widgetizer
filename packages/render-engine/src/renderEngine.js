@@ -1,4 +1,4 @@
-import { Liquid } from "liquidjs";
+import { Context, Liquid } from "liquidjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveInside } from "./safePath.js";
@@ -28,7 +28,9 @@ import {
   registerSiteStringFilter,
   resolveSiteString,
 } from "@widgetizer/core";
+import { countBlocks, MAX_BLOCKS_PER_WIDGET } from "@widgetizer/core/blockLimits";
 import { escapeHtml } from "@widgetizer/core/escapeHtml";
+import { withoutServerPaths } from "./serverPaths.js";
 import { renderedWidgetOrder, uniqueWidgetOrder } from "@widgetizer/core/widgetOrder";
 import { resolveRichtextMediaInWidgetData, createPublishedImageNamer } from "@widgetizer/core/richtextMedia";
 import {
@@ -66,7 +68,7 @@ import coreSiteStringsEn from "@widgetizer/core/widgets/locales/en.json" with { 
  *   siteTitle), or null. Synchronous (matches the SQLite repo).
  * @property {() => Promise<{files: Array<object>}>} getMediaFiles - Media metadata.
  * @property {() => Promise<Array<object>>} listPages - All page data objects.
- * @property {(resolvedWidgetData: object, schema: object) => void} sanitizeWidgetData
+ * @property {(resolvedWidgetData: object, schema: object) => (void|Promise<void>)} sanitizeWidgetData
  * @property {(rawThemeSettings: object) => object} preprocessThemeSettings
  * @property {(siteIconSrc: string, mediaFiles: object, imageBasePath: string) => object} buildRuntimeSiteIcons
  */
@@ -160,6 +162,7 @@ function getOrCreateEngine(projectDir, projectId, themeSnippetsDir, coreSnippets
     cache: process.env.NODE_ENV === "production",
     root: [themeSnippetsDir, coreSnippetsDir],
     partials: [themeSnippetsDir, coreSnippetsDir],
+    parseLimit: TEMPLATE_LIMIT,
   });
 
   engineCache.set(projectDir, { projectId, engine });
@@ -181,6 +184,114 @@ export function forgetProjectRenderCaches(projectDir) {
   for (const [projectId, entry] of global.iconsCache || []) {
     if (entry.projectDir === projectDir) global.iconsCache.delete(projectId);
   }
+}
+
+/**
+ * How long one widget, layout or item template may take. Rendering is
+ * synchronous, so nothing else is answered meanwhile. A real widget takes well
+ * under a tenth of this, even on a busy computer.
+ */
+const RENDER_LIMIT_MS = 3000;
+
+/**
+ * Adds up the time a template spends working. LiquidJS checks its limit before
+ * every step, and its own is a deadline on the clock, which would also count
+ * waiting for a snippet file or a collection's items while other requests run.
+ * A nextTick callback runs only once a render has paused for such a wait, so a
+ * gap between two checks counts for little when one ran, and in full otherwise.
+ * The `collection` filter checks too, the moment its items arrive.
+ */
+class WorkLimit {
+  #last = performance.now();
+  #worked = 0;
+  #paused = false;
+
+  constructor() {
+    this.#watchForPause();
+  }
+
+  #watchForPause() {
+    this.#paused = false;
+    process.nextTick(() => (this.#paused = true));
+  }
+
+  check(now) {
+    const gap = now - this.#last;
+    this.#last = now;
+    this.#worked += this.#paused ? Math.min(gap, 10) : gap;
+    if (this.#paused) this.#watchForPause();
+    if (this.#worked > RENDER_LIMIT_MS) throw new Error("template render limit exceeded");
+  }
+}
+
+/**
+ * Stops a step that would fill the memory at once, such as a range up to a huge
+ * number. LiquidJS reports the size of what each filter and range works on, in
+ * characters or list entries, before it starts. Its own limit adds up every
+ * step, so a long list of ordinary texts would reach it; here only steps larger
+ * than the longest rich text the app formats count. The total also keeps one step
+ * from running for long, since nothing can interrupt it: sorting a million
+ * entries takes about a second. The report is also the chance to check the time
+ * between the filters of one long chain, which is a single step to LiquidJS.
+ */
+class MemoryLimit {
+  static LARGE_STEP = 200_000;
+  static TOTAL = 2_000_000;
+  #used = 0;
+  #workLimit;
+
+  constructor(workLimit) {
+    this.#workLimit = workLimit;
+  }
+
+  use(size) {
+    this.#workLimit.check(performance.now());
+    if (!(size > MemoryLimit.LARGE_STEP)) return;
+    this.#used += Number(size);
+    if (this.#used > MemoryLimit.TOTAL) throw new Error("memory alloc limit exceeded");
+  }
+}
+
+/**
+ * The longest template or snippet file, in characters. Parsing one happens
+ * before the time limit applies, and takes seconds for a file a few times this
+ * size. The longest in a real theme is about 23,000.
+ */
+const TEMPLATE_LIMIT = 200_000;
+
+/** Render one template of a page, with a plain message when it is past a limit. */
+async function renderTemplate(engine, template, renderContext) {
+  try {
+    const templates = engine.parse(template);
+    const renderLimit = new WorkLimit();
+    const limits = { liquid: engine, renderLimit, memoryLimit: new MemoryLimit(renderLimit) };
+    const context = new Context(renderContext, engine.options, { globals: renderContext.globals }, limits);
+    return await engine.render(templates, context);
+  } catch (error) {
+    if (/parse length limit exceeded/.test(error?.message ?? "")) {
+      throw new Error("This template is longer than 200,000 characters, the most the app renders.", { cause: error });
+    }
+    if (/memory alloc limit exceeded/.test(error?.message ?? "")) {
+      throw new Error("This needed too much memory to render, so it was stopped.", { cause: error });
+    }
+    if (!/template render limit exceeded/.test(error?.message ?? "")) throw error;
+    throw new Error(`This took longer than ${RENDER_LIMIT_MS / 1000} seconds to render, so it was stopped.`, { cause: error });
+  }
+}
+
+// A few ordinary lines are far below it; one line can hold a whole template.
+const MAX_ERROR_CONTEXT = 2000;
+
+/**
+ * What an error box in the page says: the message and, for a template error, the
+ * lines of the template around it unless they are very long. The stack goes to the
+ * log only, and the message loses the server's folders: the reader is the site's
+ * owner, or a theme's author.
+ */
+function errorText(deps, error) {
+  const message = withoutServerPaths(error.message, [deps.projectDir, deps.coreWidgetsDir, deps.coreSnippetsDir]);
+  const context = error.context?.length <= MAX_ERROR_CONTEXT ? error.context : "";
+  return escapeHtml([message, context].filter(Boolean).join("\n"));
 }
 
 // Authoring tools share the runtime dialect, with optional stricter diagnostics.
@@ -1517,9 +1628,11 @@ async function renderWidget(
     const { type, settings = {}, blocks = {} } = widgetData;
     // Each block once, as for widgets: templates loop this order, so a repeated
     // id would render the same block again.
-    const blocksOrder = Array.isArray(widgetData.blocksOrder)
-      ? uniqueWidgetOrder(widgetData.blocksOrder)
-      : (widgetData.blocksOrder ?? []);
+    const blocksOrder = Array.isArray(widgetData.blocksOrder) ? uniqueWidgetOrder(widgetData.blocksOrder) : [];
+    const blockCount = countBlocks({ blocks, blocksOrder });
+    if (blockCount > MAX_BLOCKS_PER_WIDGET) {
+      throw new Error(`This widget has ${blockCount} blocks. A widget can have up to ${MAX_BLOCKS_PER_WIDGET}.`);
+    }
     const projectDir = deps.projectDir;
 
     // Determine if this is a core widget (prefixed with "core-")
@@ -1732,7 +1845,7 @@ async function renderWidget(
     // Sanitize settings based on schema types (text, richtext, link, etc.)
     // This runs after link resolution so resolved URLs are also validated.
     // resolvedWidgetData is already a deep clone, safe to mutate in place.
-    deps.sanitizeWidgetData(resolvedWidgetData, schema);
+    await deps.sanitizeWidgetData(resolvedWidgetData, schema);
 
     // Base context first: it carries the mode-aware media bases (imagePath/filePath),
     // which resolve embedded media paths inside richtext settings before the template
@@ -1823,9 +1936,7 @@ async function renderWidget(
     const outerThemeReads = sharedGlobals?.currentThemeReads;
     if (themeReads) sharedGlobals.currentThemeReads = themeReads;
     try {
-      const html = await engine.parseAndRender(templateForRender, renderContext, {
-        globals: renderContext.globals,
-      });
+      const html = await renderTemplate(engine, templateForRender, renderContext);
       if (themeReads) {
         sharedGlobals.themeReads.widgets ||= {};
         sharedGlobals.themeReads.widgets[widgetId] = [...themeReads];
@@ -1847,9 +1958,7 @@ async function renderWidget(
       <p><strong>Error rendering widget!</strong></p>
       <p>Type: ${safeType}</p>
       <p>ID: ${escapeHtml(widgetId)}</p>
-      <pre style="white-space: pre-wrap; word-wrap: break-word; background-color: #fdd; padding: 5px; border: 1px solid red;">${escapeHtml(
-        error.message,
-      )}\n${escapeHtml(error.stack)}</pre>
+      <pre style="white-space: pre-wrap; word-wrap: break-word; background-color: #fdd; padding: 5px; border: 1px solid red;">${errorText(deps, error)}</pre>
     </div>`;
   }
 }
@@ -1943,9 +2052,7 @@ async function renderPageLayout(
     const outerThemeReads = sharedGlobals?.currentThemeReads;
     if (themeReads) sharedGlobals.currentThemeReads = themeReads;
     try {
-      const renderedHtml = await engine.parseAndRender(layoutTemplate, renderContext, {
-        globals: renderContext.globals,
-      });
+      const renderedHtml = await renderTemplate(engine, layoutTemplate, renderContext);
       if (themeReads) sharedGlobals.themeReads.layout = [...themeReads];
       return renderedHtml;
     } finally {
@@ -1954,7 +2061,7 @@ async function renderPageLayout(
   } catch (error) {
     console.error(`Error rendering page layout for project ${deps.projectId}:`, error);
     recordRenderError(sharedGlobals, { kind: "layout", message: error.message });
-    return `<html><body><h1>Error rendering page</h1><pre>${escapeHtml(error.message)}</pre></body></html>`;
+    return `<html><body><h1>Error rendering page</h1><pre>${errorText(deps, error)}</pre></body></html>`;
   }
 }
 
@@ -2070,7 +2177,7 @@ async function renderCollectionItemPage(
   });
 
   // Resolve item links at the layout's depth + sanitize + resolve richtext media.
-  const resolvedItem = prepareItem(item, schema, sharedGlobals.pagesByUuid, sharedGlobals.outputPathPrefix, menuDeps, {
+  const resolvedItem = await prepareItem(item, schema, sharedGlobals.pagesByUuid, sharedGlobals.outputPathPrefix, menuDeps, {
     imagePath: baseContext.imagePath,
     filePath: baseContext.filePath,
     publishedImageName: baseContext.publishedImageName,
@@ -2145,9 +2252,7 @@ async function renderCollectionItemPage(
   };
   let mainContentHtml;
   try {
-    mainContentHtml = await engine.parseAndRender(template, itemRenderContext, {
-      globals: itemRenderContext.globals,
-    });
+    mainContentHtml = await renderTemplate(engine, template, itemRenderContext);
   } catch (error) {
     // A site build records it like a failed widget; anyone else gets the throw as before.
     if (!Array.isArray(sharedGlobals?.renderErrors)) throw error;

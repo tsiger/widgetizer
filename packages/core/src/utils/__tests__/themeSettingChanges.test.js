@@ -3,6 +3,7 @@ import {
   applyThemeSettingChanges,
   diffThemeSettings,
   findThemeSetting,
+  themeSettingFinder,
   readThemeSetting,
   themeSettingsOfType,
   themeSettingValuesEqual,
@@ -27,6 +28,36 @@ describe("themeSettingValuesEqual", () => {
 
   it("compares values as they would be stored", () => {
     expect(themeSettingValuesEqual({ a: 1, b: undefined }, { a: 1 })).toBe(true);
+  });
+});
+
+describe("themeSettingFinder", () => {
+  it("gives the answers findThemeSetting gives", () => {
+    const setting = (id, extra) => ({ id, type: "text", ...extra });
+    const themes = [
+      null,
+      { settings: { global: [] } },
+      {
+        settings: {
+          global: {
+            a: [setting("x"), setting("x", { value: "second" }), setting("one"), { id: "h", type: "header" }, null],
+            b: [setting("x"), setting("two"), setting("")],
+            c: "not a list",
+          },
+        },
+      },
+    ];
+    for (const theme of themes) {
+      const find = themeSettingFinder(theme);
+      for (const group of ["a", "b", "c", "gone", undefined, "__proto__"]) {
+        for (const id of ["x", "one", "two", "h", "", "none", "toString"]) {
+          const expected = findThemeSetting(theme, { group, id });
+          const found = find({ group, id });
+          expect(found).toEqual(expected);
+          expect(found?.item).toBe(expected?.item);
+        }
+      }
+    }
   });
 });
 

@@ -84,7 +84,7 @@ So put `data-setting` on the innermost element that holds only that value. If a 
 
 **Convention:** retain a `widget` base class and a type-specific class. The extra `.widget-<instance-id>` class, native CSS nesting, `.widget-container`, `.w-*`, `.t-*`, and `.color-scheme-*` are conventions of Arch, the theme bundled with Widgetizer, not platform rules. New themes may scope styles with their own selectors. CSS and element IDs must remain correct with two copies of the same widget on a page.
 
-`maxBlocks` is an editor addition/duplication limit. Omitted or zero means unlimited; lowering the limit does not truncate existing blocks. Do not present it as server validation or a content migration.
+`maxBlocks` is an editor addition/duplication limit. Omitted or zero means 500, the most any widget can have: the app shows a widget with more as an error and refuses to export the site. Lowering the limit does not truncate existing blocks. Do not present `maxBlocks` as server validation or a content migration.
 
 `supportsTransparentHeader: true` marks a first-widget candidate. The actual overlay also depends on the header setting, app body state, and the theme's header/CSS implementation. This flag alone creates no visual behavior.
 

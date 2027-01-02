@@ -13,22 +13,24 @@
 // case-insensitive. Matches any URI with a scheme regardless of what it is.
 const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
-// WHATWG URL preprocessing, step 1: strip leading/trailing C0 controls
-// (U+0000–U+001F) and U+0020 SPACE.
-// eslint-disable-next-line no-control-regex -- intentional C0 control matching per WHATWG URL spec
-const LEADING_TRAILING_C0_OR_SPACE = /^[\x00-\x20]+|[\x00-\x20]+$/g;
-// step 2: remove all embedded tab (U+0009), LF (U+000A), CR (U+000D).
 // eslint-disable-next-line no-control-regex -- intentional control matching per WHATWG URL spec
 const EMBEDDED_TAB_OR_NEWLINE = /[\x09\x0A\x0D]/g;
 
 /**
  * Normalize an href the way a browser preprocesses one before parsing, so our
- * classification matches what the browser will actually do with it.
+ * classification matches what the browser will actually do with it. The WHATWG
+ * URL steps: strip leading and trailing C0 controls and spaces (U+0000–U+0020),
+ * then remove every tab, LF and CR inside. The ends are found by index: a pattern
+ * for the trailing ones is tried again from every space of a long run.
  * @param {string} href
  * @returns {string}
  */
 export function normalize(href) {
-  return href.replace(LEADING_TRAILING_C0_OR_SPACE, "").replace(EMBEDDED_TAB_OR_NEWLINE, "");
+  let start = 0;
+  let end = href.length;
+  while (start < end && href.charCodeAt(start) <= 0x20) start += 1;
+  while (end > start && href.charCodeAt(end - 1) <= 0x20) end -= 1;
+  return href.slice(start, end).replace(EMBEDDED_TAB_OR_NEWLINE, "");
 }
 
 export function outputPathPrefixFor(outputPath) {

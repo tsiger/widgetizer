@@ -70,6 +70,29 @@ export function findThemeSetting(theme, { group, id }) {
 }
 
 /**
+ * `findThemeSetting` for many lookups in one theme, which it reads once: returns
+ * `find({ group, id })` with the same answers. Settings added or removed later
+ * are not seen; their values are, since the items are the theme's own.
+ */
+export function themeSettingFinder(theme) {
+  const global = theme?.settings?.global;
+  const byGroup = new Map();
+  const byId = new Map();
+  for (const [group, items] of Object.entries(isPlainObject(global) ? global : {})) {
+    if (!Array.isArray(items)) continue;
+    const inGroup = new Map();
+    for (const item of items) {
+      if (!isSetting(item)) continue;
+      const found = { item, group };
+      if (!inGroup.has(item.id)) inGroup.set(item.id, found);
+      byId.set(item.id, byId.has(item.id) ? { ambiguous: true } : found);
+    }
+    byGroup.set(group, inGroup);
+  }
+  return ({ group, id }) => byGroup.get(group)?.get(id) ?? byId.get(id) ?? null;
+}
+
+/**
  * The value a site setting renders with — its saved value, else its default —
  * found the way `findThemeSetting` finds it, so a theme may file a setting the
  * app reads by id in any group. `group` is only the place looked first.

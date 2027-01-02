@@ -96,10 +96,12 @@
  *   - theme settings, site identity
  *   - language add and remove
  *   - theme update (the whole run, inside serializeThemeUpdates)
+ *   - project delete
+ *   - project duplicate, while it copies the original
  *
  * These do NOT participate, and can still write content or a media reference outside
- * the section: link enrichment, and the structural flows (project create, duplicate,
- * import) that rebuild usage wholesale afterwards. Each of them COPIES
+ * the section: link enrichment, and the structural flows (project create, import,
+ * and a duplicate's own new project) that rebuild usage wholesale afterwards. Each of them COPIES
  * content that already exists in the project, so the reference it introduces is
  * normally also held by the source a verification scan reads — but that is a reason
  * to expect no harm, not a proof of exclusion. They are the obvious next extension.
@@ -128,7 +130,7 @@
  * evidence that it bites someone.
  */
 
-import { ConflictError } from "@widgetizer/core/errors";
+import { ConflictError, NotFoundError } from "@widgetizer/core/errors";
 import { createKeyedSerializer } from "../utils/serializeByKey.js";
 import { refreshAllMediaUsageFromDir } from "./mediaUsageService.js";
 import * as mediaRepo from "../db/repositories/mediaRepository.js";
@@ -138,23 +140,78 @@ import { languageFolder } from "@widgetizer/core/contentAddress";
 
 const serializeContentWrites = createKeyedSerializer();
 
+// Projects whose deletion has started and not ended yet.
+const deletingProjects = new Set();
+
+// Projects this process deleted. Kept for the life of the process, like the deleted
+// media paths below: it only has to outlive the requests that were on their way.
+const deletedProjects = new Set();
+
+/** Called by the deletion, inside the section, once the project's row is gone. */
+export function recordDeletedProject(projectId) {
+  deletedProjects.add(projectId);
+}
+
+function refuseIfDeleted(projectId) {
+  const deleting = deletingProjects.has(projectId);
+  if (!deleting && !(deletedProjects.has(projectId) && !projectRepo.getProjectById(projectId))) return;
+  throw new NotFoundError(`This project ${deleting ? "is being" : "was"} deleted, so the change wasn't saved.`, {
+    code: "PROJECT_NOT_FOUND",
+  });
+}
+
+/**
+ * Run a project's deletion. From here until it ends every other content write is
+ * refused, a rename included, even while the deletion still waits for an export. If
+ * it fails, writes are taken again.
+ *
+ * @param {string} projectId
+ * @param {(inSection: (work: () => Promise<T>) => Promise<T>) => Promise<T>} fn - Gets
+ *   the content-write section to do the deleting in. A write that was already running
+ *   ends first, and may have renamed the project.
+ * @returns {Promise<T>}
+ * @throws {NotFoundError} code PROJECT_NOT_FOUND, when it is already being deleted
+ * @template T
+ */
+export async function withProjectDeletion(projectId, fn) {
+  if (deletingProjects.has(projectId)) {
+    throw new NotFoundError("This project is already being deleted.", { code: "PROJECT_NOT_FOUND" });
+  }
+  deletingProjects.add(projectId);
+  try {
+    return await fn((work) => serializeContentWrites(projectId, work));
+  } finally {
+    deletingProjects.delete(projectId);
+  }
+}
+
 /**
  * Run `fn` in this project's content-write section.
  *
- * Taken by: media deletion, language add/remove, and every write that can create
- * content or a media reference — pages, globals, menus, collection items and their
- * order, theme settings, site identity. They never interleave with each other, which
+ * Taken by: media deletion, project deletion, language add/remove, and every write
+ * that can create content or a media reference — pages, globals, menus, collection
+ * items and their order, theme settings, site identity. They never interleave with each other, which
  * is what lets a check made at the top of a section still be true at its write.
+ *
+ * A write is refused once its project's deletion has started, on arrival and again
+ * when its turn comes: it passed the project check before that, and writing after the
+ * deletion would bring the project's folder back. Only deletions run here count, so an
+ * embedding host may use the section under keys of its own.
  *
  * Always innermost (see the ordering rule above), and not reentrant.
  *
  * @param {string} projectId
  * @param {() => Promise<T>} fn
  * @returns {Promise<T>}
+ * @throws {NotFoundError} code PROJECT_NOT_FOUND, when the project was or is being deleted
  * @template T
  */
-export function withContentWriteLock(projectId, fn) {
-  return serializeContentWrites(projectId, fn);
+export async function withContentWriteLock(projectId, fn) {
+  refuseIfDeleted(projectId);
+  return serializeContentWrites(projectId, () => {
+    refuseIfDeleted(projectId);
+    return fn();
+  });
 }
 
 /**
