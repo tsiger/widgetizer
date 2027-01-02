@@ -1,0 +1,135 @@
+{
+  "type": "social-bar",
+  "displayName": "tTheme:social_bar.name",
+  "aliases": ["socials", "icons", "profiles", "follow", "channels"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:global.widgets.settings.title.label",
+      "default": ""
+    },
+    {
+      "type": "select",
+      "id": "source",
+      "label": "tTheme:social_bar.settings.source.label",
+      "description": "tTheme:social_bar.settings.source.description",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:social_bar.settings.source.options.auto" },
+        { "value": "blocks", "label": "tTheme:social_bar.settings.source.options.blocks" }
+      ]
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "select",
+      "id": "presentation",
+      "label": "tTheme:social_bar.settings.presentation.label",
+      "default": "pills",
+      "options": [
+        { "value": "icons", "label": "tTheme:social_bar.settings.presentation.options.icons" },
+        { "value": "circles", "label": "tTheme:social_bar.settings.presentation.options.circles" },
+        { "value": "pills", "label": "tTheme:social_bar.settings.presentation.options.pills" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "text_alignment",
+      "label": "tTheme:global.widgets.settings.text_alignment.label",
+      "default": "center",
+      "options": [
+        { "value": "start", "label": "tTheme:global.widgets.settings.alignment.options.start" },
+        { "value": "center", "label": "tTheme:global.widgets.settings.alignment.options.center" }
+      ]
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "type": "social_item",
+      "displayName": "tTheme:social_bar.blocks.social_item.name",
+      "settings": [
+        {
+          "type": "icon",
+          "id": "icon",
+          "label": "tTheme:social_bar.blocks.social_item.settings.icon.label",
+          "default": "instagram"
+        },
+        {
+          "type": "link",
+          "id": "link",
+          "label": "tTheme:social_bar.blocks.social_item.settings.link.label",
+          "default": {
+            "href": "https://instagram.com",
+            "text": "Instagram",
+            "target": "_blank"
+          }
+        },
+        {
+          "type": "text",
+          "id": "meta",
+          "label": "tTheme:social_bar.blocks.social_item.settings.meta.label",
+          "default": ""
+        }
+      ]
+    }
+  ],
+  "defaultBlocks": [
+    {
+      "type": "social_item",
+      "settings": {
+        "icon": "instagram",
+        "link": { "href": "https://instagram.com", "text": "Instagram", "target": "_blank" }
+      }
+    },
+    {
+      "type": "social_item",
+      "settings": {
+        "icon": "youtube",
+        "link": { "href": "https://youtube.com", "text": "YouTube", "target": "_blank" }
+      }
+    },
+    {
+      "type": "social_item",
+      "settings": {
+        "icon": "github",
+        "link": { "href": "https://github.com", "text": "GitHub", "target": "_blank" }
+      }
+    }
+  ]
+}

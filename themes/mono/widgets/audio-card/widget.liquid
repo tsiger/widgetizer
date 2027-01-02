@@ -1,0 +1,206 @@
+{% enqueue_script src: "audio-card.js", defer: true, priority: 36 %}
+
+{%- assign has_audio = false -%}
+{%- if widget.settings.audio_file != blank -%}
+  {%- assign audio_name = widget.settings.audio_file | split: '/' | last -%}
+  {%- assign audio_url = filePath | append: '/' | append: audio_name -%}
+  {%- assign has_audio = true -%}
+{%- endif -%}
+{%- assign has_platforms = false -%}
+{%- if widget.blocksOrder.size > 0 -%}{%- assign has_platforms = true -%}{%- endif -%}
+
+{%- if widget.settings.title != blank or has_audio or has_platforms or renderMode == 'preview' -%}
+<section
+  id="{{ widget.id }}"
+  class="widget widget-type-audio-card widget-{{ widget.id }}{% if widget.settings.top_spacing != 'auto' %} spacing-top-{{ widget.settings.top_spacing }}{% endif %}{% if widget.settings.bottom_spacing != 'auto' %} spacing-bottom-{{ widget.settings.bottom_spacing }}{% endif %}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="audio-card"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      & .mono-audio-card {
+        padding: calc(2rem * var(--spacing-scale));
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-md);
+      }
+
+      & .mono-audio-top {
+        display: flex;
+        align-items: center;
+        gap: var(--space-md);
+      }
+
+      & .mono-audio-cover {
+        width: 7.6rem;
+        height: 7.6rem;
+        border-radius: var(--radius-md);
+        overflow: hidden;
+        background: var(--bg-secondary);
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-muted);
+
+        & img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+        }
+      }
+
+      & .mono-audio-info {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.3rem;
+      }
+
+      & .mono-audio-player {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+        padding: var(--space-xs) var(--space-sm);
+        border-radius: var(--radius-pill);
+        background: color-mix(in srgb, var(--text-heading) 6%, transparent);
+      }
+
+      & .mono-audio-play-btn {
+        width: 3.6rem;
+        height: 3.6rem;
+        border-radius: 50%;
+        border: 0;
+        background: var(--accent);
+        color: var(--accent-text);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+
+        & .icon { width: 1.8rem; height: 1.8rem; }
+      }
+
+      & .mono-audio-play-btn .icon-pause { display: none; }
+      & .mono-audio-play-btn.is-playing .icon-play { display: none; }
+      & .mono-audio-play-btn.is-playing .icon-pause { display: inline-flex; }
+
+      & .mono-audio-range {
+        flex: 1;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+
+      & .mono-audio-time {
+        font-size: var(--font-size-xs);
+        font-variant-numeric: tabular-nums;
+        color: var(--text-muted);
+        white-space: nowrap;
+      }
+
+      & .mono-audio-platforms {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: var(--space-xs);
+
+        @media (min-width: 520px) {
+          grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+        }
+      }
+
+      & .mono-platform-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-xs);
+        padding: 1rem 1.4rem;
+        border-radius: var(--radius-button);
+        border: var(--border-width-thin) solid var(--border-color);
+        background: color-mix(in srgb, var(--bg-primary) 50%, transparent);
+        color: var(--text-heading);
+        text-decoration: none;
+        font-size: calc(var(--font-size-sm) * var(--body-scale));
+        font-weight: 600;
+        transition: border-color var(--transition-speed-fast) var(--transition-ease), transform var(--transition-speed-fast) var(--transition-ease);
+
+        &:hover {
+          border-color: var(--accent);
+          transform: translateY(-0.15rem);
+        }
+      }
+
+      & .mono-platform-left {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-xs);
+      }
+    }
+  </style>
+
+  <div class="widget-container">
+    <div class="mono-card mono-audio-card reveal">
+      <div class="mono-audio-top">
+        <div class="mono-audio-cover">
+          {% if widget.settings.cover != blank %}
+            {% image src: widget.settings.cover, size: 'thumb', alt: widget.settings.title %}
+          {% else %}
+            {% render 'icon', icon: 'music' %}
+          {% endif %}
+        </div>
+        <div class="mono-audio-info">
+          {% if widget.settings.eyebrow != blank %}
+            <span class="w-eyebrow t-uppercase" data-setting="eyebrow">{{ widget.settings.eyebrow }}</span>
+          {% endif %}
+          {% if widget.settings.title != blank %}
+            {% if widget.index == 1 %}
+              <h1 class="w-title t-xl" data-setting="title">{{ widget.settings.title }}</h1>
+            {% else %}
+              <h2 class="w-title t-xl" data-setting="title">{{ widget.settings.title }}</h2>
+            {% endif %}
+          {% endif %}
+          {% if widget.settings.artist != blank %}
+            <p class="w-meta t-sm" data-setting="artist">{{ widget.settings.artist }}</p>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if has_audio %}
+        <div class="mono-audio-player">
+          <audio preload="metadata" src="{{ audio_url | safe_url }}"></audio>
+          <button type="button" class="mono-audio-play-btn" aria-label="{{ 'site.mono.play_audio' | t }}">
+            <span class="icon-play">{% render 'icon', icon: 'player-play' %}</span>
+            <span class="icon-pause">{% render 'icon', icon: 'player-pause' %}</span>
+          </button>
+          <input type="range" class="mono-audio-range" min="0" max="100" value="0" aria-label="{{ 'site.mono.seek_audio' | t }}" />
+          <span class="mono-audio-time">0:00</span>
+        </div>
+      {% endif %}
+
+      {% if has_platforms %}
+        <div class="mono-audio-platforms">
+          {% for blockId in widget.blocksOrder %}
+            {% assign block = widget.blocks[blockId] %}
+            {% if block.type == 'platform' %}
+              {% assign dest = block.settings.link.href | safe_url %}
+              <a
+                href="{{ dest | default: '#' }}"
+                class="mono-platform-link"
+                data-block-id="{{ blockId }}"
+                {% if block.settings.link.target == '_blank' %}target="_blank" rel="noopener noreferrer"{% endif %}
+              >
+                <span class="mono-platform-left">
+                  {% render 'icon', icon: block.settings.icon %}
+                  <span>{{ block.settings.link.text }}</span>
+                </span>
+                {% render 'icon', icon: 'arrow-up-right' %}
+              </a>
+            {% endif %}
+          {% endfor %}
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{%- endif -%}

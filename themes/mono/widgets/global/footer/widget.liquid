@@ -1,0 +1,136 @@
+{%- assign copyright_empty = widget.settings.copyright | rte_blank -%}
+{%- assign has_nav = false -%}
+{%- if widget.settings.navigation and widget.settings.navigation.items.size > 0 -%}
+  {%- assign has_nav = true -%}
+{%- endif -%}
+{%- assign has_content = false -%}
+{%- if widget.settings.show_social or has_nav or widget.settings.show_back_to_top -%}
+  {%- assign has_content = true -%}
+{%- endif -%}
+{%- unless copyright_empty -%}
+  {%- assign has_content = true -%}
+{%- endunless -%}
+
+{%- if has_content or renderMode == 'preview' -%}
+<footer
+  id="{{ widget.id }}"
+  class="widget widget-type-footer widget-{{ widget.id }}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="footer"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      margin-block-start: calc(3.2rem * var(--spacing-scale));
+      padding-block-start: calc(1.6rem * var(--spacing-scale));
+
+      & .mono-footer-inner {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: var(--space-sm);
+      }
+
+      & .mono-footer-social {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: var(--space-sm);
+
+        & .social-link {
+          width: 3.6rem;
+          height: 3.6rem;
+          border-radius: var(--radius-pill);
+          color: var(--text-muted);
+
+          &:hover {
+            color: var(--text-heading);
+            transform: translateY(-0.15rem);
+          }
+        }
+      }
+
+      & .mono-footer-menu {
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: var(--space-md);
+      }
+
+      & .mono-footer-link {
+        font-size: calc(var(--font-size-xs) * var(--body-scale));
+        color: var(--text-muted);
+        text-decoration: none;
+
+        &:hover {
+          color: var(--text-heading);
+          text-decoration: underline;
+        }
+      }
+
+      & .mono-footer-copyright {
+        font-size: calc(var(--font-size-xs) * var(--body-scale));
+        color: var(--text-muted);
+      }
+
+      & .mono-back-to-top {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        font-size: calc(var(--font-size-xs) * var(--body-scale));
+        font-weight: 600;
+        color: var(--text-muted);
+        text-decoration: none;
+        padding: 0.5rem 1.1rem;
+        border-radius: var(--radius-pill);
+        border: var(--border-width-thin) solid var(--border-color);
+
+        &:hover {
+          color: var(--text-heading);
+          border-color: var(--accent);
+        }
+
+        & .icon {
+          width: 1.4rem;
+          height: 1.4rem;
+        }
+      }
+    }
+  </style>
+
+  <div class="mono-footer-inner">
+    {% if widget.settings.show_social %}
+      <div class="mono-footer-social">
+        {% render 'social-icons', social: theme.social, identity: project.identity %}
+      </div>
+    {% endif %}
+
+    {% if has_nav %}
+      {% render 'menu',
+        menu: widget.settings.navigation,
+        aria_label: 'Footer navigation',
+        class_nav: 'mono-footer-nav',
+        class_list: 'mono-footer-menu',
+        class_item: 'mono-footer-item',
+        class_link: 'mono-footer-link'
+      %}
+    {% endif %}
+
+    {% unless copyright_empty %}
+      <div class="mono-footer-copyright w-rte" data-setting="copyright">
+        {{ widget.settings.copyright | raw }}
+      </div>
+    {% endunless %}
+
+    {% if widget.settings.show_back_to_top %}
+      <a href="#main-content" class="mono-back-to-top">
+        {% render 'icon', icon: 'arrow-up' %}
+        <span>{{ 'site.mono.back_to_top' | t }}</span>
+      </a>
+    {% endif %}
+  </div>
+</footer>
+{%- endif -%}

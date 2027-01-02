@@ -1,0 +1,112 @@
+{
+  "type": "audio-card",
+  "displayName": "tTheme:audio_card.name",
+  "aliases": ["music", "podcast", "track", "release", "smart link", "spotify", "mp3", "audio"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "image",
+      "id": "cover",
+      "label": "tTheme:audio_card.settings.cover.label",
+      "size": "narrow"
+    },
+    {
+      "type": "text",
+      "id": "eyebrow",
+      "label": "tTheme:global.widgets.settings.eyebrow.label",
+      "default": "New Release"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:audio_card.settings.title.label",
+      "default": "Midnight Signals"
+    },
+    {
+      "type": "text",
+      "id": "artist",
+      "label": "tTheme:audio_card.settings.artist.label",
+      "default": "Single · 2026"
+    },
+    {
+      "type": "file",
+      "id": "audio_file",
+      "label": "tTheme:audio_card.settings.audio_file.label",
+      "description": "tTheme:audio_card.settings.audio_file.description"
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "type": "platform",
+      "displayName": "tTheme:audio_card.blocks.platform.name",
+      "settings": [
+        {
+          "type": "icon",
+          "id": "icon",
+          "label": "tTheme:audio_card.blocks.platform.settings.icon.label",
+          "default": "spotify"
+        },
+        {
+          "type": "link",
+          "id": "link",
+          "label": "tTheme:audio_card.blocks.platform.settings.link.label",
+          "default": { "href": "https://open.spotify.com", "text": "Listen on Spotify", "target": "_blank" }
+        }
+      ]
+    }
+  ],
+  "defaultBlocks": [
+    {
+      "type": "platform",
+      "settings": {
+        "icon": "spotify",
+        "link": { "href": "https://open.spotify.com", "text": "Spotify", "target": "_blank" }
+      }
+    },
+    {
+      "type": "platform",
+      "settings": {
+        "icon": "apple-music",
+        "link": { "href": "https://music.apple.com", "text": "Apple Music", "target": "_blank" }
+      }
+    },
+    {
+      "type": "platform",
+      "settings": {
+        "icon": "youtube",
+        "link": { "href": "https://youtube.com", "text": "YouTube Music", "target": "_blank" }
+      }
+    }
+  ]
+}

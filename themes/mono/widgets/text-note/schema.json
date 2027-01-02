@@ -1,0 +1,85 @@
+{
+  "type": "text-note",
+  "displayName": "tTheme:text_note.name",
+  "aliases": ["note", "about", "bio", "announcement", "banner", "text", "rich text"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "text",
+      "id": "eyebrow",
+      "label": "tTheme:global.widgets.settings.eyebrow.label",
+      "default": ""
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:global.widgets.settings.title.label",
+      "default": "About"
+    },
+    {
+      "type": "richtext",
+      "id": "body",
+      "label": "tTheme:text_note.settings.body.label",
+      "allow_headings": true,
+      "default": "<p>Share a short story, announcement, or press bio with your visitors.</p>"
+    },
+    {
+      "type": "link",
+      "id": "link",
+      "label": "tTheme:text_note.settings.link.label",
+      "default": { "href": "", "text": "", "target": "_self" }
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "select",
+      "id": "text_alignment",
+      "label": "tTheme:global.widgets.settings.text_alignment.label",
+      "default": "start",
+      "options": [
+        { "value": "start", "label": "tTheme:global.widgets.settings.alignment.options.start" },
+        { "value": "center", "label": "tTheme:global.widgets.settings.alignment.options.center" }
+      ]
+    },
+    {
+      "type": "checkbox",
+      "id": "boxed",
+      "label": "tTheme:text_note.settings.boxed.label",
+      "default": true
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ]
+}

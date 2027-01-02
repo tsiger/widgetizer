@@ -1,0 +1,70 @@
+{%- assign body_empty = widget.settings.body | rte_blank -%}
+{%- assign cta_href = widget.settings.link.href | safe_url -%}
+{%- assign align = widget.settings.text_alignment | default: 'start' -%}
+{%- assign has_content = false -%}
+{%- if widget.settings.eyebrow != blank or widget.settings.title != blank or cta_href != blank -%}{%- assign has_content = true -%}{%- endif -%}
+{%- unless body_empty -%}{%- assign has_content = true -%}{%- endunless -%}
+
+{%- if has_content or renderMode == 'preview' -%}
+<section
+  id="{{ widget.id }}"
+  class="widget widget-type-text-note widget-{{ widget.id }} align-{{ align }}{% if widget.settings.top_spacing != 'auto' %} spacing-top-{{ widget.settings.top_spacing }}{% endif %}{% if widget.settings.bottom_spacing != 'auto' %} spacing-bottom-{{ widget.settings.bottom_spacing }}{% endif %}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="text-note"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      & .mono-note-inner {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-sm);
+      }
+
+      & .mono-note-inner.is-boxed {
+        padding: calc(2.2rem * var(--spacing-scale));
+      }
+
+      &.align-center .mono-note-inner {
+        align-items: center;
+        text-align: center;
+      }
+
+      &.align-start .mono-note-inner {
+        align-items: flex-start;
+        text-align: start;
+      }
+    }
+  </style>
+
+  <div class="widget-container">
+    <div class="mono-note-inner reveal{% if widget.settings.boxed %} mono-card is-boxed{% endif %}">
+      {% if widget.settings.eyebrow != blank %}
+        <span class="w-eyebrow t-uppercase" data-setting="eyebrow">{{ widget.settings.eyebrow }}</span>
+      {% endif %}
+
+      {% if widget.settings.title != blank %}
+        {% if widget.index == 1 %}
+          <h1 class="w-headline t-2xl" data-setting="title">{{ widget.settings.title }}</h1>
+        {% else %}
+          <h2 class="w-headline t-2xl" data-setting="title">{{ widget.settings.title }}</h2>
+        {% endif %}
+      {% endif %}
+
+      {% unless body_empty %}
+        <div class="w-body w-rte" data-setting="body">{{ widget.settings.body | raw }}</div>
+      {% endunless %}
+
+      {% if cta_href != blank and widget.settings.link.text != blank %}
+        <a
+          href="{{ cta_href }}"
+          class="widget-button widget-button-secondary"
+          {% if widget.settings.link.target == '_blank' %}target="_blank" rel="noopener noreferrer"{% endif %}
+        >
+          <span>{{ widget.settings.link.text }}</span>
+          {% render 'icon', icon: 'arrow-up-right' %}
+        </a>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{%- endif -%}

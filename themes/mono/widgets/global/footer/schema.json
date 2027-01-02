@@ -1,0 +1,41 @@
+{
+  "type": "footer",
+  "displayName": "tTheme:footer.name",
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_social",
+      "label": "tTheme:footer.settings.show_social.label",
+      "description": "tTheme:footer.settings.show_social.description",
+      "default": false
+    },
+    {
+      "type": "menu",
+      "id": "navigation",
+      "label": "tTheme:footer.settings.navigation.label",
+      "default": "footer-menu"
+    },
+    {
+      "type": "richtext",
+      "id": "copyright",
+      "label": "tTheme:footer.settings.copyright.label",
+      "default": "<p>&copy; 2026 Mono</p>"
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_back_to_top",
+      "label": "tTheme:footer.settings.show_back_to_top.label",
+      "default": false
+    }
+  ]
+}

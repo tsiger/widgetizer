@@ -1,0 +1,128 @@
+{
+  "type": "link-folder",
+  "displayName": "tTheme:link_folder.name",
+  "aliases": ["accordion", "faq", "folder", "expandable", "dropdown", "group"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:global.widgets.settings.title.label",
+      "default": ""
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "checkbox",
+      "id": "allow_multiple",
+      "label": "tTheme:link_folder.settings.allow_multiple.label",
+      "default": false
+    },
+    {
+      "type": "checkbox",
+      "id": "open_first",
+      "label": "tTheme:link_folder.settings.open_first.label",
+      "default": false
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "type": "item",
+      "displayName": "tTheme:link_folder.blocks.item.name",
+      "settings": [
+        {
+          "type": "header",
+          "id": "content_header",
+          "label": "tTheme:global.widgets.settings.content_header.label"
+        },
+        {
+          "type": "icon",
+          "id": "icon",
+          "label": "tTheme:link_folder.blocks.item.settings.icon.label",
+          "default": "folder"
+        },
+        {
+          "type": "text",
+          "id": "heading",
+          "label": "tTheme:global.widgets.settings.heading.label",
+          "default": "Folder Title"
+        },
+        {
+          "type": "text",
+          "id": "badge",
+          "label": "tTheme:link_folder.blocks.item.settings.badge.label",
+          "default": ""
+        },
+        {
+          "type": "richtext",
+          "id": "body",
+          "label": "tTheme:link_folder.blocks.item.settings.body.label",
+          "default": "<p>Add links, notes, or answers inside this expandable panel.</p>"
+        },
+        {
+          "type": "link",
+          "id": "link",
+          "label": "tTheme:link_folder.blocks.item.settings.link.label",
+          "default": {
+            "href": "",
+            "text": "",
+            "target": "_blank"
+          }
+        }
+      ]
+    }
+  ],
+  "defaultBlocks": [
+    {
+      "type": "item",
+      "settings": {
+        "icon": "folder",
+        "heading": "My Everyday Tools & Gear",
+        "body": "<p>A curated list of the camera, mic, and software I use every week.</p>",
+        "link": { "href": "https://example.com/gear", "text": "See full kit", "target": "_blank" }
+      }
+    },
+    {
+      "type": "item",
+      "settings": {
+        "icon": "help-circle",
+        "heading": "How can we work together?",
+        "body": "<p>I take on select consulting and design projects each quarter. Send a note with your timeline and goals.</p>"
+      }
+    }
+  ]
+}

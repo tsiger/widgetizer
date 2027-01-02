@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="{{ page.language | default: project.defaultLanguage | default: 'en' }}" dir="{{ page.dir | default: 'ltr' }}">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="format-detection" content="telephone=no">
+
+    {% seo %}
+    {% fonts %}
+
+    {% render 'site-icons', site_icons: site_icons %}
+
+    {% theme_settings %}
+
+    {% asset src: "base.css" %}
+    {% custom_css %}
+    {% custom_head_scripts %}
+    {% header_assets %}
+  </head>
+  <body
+    class="{{ body_class }} corner-{{ theme.style.corner_style | default: 'slightly-rounded' }} spacing-{{ theme.style.spacing_density | default: 'default' }} buttons-{{ theme.style.button_shape | default: 'auto' }}"
+    data-t-copied="{{ 'site.mono.copied' | t }}"
+    data-t-copy-link="{{ 'site.mono.copy_link' | t }}"
+    data-t-share-title="{{ 'site.mono.share_title' | t }}"
+    data-t-share-native="{{ 'site.mono.share_native' | t }}"
+    data-t-download-qr="{{ 'site.mono.download_qr' | t }}"
+    data-t-close="{{ 'site.mono.close' | t }}"
+    data-t-lightbox-preview="{{ 'site.lightbox.preview' | t }}"
+    data-t-lightbox-previous="{{ 'site.lightbox.previous' | t }}"
+    data-t-lightbox-next="{{ 'site.lightbox.next' | t }}"
+    data-t-lightbox-close="{{ 'site.lightbox.close' | t }}"
+    data-t-vcard-saved="{{ 'site.mono.vcard_saved' | t }}"
+  >
+    <div class="mono-shell">
+      {{ header | raw }}
+
+      <main id="main-content" class="main-content mono-main">
+        {{ main_content | raw }}
+      </main>
+
+      {{ footer | raw }}
+    </div>
+
+    {% if theme.general.show_share_button %}
+      <div class="mono-modal" id="mono-share-modal" role="dialog" aria-modal="true" aria-labelledby="mono-share-title" hidden>
+        <div class="mono-modal-backdrop" data-modal-close></div>
+        <div class="mono-modal-dialog">
+          <div class="mono-modal-header">
+            <h2 id="mono-share-title" class="w-title t-lg">{{ 'site.mono.share_title' | t }}</h2>
+            <button type="button" class="mono-icon-btn" data-modal-close aria-label="{{ 'site.mono.close' | t }}">
+              {% render 'icon', icon: 'x' %}
+            </button>
+          </div>
+          <div class="mono-share-body">
+            <div class="mono-qr-frame" data-mono-qr></div>
+            <p class="w-meta t-sm t-muted mono-share-url" data-mono-share-url></p>
+            <div class="mono-share-actions">
+              <button type="button" class="widget-button widget-button-primary widget-button-full" data-mono-copy-url>
+                {% render 'icon', icon: 'copy' %}
+                <span>{{ 'site.mono.copy_link' | t }}</span>
+              </button>
+              <div class="mono-share-actions-row">
+                <button type="button" class="widget-button widget-button-secondary widget-button-full" data-mono-download-qr>
+                  {% render 'icon', icon: 'download' %}
+                  <span>{{ 'site.mono.download_qr' | t }}</span>
+                </button>
+                <button type="button" class="widget-button widget-button-secondary widget-button-full" data-mono-native-share hidden>
+                  {% render 'icon', icon: 'share' %}
+                  <span>{{ 'site.mono.share_native' | t }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    {% endif %}
+
+    <div class="mono-toast" id="mono-toast" role="status" aria-live="polite" hidden></div>
+
+    {% asset src: "scripts.js", defer: true %}
+    {% footer_assets %}
+    {% custom_footer_scripts %}
+  </body>
+</html>

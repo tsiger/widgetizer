@@ -1,0 +1,108 @@
+{
+  "type": "photo-grid",
+  "displayName": "tTheme:photo_grid.name",
+  "aliases": ["gallery", "images", "photos", "lookbook", "instagram", "visual grid"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:global.widgets.settings.title.label",
+      "default": ""
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "range",
+      "id": "columns_desktop",
+      "label": "tTheme:photo_grid.settings.columns_desktop.label",
+      "default": 3,
+      "min": 2,
+      "max": 4,
+      "step": 1
+    },
+    {
+      "type": "select",
+      "id": "aspect_ratio",
+      "label": "tTheme:global.widgets.settings.aspect_ratio.label",
+      "default": "1 / 1",
+      "options": [
+        { "value": "1 / 1", "label": "1:1" },
+        { "value": "4 / 3", "label": "4:3" },
+        { "value": "3 / 4", "label": "3:4" },
+        { "value": "16 / 9", "label": "16:9" }
+      ]
+    },
+    {
+      "type": "checkbox",
+      "id": "enable_lightbox",
+      "label": "tTheme:photo_grid.settings.enable_lightbox.label",
+      "default": true
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "type": "photo",
+      "displayName": "tTheme:photo_grid.blocks.photo.name",
+      "settings": [
+        {
+          "type": "image",
+          "id": "image",
+          "label": "tTheme:global.widgets.settings.image.label"
+        },
+        {
+          "type": "text",
+          "id": "caption",
+          "label": "tTheme:global.widgets.settings.caption.label",
+          "default": ""
+        },
+        {
+          "type": "link",
+          "id": "link",
+          "label": "tTheme:photo_grid.blocks.photo.settings.link.label",
+          "hide_text": true,
+          "default": { "href": "", "text": "", "target": "_blank" }
+        }
+      ]
+    }
+  ],
+  "defaultBlocks": [
+    { "type": "photo", "settings": { "caption": "Studio light" } },
+    { "type": "photo", "settings": { "caption": "Morning coffee" } },
+    { "type": "photo", "settings": { "caption": "Recent work" } }
+  ]
+}

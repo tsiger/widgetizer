@@ -1,0 +1,157 @@
+{% enqueue_script src: "link-folder.js", defer: true, priority: 30 %}
+
+{%- assign has_blocks = false -%}
+{%- if widget.blocksOrder.size > 0 -%}{%- assign has_blocks = true -%}{%- endif -%}
+
+{%- if has_blocks or renderMode == 'preview' -%}
+<section
+  id="{{ widget.id }}"
+  class="widget widget-type-link-folder widget-{{ widget.id }}{% if widget.settings.top_spacing != 'auto' %} spacing-top-{{ widget.settings.top_spacing }}{% endif %}{% if widget.settings.bottom_spacing != 'auto' %} spacing-bottom-{{ widget.settings.bottom_spacing }}{% endif %}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="link-folder"
+  data-allow-multiple="{{ widget.settings.allow_multiple }}"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      & .mono-folder-list {
+        display: flex;
+        flex-direction: column;
+        gap: var(--mono-gap);
+      }
+
+      & .mono-folder-item {
+        overflow: hidden;
+      }
+
+      & .mono-folder-trigger {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+        padding: var(--mono-surface-padding-block) var(--mono-surface-padding-inline);
+        background: transparent;
+        border: 0;
+        cursor: pointer;
+        text-align: start;
+        color: var(--text-heading);
+      }
+
+      & .mono-folder-icon {
+        width: 3.6rem;
+        height: 3.6rem;
+        border-radius: var(--radius-sm);
+        background: color-mix(in srgb, var(--text-heading) 7%, transparent);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      & .mono-folder-title-wrap {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: var(--space-xs);
+        flex-wrap: wrap;
+      }
+
+      & .mono-folder-chevron {
+        color: var(--text-muted);
+        display: inline-flex;
+        transition: transform var(--transition-speed-fast) var(--transition-ease);
+      }
+
+      & .mono-folder-trigger[aria-expanded="true"] .mono-folder-chevron {
+        transform: rotate(180deg);
+      }
+
+      & .mono-folder-panel {
+        padding-inline: var(--mono-surface-padding-inline);
+        padding-block-end: var(--mono-surface-padding-block);
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-sm);
+      }
+
+      & .mono-folder-panel[hidden] {
+        display: none;
+      }
+
+      & .mono-folder-cta {
+        align-self: flex-start;
+      }
+    }
+  </style>
+
+  <div class="widget-container">
+    {% if widget.settings.title != blank %}
+      <div class="widget-header align-start">
+        {% if widget.index == 1 %}
+          <h1 class="w-eyebrow t-uppercase" data-setting="title">{{ widget.settings.title }}</h1>
+        {% else %}
+          <h2 class="w-eyebrow t-uppercase" data-setting="title">{{ widget.settings.title }}</h2>
+        {% endif %}
+      </div>
+    {% endif %}
+
+    {% if has_blocks %}
+      <div class="mono-folder-list">
+        {% for blockId in widget.blocksOrder %}
+          {% assign block = widget.blocks[blockId] %}
+          {% if block.type == 'item' %}
+            {% assign is_open = false %}
+            {% if widget.settings.open_first and forloop.first %}{% assign is_open = true %}{% endif %}
+            {% assign body_empty = block.settings.body | rte_blank %}
+            {% assign item_href = block.settings.link.href | safe_url %}
+            <div class="mono-card mono-folder-item reveal" style="--reveal-delay: {{ forloop.index0 }}" data-block-id="{{ blockId }}">
+              <button
+                type="button"
+                class="mono-folder-trigger"
+                aria-expanded="{% if is_open %}true{% else %}false{% endif %}"
+                aria-controls="panel-{{ widget.id }}-{{ blockId }}"
+              >
+                {% if block.settings.icon != blank %}
+                  <span class="mono-folder-icon" aria-hidden="true">
+                    {% render 'icon', icon: block.settings.icon %}
+                  </span>
+                {% endif %}
+                <span class="mono-folder-title-wrap">
+                  <span class="w-title" data-setting="heading">{{ block.settings.heading }}</span>
+                  {% if block.settings.badge != blank %}
+                    <span class="mono-badge" data-setting="badge">{{ block.settings.badge }}</span>
+                  {% endif %}
+                </span>
+                <span class="mono-folder-chevron" aria-hidden="true">
+                  {% render 'icon', icon: 'chevron-down' %}
+                </span>
+              </button>
+              <div
+                id="panel-{{ widget.id }}-{{ blockId }}"
+                class="mono-folder-panel"
+                {% unless is_open %}hidden{% endunless %}
+              >
+                {% unless body_empty %}
+                  <div class="w-body w-rte t-sm" data-setting="body">{{ block.settings.body | raw }}</div>
+                {% endunless %}
+                {% if item_href != blank and block.settings.link.text != blank %}
+                  <a
+                    href="{{ item_href }}"
+                    class="widget-button widget-button-secondary mono-folder-cta"
+                    {% if block.settings.link.target == '_blank' %}target="_blank" rel="noopener noreferrer"{% endif %}
+                  >
+                    <span>{{ block.settings.link.text }}</span>
+                    {% render 'icon', icon: 'arrow-up-right' %}
+                  </a>
+                {% endif %}
+              </div>
+            </div>
+          {% endif %}
+        {% endfor %}
+      </div>
+    {% elsif renderMode == 'preview' %}
+      <div class="mono-empty-placeholder">{{ 'site.mono.empty_folder' | t }}</div>
+    {% endif %}
+  </div>
+</section>
+{%- endif -%}

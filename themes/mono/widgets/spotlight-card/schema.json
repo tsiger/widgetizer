@@ -1,0 +1,115 @@
+{
+  "type": "spotlight-card",
+  "displayName": "tTheme:spotlight_card.name",
+  "aliases": ["featured", "hero", "promo", "drop", "product", "highlight", "cta"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "image",
+      "id": "image",
+      "label": "tTheme:global.widgets.settings.image.label"
+    },
+    {
+      "type": "text",
+      "id": "eyebrow",
+      "label": "tTheme:global.widgets.settings.eyebrow.label",
+      "default": "Featured"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:global.widgets.settings.title.label",
+      "default": "The Creative Toolkit"
+    },
+    {
+      "type": "richtext",
+      "id": "description",
+      "label": "tTheme:global.widgets.settings.description.label",
+      "default": "<p>Templates, guides, and presets I use every day to ship faster.</p>"
+    },
+    {
+      "type": "text",
+      "id": "price",
+      "label": "tTheme:spotlight_card.settings.price.label",
+      "default": ""
+    },
+    {
+      "type": "link",
+      "id": "link",
+      "label": "tTheme:spotlight_card.settings.link.label",
+      "default": {
+        "href": "https://example.com",
+        "text": "Get Instant Access",
+        "target": "_blank"
+      }
+    },
+    {
+      "type": "link",
+      "id": "link_2",
+      "label": "tTheme:spotlight_card.settings.link_2.label",
+      "default": {
+        "href": "",
+        "text": "",
+        "target": "_blank"
+      }
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "select",
+      "id": "layout",
+      "label": "tTheme:spotlight_card.settings.layout.label",
+      "default": "stacked",
+      "options": [
+        { "value": "stacked", "label": "tTheme:spotlight_card.settings.layout.options.stacked" },
+        { "value": "horizontal", "label": "tTheme:spotlight_card.settings.layout.options.horizontal" }
+      ]
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "color_scheme",
+      "label": "tTheme:global.widgets.settings.color_scheme.label",
+      "default": "standard-primary",
+      "options": [
+        { "value": "standard-primary", "label": "tTheme:global.widgets.settings.color_scheme.options.standard_primary" },
+        { "value": "standard-secondary", "label": "tTheme:global.widgets.settings.color_scheme.options.standard_secondary" },
+        { "value": "highlight-primary", "label": "tTheme:global.widgets.settings.color_scheme.options.highlight_primary" },
+        { "value": "highlight-secondary", "label": "tTheme:global.widgets.settings.color_scheme.options.highlight_secondary" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ]
+}

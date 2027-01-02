@@ -1,0 +1,132 @@
+{%- assign source = widget.settings.source | default: 'auto' -%}
+{%- assign presentation = widget.settings.presentation | default: 'pills' -%}
+{%- assign align = widget.settings.text_alignment | default: 'center' -%}
+
+<section
+  id="{{ widget.id }}"
+  class="widget widget-type-social-bar widget-{{ widget.id }} style-{{ presentation }} align-{{ align }}{% if widget.settings.top_spacing != 'auto' %} spacing-top-{{ widget.settings.top_spacing }}{% endif %}{% if widget.settings.bottom_spacing != 'auto' %} spacing-bottom-{{ widget.settings.bottom_spacing }}{% endif %}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="social-bar"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      & .mono-social-list {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-xs);
+      }
+
+      &.align-center .mono-social-list {
+        justify-content: center;
+      }
+
+      &.align-start .mono-social-list {
+        justify-content: flex-start;
+      }
+
+      &.style-icons .social-link {
+        width: 4rem;
+        height: 4rem;
+        border-radius: var(--radius-pill);
+        color: var(--text-heading);
+
+        &:hover {
+          color: var(--accent);
+          transform: translateY(-0.2rem);
+        }
+      }
+
+      &.style-circles .social-link {
+        width: 4.4rem;
+        height: 4.4rem;
+        border-radius: var(--radius-pill);
+        background: var(--surface-fill);
+        border: var(--surface-border);
+        box-shadow: var(--surface-shadow);
+        backdrop-filter: var(--surface-backdrop);
+        -webkit-backdrop-filter: var(--surface-backdrop);
+
+        &:hover {
+          transform: translateY(-0.2rem);
+          border-color: var(--accent);
+          color: var(--accent);
+        }
+      }
+
+      &.style-pills .social-link {
+        padding: 0.9rem 1.5rem;
+        border-radius: var(--radius-button);
+        background: var(--surface-fill);
+        border: var(--surface-border);
+        box-shadow: var(--surface-shadow);
+        backdrop-filter: var(--surface-backdrop);
+        -webkit-backdrop-filter: var(--surface-backdrop);
+        font-size: calc(var(--font-size-sm) * var(--body-scale));
+        font-weight: 600;
+
+        & .icon {
+          width: 1.8rem;
+          height: 1.8rem;
+        }
+
+        &:hover {
+          transform: translateY(-0.2rem);
+          border-color: var(--accent);
+        }
+      }
+
+      & .mono-social-meta {
+        font-size: calc(var(--font-size-xs) * var(--body-scale));
+        color: var(--text-muted);
+        font-weight: 500;
+      }
+    }
+  </style>
+
+  <div class="widget-container">
+    {% if widget.settings.title != blank %}
+      <div class="widget-header align-{{ align }}">
+        {% if widget.index == 1 %}
+          <h1 class="w-eyebrow t-uppercase" data-setting="title">{{ widget.settings.title }}</h1>
+        {% else %}
+          <h2 class="w-eyebrow t-uppercase" data-setting="title">{{ widget.settings.title }}</h2>
+        {% endif %}
+      </div>
+    {% endif %}
+
+    <div class="mono-social-list reveal">
+      {% if source == 'blocks' and widget.blocksOrder.size > 0 %}
+        {% for blockId in widget.blocksOrder %}
+          {% assign block = widget.blocks[blockId] %}
+          {% if block.type == 'social_item' %}
+            {% assign dest = block.settings.link.href | safe_url %}
+            <a
+              href="{{ dest | default: '#' }}"
+              class="social-link"
+              data-block-id="{{ blockId }}"
+              {% if block.settings.link.target == '_blank' %}target="_blank" rel="noopener noreferrer"{% endif %}
+              aria-label="{{ block.settings.link.text | default: block.settings.icon }}"
+            >
+              {% render 'icon', icon: block.settings.icon %}
+              {% if presentation == 'pills' %}
+                {% if block.settings.link.text != blank %}
+                  <span>{{ block.settings.link.text }}</span>
+                {% endif %}
+                {% if block.settings.meta != blank %}
+                  <span class="mono-social-meta" data-setting="meta">{{ block.settings.meta }}</span>
+                {% endif %}
+              {% endif %}
+            </a>
+          {% endif %}
+        {% endfor %}
+      {% else %}
+        {% if presentation == 'pills' %}
+          {% render 'social-icons', social: theme.social, identity: project.identity, show_labels: true %}
+        {% else %}
+          {% render 'social-icons', social: theme.social, identity: project.identity, show_labels: false %}
+        {% endif %}
+      {% endif %}
+    </div>
+  </div>
+</section>

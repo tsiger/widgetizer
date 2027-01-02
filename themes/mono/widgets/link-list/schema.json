@@ -1,0 +1,253 @@
+{
+  "type": "link-list",
+  "displayName": "tTheme:link_list.name",
+  "aliases": ["links", "buttons", "linktree", "stack", "menu", "copy"],
+  "settings": [
+    {
+      "type": "header",
+      "id": "content_header",
+      "label": "tTheme:global.widgets.settings.content_header.label"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "tTheme:global.widgets.settings.title.label",
+      "default": ""
+    },
+    {
+      "type": "header",
+      "id": "display_header",
+      "label": "tTheme:global.widgets.settings.display_header.label"
+    },
+    {
+      "type": "select",
+      "id": "layout",
+      "label": "tTheme:link_list.settings.layout.label",
+      "default": "stack",
+      "options": [
+        { "value": "stack", "label": "tTheme:link_list.settings.layout.options.stack" },
+        { "value": "grid", "label": "tTheme:link_list.settings.layout.options.grid" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "text_alignment",
+      "label": "tTheme:global.widgets.settings.text_alignment.label",
+      "default": "start",
+      "options": [
+        { "value": "start", "label": "tTheme:global.widgets.settings.alignment.options.start" },
+        { "value": "center", "label": "tTheme:global.widgets.settings.alignment.options.center" }
+      ]
+    },
+    {
+      "type": "checkbox",
+      "id": "show_arrow",
+      "label": "tTheme:link_list.settings.show_arrow.label",
+      "default": true
+    },
+    {
+      "type": "header",
+      "id": "appearance_header",
+      "label": "tTheme:global.widgets.settings.appearance_header.label"
+    },
+    {
+      "type": "select",
+      "id": "top_spacing",
+      "label": "tTheme:global.widgets.settings.top_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "bottom_spacing",
+      "label": "tTheme:global.widgets.settings.bottom_spacing.label",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "tTheme:global.widgets.settings.spacing.options.auto" },
+        { "value": "small", "label": "tTheme:global.widgets.settings.spacing.options.small" },
+        { "value": "none", "label": "tTheme:global.widgets.settings.spacing.options.none" }
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "type": "link",
+      "displayName": "tTheme:link_list.blocks.link.name",
+      "settings": [
+        {
+          "type": "header",
+          "id": "content_header",
+          "label": "tTheme:global.widgets.settings.content_header.label"
+        },
+        {
+          "type": "link",
+          "id": "link",
+          "label": "tTheme:link_list.blocks.link.settings.link.label",
+          "default": {
+            "href": "https://example.com",
+            "text": "My Website",
+            "target": "_blank"
+          }
+        },
+        {
+          "type": "text",
+          "id": "subtitle",
+          "label": "tTheme:link_list.blocks.link.settings.subtitle.label",
+          "default": ""
+        },
+        {
+          "type": "icon",
+          "id": "icon",
+          "label": "tTheme:link_list.blocks.link.settings.icon.label",
+          "default": "link"
+        },
+        {
+          "type": "image",
+          "id": "thumbnail",
+          "label": "tTheme:link_list.blocks.link.settings.thumbnail.label",
+          "size": "narrow"
+        },
+        {
+          "type": "text",
+          "id": "badge",
+          "label": "tTheme:link_list.blocks.link.settings.badge.label",
+          "default": ""
+        },
+        {
+          "type": "header",
+          "id": "display_header",
+          "label": "tTheme:global.widgets.settings.display_header.label"
+        },
+        {
+          "type": "checkbox",
+          "id": "highlight",
+          "label": "tTheme:link_list.blocks.link.settings.highlight.label",
+          "default": false
+        }
+      ]
+    },
+    {
+      "type": "featured_link",
+      "displayName": "tTheme:link_list.blocks.featured_link.name",
+      "settings": [
+        {
+          "type": "header",
+          "id": "content_header",
+          "label": "tTheme:global.widgets.settings.content_header.label"
+        },
+        {
+          "type": "image",
+          "id": "image",
+          "label": "tTheme:link_list.blocks.featured_link.settings.image.label"
+        },
+        {
+          "type": "text",
+          "id": "badge",
+          "label": "tTheme:link_list.blocks.featured_link.settings.badge.label",
+          "default": "Featured"
+        },
+        {
+          "type": "text",
+          "id": "heading",
+          "label": "tTheme:global.widgets.settings.heading.label",
+          "default": "Latest Project Launch"
+        },
+        {
+          "type": "text",
+          "id": "subtitle",
+          "label": "tTheme:link_list.blocks.featured_link.settings.subtitle.label",
+          "default": "Explore the full story and live preview."
+        },
+        {
+          "type": "link",
+          "id": "link",
+          "label": "tTheme:link_list.blocks.featured_link.settings.link.label",
+          "hide_text": true,
+          "default": {
+            "href": "https://example.com",
+            "text": "",
+            "target": "_blank"
+          }
+        }
+      ]
+    },
+    {
+      "type": "copy_item",
+      "displayName": "tTheme:link_list.blocks.copy_item.name",
+      "settings": [
+        {
+          "type": "header",
+          "id": "content_header",
+          "label": "tTheme:global.widgets.settings.content_header.label"
+        },
+        {
+          "type": "text",
+          "id": "heading",
+          "label": "tTheme:link_list.blocks.copy_item.settings.heading.label",
+          "default": "Get 20% off with code MONO20"
+        },
+        {
+          "type": "text",
+          "id": "copy_value",
+          "label": "tTheme:link_list.blocks.copy_item.settings.copy_value.label",
+          "default": "MONO20"
+        },
+        {
+          "type": "text",
+          "id": "subtitle",
+          "label": "tTheme:link_list.blocks.copy_item.settings.subtitle.label",
+          "default": "Tap to copy code"
+        },
+        {
+          "type": "icon",
+          "id": "icon",
+          "label": "tTheme:link_list.blocks.copy_item.settings.icon.label",
+          "default": "discount"
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "displayName": "tTheme:link_list.blocks.heading.name",
+      "settings": [
+        {
+          "type": "text",
+          "id": "text",
+          "label": "tTheme:link_list.blocks.heading.settings.text.label",
+          "default": "Resources"
+        }
+      ]
+    }
+  ],
+  "defaultBlocks": [
+    {
+      "type": "link",
+      "settings": {
+        "link": { "href": "https://example.com/portfolio", "text": "View My Work", "target": "_blank" },
+        "subtitle": "Selected case studies & projects",
+        "icon": "sparkles",
+        "highlight": true
+      }
+    },
+    {
+      "type": "link",
+      "settings": {
+        "link": { "href": "https://example.com/newsletter", "text": "Read the Weekly Newsletter", "target": "_blank" },
+        "subtitle": "Short essays every Sunday morning",
+        "icon": "substack"
+      }
+    },
+    {
+      "type": "link",
+      "settings": {
+        "link": { "href": "https://example.com/book", "text": "Book a 30-Min Intro Call", "target": "_blank" },
+        "subtitle": "Open for new collaborations",
+        "icon": "calendar"
+      }
+    }
+  ]
+}

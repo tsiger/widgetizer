@@ -1,0 +1,144 @@
+{%- assign desc_empty = widget.settings.description | rte_blank -%}
+{%- assign href_1 = widget.settings.link.href | safe_url -%}
+{%- assign href_2 = widget.settings.link_2.href | safe_url -%}
+{%- assign layout_mode = widget.settings.layout | default: 'stacked' -%}
+{%- assign scheme = widget.settings.color_scheme | default: 'standard-primary' -%}
+{%- assign has_content = false -%}
+{%- if widget.settings.image != blank or widget.settings.title != blank or widget.settings.eyebrow != blank or href_1 != blank or href_2 != blank -%}
+  {%- assign has_content = true -%}
+{%- endif -%}
+{%- unless desc_empty -%}{%- assign has_content = true -%}{%- endunless -%}
+
+{%- if has_content or renderMode == 'preview' -%}
+
+<section
+  id="{{ widget.id }}"
+  class="widget widget-type-spotlight-card widget-{{ widget.id }} color-scheme-{{ scheme }} layout-{{ layout_mode }}{% if widget.settings.top_spacing != 'auto' %} spacing-top-{{ widget.settings.top_spacing }}{% endif %}{% if widget.settings.bottom_spacing != 'auto' %} spacing-bottom-{{ widget.settings.bottom_spacing }}{% endif %}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="spotlight-card"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      & .mono-spotlight {
+        overflow: hidden;
+        display: grid;
+        grid-template-columns: 1fr;
+      }
+
+      &.layout-horizontal .mono-spotlight {
+        @media (min-width: 640px) {
+          grid-template-columns: 1fr 1.25fr;
+        }
+      }
+
+      & .mono-spotlight-media {
+        background: var(--bg-secondary);
+        aspect-ratio: 16 / 9;
+        overflow: hidden;
+
+        & img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+        }
+      }
+
+      &.layout-horizontal .mono-spotlight-media {
+        @media (min-width: 640px) {
+          aspect-ratio: auto;
+          min-height: 22rem;
+        }
+      }
+
+      & .mono-spotlight-body {
+        padding: calc(2.2rem * var(--spacing-scale));
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: var(--space-sm);
+      }
+
+      & .mono-spotlight-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-xs);
+        flex-wrap: wrap;
+      }
+
+      & .mono-spotlight-price {
+        font-family: var(--typography-heading_font-family, inherit);
+        font-weight: 700;
+        font-size: calc(var(--font-size-lg) * var(--heading-scale));
+        color: var(--text-heading);
+      }
+
+      & .mono-spotlight-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-xs);
+        margin-block-start: var(--space-2xs);
+      }
+    }
+  </style>
+
+  <div class="widget-container">
+    <div class="mono-card mono-spotlight reveal">
+      {% if widget.settings.image != blank %}
+        <div class="mono-spotlight-media">
+          {% image src: widget.settings.image, size: 'medium', srcset: true, sizes: '(max-width: 720px) 100vw, 640px' %}
+        </div>
+      {% endif %}
+
+      <div class="mono-spotlight-body">
+        {% if widget.settings.eyebrow != blank or widget.settings.price != blank %}
+          <div class="mono-spotlight-meta">
+            {% if widget.settings.eyebrow != blank %}
+              <span class="mono-badge" data-setting="eyebrow">{{ widget.settings.eyebrow }}</span>
+            {% endif %}
+            {% if widget.settings.price != blank %}
+              <span class="mono-spotlight-price" data-setting="price">{{ widget.settings.price }}</span>
+            {% endif %}
+          </div>
+        {% endif %}
+
+        {% if widget.settings.title != blank %}
+          {% if widget.index == 1 %}
+            <h1 class="w-headline t-2xl" data-setting="title">{{ widget.settings.title }}</h1>
+          {% else %}
+            <h2 class="w-headline t-2xl" data-setting="title">{{ widget.settings.title }}</h2>
+          {% endif %}
+        {% endif %}
+
+        {% unless desc_empty %}
+          <div class="w-body w-rte t-sm" data-setting="description">{{ widget.settings.description | raw }}</div>
+        {% endunless %}
+
+        {% if href_1 != blank or href_2 != blank %}
+          <div class="mono-spotlight-actions">
+            {% if href_1 != blank and widget.settings.link.text != blank %}
+              <a
+                href="{{ href_1 }}"
+                class="widget-button widget-button-primary"
+                {% if widget.settings.link.target == '_blank' %}target="_blank" rel="noopener noreferrer"{% endif %}
+              >
+                <span>{{ widget.settings.link.text }}</span>
+                {% render 'icon', icon: 'arrow-up-right' %}
+              </a>
+            {% endif %}
+            {% if href_2 != blank and widget.settings.link_2.text != blank %}
+              <a
+                href="{{ href_2 }}"
+                class="widget-button widget-button-secondary"
+                {% if widget.settings.link_2.target == '_blank' %}target="_blank" rel="noopener noreferrer"{% endif %}
+              >
+                <span>{{ widget.settings.link_2.text }}</span>
+              </a>
+            {% endif %}
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</section>
+{%- endif -%}

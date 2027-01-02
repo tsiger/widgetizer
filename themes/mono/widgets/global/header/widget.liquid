@@ -1,0 +1,197 @@
+{%- assign has_brand = false -%}
+{%- if widget.settings.show_brand -%}
+  {%- if widget.settings.logo != blank or widget.settings.brand_text != blank or project.identity.name != blank -%}
+    {%- assign has_brand = true -%}
+  {%- endif -%}
+{%- endif -%}
+{%- assign has_nav = false -%}
+{%- if widget.settings.show_navigation and widget.settings.navigation and widget.settings.navigation.items.size > 0 -%}
+  {%- assign has_nav = true -%}
+{%- endif -%}
+{%- assign has_langs = false -%}
+{%- if page.translations and page.translations.size > 1 -%}
+  {%- assign has_langs = true -%}
+{%- endif -%}
+{%- assign has_actions = false -%}
+{%- if theme.general.show_share_button or has_langs -%}
+  {%- assign has_actions = true -%}
+{%- endif -%}
+
+{%- if has_brand or has_nav or has_actions or renderMode == 'preview' -%}
+<header
+  id="{{ widget.id }}"
+  class="widget widget-type-header widget-{{ widget.id }}{% if widget.settings.sticky %} is-sticky{% endif %} nav-style-{{ widget.settings.nav_style | default: 'pills' }}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="header"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      margin-block-end: calc(1.2rem * var(--spacing-scale));
+      position: relative;
+      z-index: 20;
+
+      &.is-sticky {
+        position: sticky;
+        inset-block-start: var(--space-sm);
+      }
+
+      & .mono-header-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-sm);
+        flex-wrap: wrap;
+        min-height: 3.8rem;
+      }
+
+      & .mono-header-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-xs);
+        text-decoration: none;
+        font-family: var(--typography-heading_font-family, inherit);
+        font-weight: var(--typography-heading_font-weight, 600);
+        font-size: calc(var(--font-size-base) * var(--heading-scale));
+        color: var(--text-heading);
+      }
+
+      & .mono-header-logo {
+        height: 2.8rem;
+        width: auto;
+        border-radius: var(--radius-sm);
+        object-fit: contain;
+      }
+
+      & .mono-header-nav {
+        margin-inline: auto;
+      }
+
+      & .mono-header-menu {
+        list-style: none;
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.4rem;
+      }
+
+      &.nav-style-pills .mono-header-menu {
+        padding: 0.35rem;
+        background: var(--bg-secondary);
+        border: var(--surface-border);
+        border-radius: var(--radius-pill);
+      }
+
+      & .mono-header-link {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.6rem 1.3rem;
+        border-radius: var(--radius-pill);
+        font-size: calc(var(--font-size-sm) * var(--body-scale));
+        font-weight: 600;
+        text-decoration: none;
+        color: var(--text-muted);
+
+        &:hover,
+        &[aria-current="page"] {
+          color: var(--text-heading);
+        }
+      }
+
+      &.nav-style-pills .mono-header-link[aria-current="page"] {
+        background: var(--accent);
+        color: var(--accent-text);
+      }
+
+      &.nav-style-minimal .mono-header-link[aria-current="page"] {
+        text-decoration: underline;
+        text-underline-offset: 0.4rem;
+      }
+
+      & .mono-header-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-xs);
+        margin-inline-start: auto;
+      }
+
+      & .mono-lang-switcher {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.2rem;
+        padding: 0.3rem;
+        border-radius: var(--radius-pill);
+        background: var(--bg-secondary);
+        border: var(--surface-border);
+      }
+
+      & .mono-lang-link {
+        padding: 0.4rem 0.8rem;
+        border-radius: var(--radius-pill);
+        font-size: var(--font-size-xs);
+        font-weight: 600;
+        text-decoration: none;
+        color: var(--text-muted);
+
+        &[aria-current="true"] {
+          background: var(--accent);
+          color: var(--accent-text);
+        }
+      }
+    }
+  </style>
+
+  <div class="mono-header-inner">
+    {% if has_brand %}
+      <a href="{{ 'index' | page_url }}" class="mono-header-brand">
+        {% if widget.settings.logo != blank %}
+          {% image src: widget.settings.logo, size: 'thumb', class: 'mono-header-logo', lazy: false %}
+        {% endif %}
+        {% assign brand_label = widget.settings.brand_text | default: project.identity.name | default: project.siteTitle %}
+        {% if brand_label != blank %}
+          <span data-setting="brand_text">{{ brand_label }}</span>
+        {% endif %}
+      </a>
+    {% endif %}
+
+    {% if has_nav %}
+      {% render 'menu',
+        menu: widget.settings.navigation,
+        aria_label: 'Primary navigation',
+        class_nav: 'mono-header-nav',
+        class_list: 'mono-header-menu',
+        class_item: 'mono-header-item',
+        class_link: 'mono-header-link'
+      %}
+    {% endif %}
+
+    {% if has_actions %}
+      <div class="mono-header-actions">
+        {% if has_langs %}
+          <nav class="mono-lang-switcher" aria-label="{{ 'site.common.language' | t }}">
+            {% for translation in page.translations %}
+              <a
+                href="{{ translation.href }}"
+                class="mono-lang-link"
+                lang="{{ translation.hreflang }}"
+                {% if translation.active %}aria-current="true"{% endif %}
+              >{{ translation.language | upcase }}</a>
+            {% endfor %}
+          </nav>
+        {% endif %}
+
+        {% if theme.general.show_share_button %}
+          <button
+            type="button"
+            class="mono-icon-btn"
+            data-mono-share-open
+            aria-label="{{ 'site.mono.share_page' | t }}"
+          >
+            {% render 'icon', icon: 'share' %}
+          </button>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+</header>
+{%- endif -%}

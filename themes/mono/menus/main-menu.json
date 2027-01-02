@@ -1,0 +1,8 @@
+{
+  "id": "main-menu",
+  "name": "Card Tabs",
+  "items": [
+    { "label": "Card", "link": "index.html", "items": [] },
+    { "label": "About", "link": "about.html", "items": [] }
+  ]
+}

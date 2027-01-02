@@ -1,0 +1,47 @@
+{%- if widget.settings.code != blank or renderMode == 'preview' -%}
+<section
+  id="{{ widget.id }}"
+  class="widget widget-type-embed-card widget-{{ widget.id }}{% if widget.settings.top_spacing != 'auto' %} spacing-top-{{ widget.settings.top_spacing }}{% endif %}{% if widget.settings.bottom_spacing != 'auto' %} spacing-bottom-{{ widget.settings.bottom_spacing }}{% endif %}"
+  data-widget-id="{{ widget.id }}"
+  data-widget-type="embed-card"
+>
+  <style>
+    .widget-{{ widget.id }} {
+      & .mono-embed-wrap {
+        overflow: hidden;
+        border-radius: var(--radius-lg);
+
+        & iframe {
+          width: 100%;
+          display: block;
+          border: 0;
+        }
+      }
+
+      & .mono-embed-wrap.is-framed {
+        padding: var(--space-sm);
+      }
+    }
+  </style>
+
+  <div class="widget-container">
+    {% if widget.settings.title != blank %}
+      <div class="widget-header align-start">
+        {% if widget.index == 1 %}
+          <h1 class="w-eyebrow t-uppercase" data-setting="title">{{ widget.settings.title }}</h1>
+        {% else %}
+          <h2 class="w-eyebrow t-uppercase" data-setting="title">{{ widget.settings.title }}</h2>
+        {% endif %}
+      </div>
+    {% endif %}
+
+    {% if widget.settings.code != blank %}
+      <div class="mono-embed-wrap reveal{% if widget.settings.framed %} mono-card is-framed{% endif %}">
+        {{ widget.settings.code | raw }}
+      </div>
+    {% elsif renderMode == 'preview' %}
+      <div class="mono-empty-placeholder">{{ 'site.mono.empty_embed' | t }}</div>
+    {% endif %}
+  </div>
+</section>
+{%- endif -%}
