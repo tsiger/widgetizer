@@ -57,6 +57,7 @@
         "description": "Our shop is in Sellwood. Standard response covers the Portland core and inner suburbs; extended response areas add roughly 20 minutes and no travel fee.",
         "heading_alignment": "center",
         "address": "7320 SE Milwaukie Ave, Portland, OR 97202",
+        "embed_url": "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d89547.0!2d-122.6482!3d45.4691!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x0%3A0x0!2s7320+SE+Milwaukie+Ave,+Portland,+OR+97202!5e0!3m2!1sen!2sus",
         "show_address": true,
         "height": "large",
         "sidebar_position": "end",

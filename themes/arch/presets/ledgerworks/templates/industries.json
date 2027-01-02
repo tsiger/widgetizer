@@ -64,6 +64,7 @@
           "type": "card",
           "settings": {
             "icon": "building-skyscraper",
+            "subtitle": "",
             "title": "Professional services",
             "description": "<p>Consultants, agencies, design studios, and advisory firms. Pass-through structures, owner compensation, and project-based revenue recognition.</p>"
           }
@@ -72,6 +73,7 @@
           "type": "card",
           "settings": {
             "icon": "shopping-bag",
+            "subtitle": "",
             "title": "E-commerce & retail",
             "description": "<p>Shopify and marketplace sellers, multi-channel inventory, sales tax in every state, and margin analysis that tells you what's actually working.</p>"
           }
@@ -80,6 +82,7 @@
           "type": "card",
           "settings": {
             "icon": "building-community",
+            "subtitle": "",
             "title": "Real estate & property",
             "description": "<p>Landlords, investors, and short-term rental operators. Depreciation strategy, cost segregation, 1031 exchanges, and schedule-E returns done right.</p>"
           }
@@ -88,6 +91,7 @@
           "type": "card",
           "settings": {
             "icon": "heart-handshake",
+            "subtitle": "",
             "title": "Nonprofits & foundations",
             "description": "<p>Form 990, restricted-fund tracking, board-ready financial statements, and the compliance calendar that keeps your exempt status clean.</p>"
           }
@@ -96,6 +100,7 @@
           "type": "card",
           "settings": {
             "icon": "user",
+            "subtitle": "",
             "title": "Self-employed & consultants",
             "description": "<p>Freelancers, independent contractors, and one-person firms. Quarterly estimates, Schedule C, self-employed retirement contributions, home-office deductions.</p>"
           }
@@ -104,6 +109,7 @@
           "type": "card",
           "settings": {
             "icon": "stethoscope",
+            "subtitle": "",
             "title": "Medical & dental practices",
             "description": "<p>Solo and group practices, equipment depreciation, cost accounting by provider, and payroll that handles both W-2 staff and contract clinicians.</p>"
           }

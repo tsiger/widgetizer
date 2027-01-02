@@ -91,6 +91,7 @@
       "settings": {
         "eyebrow": "When to Visit",
         "title": "Opening Hours",
+        "description": "",
         "heading_alignment": "center",
         "layout": "grid",
         "columns_desktop": 3,

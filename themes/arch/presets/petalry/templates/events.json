@@ -90,6 +90,7 @@
       "settings": {
         "eyebrow": "Our Specialties",
         "title": "What We Create",
+        "description": "",
         "columns_desktop": 3,
         "card_layout": "box",
         "aspect_ratio": "4 / 3",
