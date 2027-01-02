@@ -1199,7 +1199,7 @@ Also use semantic elements (`<nav>`, `<main>`, `<article>`, `<section>`); `<butt
 {% image src: block.settings.image, size: 'large', output: 'path' %}
 ```
 
-**Image sizes**: `thumb`, `small`, `medium`, `large`. See [Media](core-media.md) for the pipeline.
+**Image sizes**: `small`, `medium`, `large`, or a size the theme defines. Never `thumb`: it is only for the media library, and an export leaves it out, so the picture would be missing from the published site. See [Media](core-media.md) for the pipeline.
 
 ### YouTube
 

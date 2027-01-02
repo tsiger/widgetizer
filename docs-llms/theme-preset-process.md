@@ -83,9 +83,9 @@ This is the one-time authoring pass that produces the images a preset will ship.
 
 1. Generate images using the preset's image prompts (or source stock images).
 2. Upload them to **this source project** through the Widgetizer media manager.
-   Upload also produces the responsive variants (`medium`/`small`/`thumb`) and
-   records width/height/sizes in SQLite (`media_files` table, via
-   `mediaRepository`).
+   Upload also produces the responsive variants (`medium`/`small`) and the media
+   library's `thumb`, and records width/height/sizes in SQLite (`media_files`
+   table, via `mediaRepository`).
 3. Set `alt` (and `title`/`caption` where useful) for every image. Alt text
    matters for accessibility and SEO and is carried into the preset manifest, so
    set it here rather than per future project.

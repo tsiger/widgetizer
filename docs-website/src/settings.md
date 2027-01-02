@@ -84,7 +84,7 @@ Small preview images used in the media library grid view.
 - **Default width:** 150px
 - **Range:** 50px to 500px
 - **Default:** Enabled
-- **Use case:** Media library thumbnails, small previews
+- **Use case:** Media library only; never used on your site
 
 ##### Small
 

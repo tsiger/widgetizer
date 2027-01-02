@@ -418,7 +418,7 @@ Loop through `widget.blocksOrder` and look up each block in `widget.blocks`:
             <p class="quote-text" data-setting="text">{{ block.settings.text }}</p>
             <footer class="quote-attribution">
               {% if block.settings.avatar != blank %}
-                <img src="{% image src: block.settings.avatar, size: 'thumb', output: 'path' %}" alt="{{ block.settings.author }}" class="quote-avatar">
+                <img src="{% image src: block.settings.avatar, size: 'small', output: 'path' %}" alt="{{ block.settings.author }}" class="quote-avatar">
               {% endif %}
               <cite>
                 <span class="quote-author" data-setting="author">{{ block.settings.author }}</span>

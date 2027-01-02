@@ -882,7 +882,13 @@ export function validateTheme(dir) {
 
     if (tag.name === "image") {
       const size = named.get("size");
-      if (size && typeof size.literal === "string" && !theme.imageSizes.has(size.literal)) {
+      if (size?.literal === "thumb") {
+        error(
+          file,
+          "image-size",
+          `${at(tag.line)}image size "thumb" is only for the media library and is left out of exports, so the picture would be missing from the published site. Use "small" or a larger size.`,
+        );
+      } else if (size && typeof size.literal === "string" && !theme.imageSizes.has(size.literal)) {
         warn(
           file,
           "image-size",
@@ -1144,7 +1150,7 @@ export function validateTheme(dir) {
 
     const imageSizes = readThemeImageSizes(manifest);
     for (const problem of imageSizes.problems) warn(file, "image-sizes", problem);
-    if (imageSizes.sizes) theme.imageSizes = new Set(["thumb", ...Object.keys(imageSizes.sizes)]);
+    if (imageSizes.sizes) theme.imageSizes = new Set(Object.keys(imageSizes.sizes).filter((name) => name !== "thumb"));
     const declarations = readAreaDeclarations(manifest);
     for (const problem of declarations.problems) error(file, "shared-areas", problem);
     theme.areas = new Set(declarations.areas.map((area) => area.id));

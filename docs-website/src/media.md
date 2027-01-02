@@ -48,7 +48,7 @@ When you upload an image, Widgetizer automatically creates multiple sizes for be
 
 By default, Widgetizer creates these sizes:
 
-- **Thumb** (150px wide) - For small previews
+- **Thumb** (150px wide) - Only for previews in the media library; never used on your site
 - **Small** (480px wide) - For mobile devices
 - **Medium** (1024px wide) - For tablets and small desktops
 - **Large** (1920px wide) - For large desktop screens

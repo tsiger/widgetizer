@@ -45,7 +45,7 @@ These fields are required for a theme to be valid:
 
 Themes can override the app-level image size configuration by defining `settings.imageSizes` in `theme.json`. This is useful when your theme needs specific dimensions (e.g. a `hero` size at 1600px for hero banners).
 
-When present, theme image sizes **replace** the app settings entirely for projects using that theme. A note in App Settings tells the user that this project uses the theme's sizes. A theme update replaces a project's sizes with the new version's, for images uploaded from then on. The `thumb` size is always generated for the media library, even if not listed.
+When present, theme image sizes **replace** the app settings entirely for projects using that theme. A note in App Settings tells the user that this project uses the theme's sizes. A theme update replaces a project's sizes with the new version's, for images uploaded from then on. The app makes its own `thumb` size for the media library, whatever the theme defines. It is not for themes: never use it in a template, and leave it out of this list.
 
 **Example:**
 
@@ -53,7 +53,6 @@ When present, theme image sizes **replace** the app settings entirely for projec
 {
   "settings": {
     "imageSizes": {
-      "thumb": { "width": 150, "enabled": true },
       "small": { "width": 480, "enabled": true },
       "medium": { "width": 1024, "enabled": true },
       "hero": { "width": 1600, "enabled": true, "quality": 90 },

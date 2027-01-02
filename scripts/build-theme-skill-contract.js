@@ -64,12 +64,13 @@ function readCollectionSorts() {
   return JSON.parse(match[1]);
 }
 
+/** The sizes a template may ask for: `thumb` is only for the media library, and an export leaves it out. */
 function readDefaultImageSizes() {
   const source = read("packages", "builder-server", "src", "db", "repositories", "settingsRepository.js");
   const block = source.match(/sizes:\s*\{([\s\S]*?)\n\s*\},?\n/);
   const names = block ? [...block[1].matchAll(/(\w+):\s*\{\s*width/g)].map((m) => m[1]) : [];
   if (names.length === 0) throw new Error("Default image sizes not found in settingsRepository.js");
-  return names;
+  return names.filter((name) => name !== "thumb");
 }
 
 /** Core widget type → its setting ids and block types, so starter pages that use one can be checked. */

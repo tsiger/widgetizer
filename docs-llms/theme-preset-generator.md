@@ -745,7 +745,7 @@ Fold these into natural sentences — do not write `Subject: ... Setting: ...` a
 
 **Dimensions — match the widgetizer render pipeline.**
 
-By default Widgetizer generates four resized variants of every upload at `thumb` (150w), `small` (480w), `medium` (1024w), and `large` (1920w) — see `packages/builder-server/src/controllers/mediaController.js`. These widths are defaults: a theme can override them via `settings.imageSizes` in its `theme.json` (the `thumb` variant is always kept for the media library). With Arch's defaults, the `large` variant (1920w) is the biggest the frontend will ever request. Source images larger than ~1920w waste tokens and disk without improving anything the user sees.
+By default Widgetizer generates four resized variants of every upload at `thumb` (150w), `small` (480w), `medium` (1024w), and `large` (1920w) — see `packages/builder-server/src/controllers/mediaController.js`. These widths are defaults: a theme can override them via `settings.imageSizes` in its `theme.json` (the `thumb` variant is always kept, only for the media library: widgets never use it). With Arch's defaults, the `large` variant (1920w) is the biggest the frontend will ever request. Source images larger than ~1920w waste tokens and disk without improving anything the user sees.
 
 Pick dimensions by **the widget that will render the image**, not by what "looks big." Aspect ratio should match the widget's configured `aspect_ratio` setting when one exists. Recommended source sizes:
 
