@@ -44,6 +44,8 @@ export default function FileUploader({
     multiple,
     maxSize,
     disabled: uploading,
+    // The Browse button is the keyboard's way in; the drop area around it would be a second stop with no name.
+    noKeyboard: true,
   });
 
   const progressEntries = Object.entries(uploadProgress);

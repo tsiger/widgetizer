@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { Check, Search, Trash2, Edit2, FileText, Music, Film, Copy } from "lucide-react";
 import { API_URL } from "../../lib/config";
 import Tooltip from "../ui/Tooltip";
@@ -14,6 +15,7 @@ export default function MediaGridItem({
   activeProject,
   usageTitleMap = {},
 }) {
+  const { t } = useTranslation();
   const usageEntries = Array.isArray(file.usedIn) ? file.usedIn : [];
   const isInUse = usageEntries.length > 0;
   const usageBadgeClass =
@@ -64,6 +66,9 @@ export default function MediaGridItem({
           className={`p-1 rounded-full ${
             isSelected ? "bg-pink-500 text-white" : "bg-white text-slate-500 opacity-0 group-hover:opacity-100"
           }`}
+          role="checkbox"
+          aria-checked={isSelected}
+          aria-label={t("components.mediaList.selectFile", { name: file.filename })}
         >
           {isSelected ? <Check size={16} /> : <div className="w-4 h-4 border border-slate-400 rounded-sm"></div>}
         </button>
